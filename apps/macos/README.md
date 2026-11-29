@@ -600,8 +600,9 @@ address may bring up macOS's Local Network prompt the first time another device 
   `Config/Server-{Debug,Release}.xcconfig` include the client's and then `Server.xcconfig`, so version,
   signing and Swift settings are shared.
 - **Brand:** `FairspokenUI` holds the tokens (`Crystal`, `Radius`, `TypeScale`; see *The window*) and
-  the marks: `BrandMark` is the app icon's sheepdog photo on its tile (the client's `BrandTile` image),
-  and `DogMark` is the one-colour mark traced from it (`design/brand/logo/dog/dog-mark.svg`), which
+  the marks: `BrandMark` is the app icon's sheepdog art on its tile (the client's `BrandTile` image, the barking
+  head, up to 48 pt; `BrandTileFull`, the whole scene, above), and `DogMark` is the one-colour mark
+  traced from it (`design/brand/logo/dog/dog-mark.svg`; below 48 pt the head's silhouette, `dog-mark-small.svg`), which
   `FairspokenMark` fits to a square. Bark Server shares the tokens: the same opaque true-black ground,
   cards and blue. Both app icons, `BrandTile` and `DogMarkPaths.swift` come from `design/brand/_tools/gen-dog-icons.mjs`; the server's tile adds
   faint ruled lines. No taglines anywhere.
