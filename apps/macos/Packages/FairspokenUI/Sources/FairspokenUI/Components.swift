@@ -391,8 +391,8 @@ public struct Tag: View {
     }
 }
 
-/// Brand mark: a small copy of the app icon, the sheepdog photo on its black tile with a
-/// light hairline edge. The photo is the client's `BrandTile` image, so only Bark
+/// Brand mark: a small copy of the app icon, the sheepdog art on its black tile with a
+/// light hairline edge. The art is the client's `BrandTile` image, so only Bark
 /// itself can show this; elsewhere use `FairspokenMark`.
 public struct BrandMark: View {
     var size: CGFloat = 28
@@ -466,8 +466,8 @@ public enum Format {
 }
 
 /// The Bark mark, fitted to a square: the sheepdog mark in one colour (`Crystal.ink`
-/// unless `monochrome` says otherwise). On a dark surface its shapes are the dog's white
-/// markings; on a light one they read as a dark-marked dog.
+/// unless `monochrome` says otherwise). On a dark surface its shapes are the art's white
+/// shapes; on a light one they read as a dark-drawn dog.
 public struct FairspokenMark: View {
     var size: CGFloat
     var monochrome: Color?
@@ -477,15 +477,16 @@ public struct FairspokenMark: View {
     }
 
     public var body: some View {
-        DogMark(height: size, color: monochrome ?? Crystal.ink)
+        // The mark is wider than it is tall, so its width is what fits the square.
+        DogMark(height: size * min(1, DogMark.box.height / DogMark.box.width), color: monochrome ?? Crystal.ink)
             .frame(width: size, height: size)
     }
 }
 
 /// The one-colour sheepdog mark from design/brand/logo/dog/dog-mark.svg, traced from the
-/// app icon's photo: the blaze, the muzzle with the nose cut out, the open mouth with its
-/// tongue, and the catchlights. Whatever it sits on is the dog's black. `height` is the
-/// mark's height; it is about half as wide.
+/// app icon's pixel art: a border collie barking into a microphone, its white shapes and
+/// floor line. Whatever it sits on is the dog's black. `height` is the mark's height; it
+/// is a little wider than tall.
 public struct DogMark: View {
     var height: CGFloat
     var color: Color
