@@ -392,14 +392,15 @@ public struct Tag: View {
 }
 
 /// Brand mark: a small copy of the app icon, the sheepdog art on its black tile with a
-/// light hairline edge. The art is the client's `BrandTile` image, so only Bark
-/// itself can show this; elsewhere use `FairspokenMark`.
+/// light hairline edge. The art is the client's `BrandTile` image (the barking head)
+/// up to 48 pt and `BrandTileFull` (the whole scene) above, so only Bark itself can
+/// show this; elsewhere use `FairspokenMark`.
 public struct BrandMark: View {
     var size: CGFloat = 28
     public init(size: CGFloat = 28) { self.size = size }
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous)
-        Image("BrandTile")
+        Image(size > 48 ? "BrandTileFull" : "BrandTile")
             .resizable()
             .interpolation(.high)
             .frame(width: size, height: size)
@@ -477,8 +478,10 @@ public struct FairspokenMark: View {
     }
 
     public var body: some View {
-        // The mark is wider than it is tall, so its width is what fits the square.
-        DogMark(height: size * min(1, DogMark.box.height / DogMark.box.width), color: monochrome ?? Crystal.ink)
+        let small = size < DogMark.smallBelow
+        let box = small ? DogMark.smallBox : DogMark.box
+        // The whole scene is wider than it is tall, so its width is what fits the square.
+        DogMark(height: size * min(1, box.height / box.width), color: monochrome ?? Crystal.ink, small: small)
             .frame(width: size, height: size)
     }
 }
@@ -486,16 +489,22 @@ public struct FairspokenMark: View {
 /// The one-colour sheepdog mark from design/brand/logo/dog/dog-mark.svg, traced from the
 /// app icon's pixel art: a border collie barking into a microphone, its white shapes and
 /// floor line. Whatever it sits on is the dog's black. `height` is the mark's height; it
-/// is a little wider than tall.
+/// is a little wider than tall. Below `smallBelow` the scene is noise, so the mark is
+/// the small one: the barking head's silhouette, square, from the 16 px icon's drawing.
 public struct DogMark: View {
     var height: CGFloat
     var color: Color
-    public init(height: CGFloat, color: Color = .white) {
+    var small: Bool
+    public init(height: CGFloat, color: Color = .white, small: Bool? = nil) {
         self.height = height
         self.color = color
+        self.small = small ?? (height < Self.smallBelow)
     }
 
+    /// The size below which the small mark is drawn.
+    public static let smallBelow: CGFloat = 48
     static let path = DogMark.parse(pathData)
+    static let smallPath = DogMark.parse(smallPathData)
 
     /// Parses the absolute M / L / C / Z commands the master uses.
     static func parse(_ d: String) -> Path {
@@ -527,12 +536,14 @@ public struct DogMark: View {
     }
 
     public var body: some View {
-        let width = height * Self.box.width / Self.box.height
+        let box = small ? Self.smallBox : Self.box
+        let path = small ? Self.smallPath : Self.path
+        let width = height * box.width / box.height
         Canvas { ctx, canvas in
-            let s = canvas.height / Self.box.height
+            let s = canvas.height / box.height
             ctx.scaleBy(x: s, y: s)
-            ctx.translateBy(x: -Self.box.minX, y: -Self.box.minY)
-            ctx.fill(Self.path, with: .color(color), style: FillStyle(eoFill: true))
+            ctx.translateBy(x: -box.minX, y: -box.minY)
+            ctx.fill(path, with: .color(color), style: FillStyle(eoFill: true))
         }
         .frame(width: width, height: height)
         .accessibilityHidden(true)

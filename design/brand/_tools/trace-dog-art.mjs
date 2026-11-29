@@ -13,6 +13,10 @@
 //   logo/dog/dog-art.svg    every tone, black ground included: the logo
 //   logo/dog/dog-mark.svg   the one-colour mark: the white shapes and the floor line,
 //                           even-odd, for whatever it sits on to be the dog's black
+// and, from SMALL below, a hand-placed drawing for sizes where the art turns to mush:
+//   logo/dog/dog-small.svg        the 16 px icon, pixel for pixel: the dog's head in
+//                                 profile, barking, on the black tile
+//   logo/dog/dog-mark-small.svg   its silhouette in one colour, the eye cut out
 //
 // Each pixel is snapped to the nearest of the art's tones, a majority filter clears the
 // one- and two-pixel rims the source's soft edges leave between tones, and potrace
@@ -82,28 +86,32 @@ const clean = majority(majority(cls, 3), 3);
 
 // ── Trace ────────────────────────────────────────────────────────────────
 const work = mkdtempSync(path.join(tmpdir(), 'dog-trace-'));
-/** Traces the pixels `inside` picks; returns an absolute M/L/Z path on the 1024 grid. */
-function trace(inside) {
-  const pgm = Buffer.alloc(N * N);
-  for (let i = 0; i < pgm.length; i++) pgm[i] = inside(clean[i]) ? 0 : 255;
+/**
+ * Traces an n×n mask (`inside(i)` for each pixel) with potrace; returns an absolute
+ * M/L/Z path, each pixel `k` units wide.
+ */
+function potrace(n, inside, k) {
+  const pgm = Buffer.alloc(n * n);
+  for (let i = 0; i < pgm.length; i++) pgm[i] = inside(i) ? 0 : 255;
   const file = path.join(work, 'mask.pgm');
-  writeFileSync(file, Buffer.concat([Buffer.from(`P5\n${N} ${N}\n255\n`), pgm]));
+  writeFileSync(file, Buffer.concat([Buffer.from(`P5\n${n} ${n}\n255\n`), pgm]));
   const json = JSON.parse(execFileSync('potrace', ['-b', 'geojson', '-a', '0', '-t', '40', '-o', '-', file], { maxBuffer: 1 << 28 }).toString());
   // potrace's GeoJSON puts the origin bottom-left, one unit per pixel.
-  const k = GRID / N;
   const fmt = (v) => String(+(v * k).toFixed(1));
   const rings = [];
   for (const f of json.features) {
     const polys = f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [f.geometry.coordinates];
     for (const poly of polys) {
       for (const ring of poly) {
-        const pts = ring.slice(0, -1).map(([x, y]) => `${fmt(x)} ${fmt(N - y)}`);
+        const pts = ring.slice(0, -1).map(([x, y]) => `${fmt(x)} ${fmt(n - y)}`);
         rings.push(`M${pts[0]}L${pts.slice(1).join('L')}Z`);
       }
     }
   }
   return rings.join('');
 }
+/** Traces the art's pixels whose tone `inside` picks, on the 1024 grid. */
+const trace = (inside) => potrace(N, (i) => inside(clean[i]), GRID / N);
 
 const layers = [];
 for (let k = 1; k < TONES.length; k++) {
@@ -112,6 +120,45 @@ for (let k = 1; k < TONES.length; k++) {
 }
 // The mark: the floor grey (210) and white.
 const mark = trace((c) => TONES[c] >= 200);
+
+// ── The small drawing ────────────────────────────────────────────────────
+// Below about 20 px the art's scene is noise, so the 16 px icon is drawn by hand: the
+// head in profile, mouth open, with the collie's dark back of the head and ears in grey
+// and three bark lines. ' ' is outside the tile (a 1 px margin, corners cut), '.' the
+// tile's black, '+' grey, '#' white.
+const SMALL = `
+                
+  ............  
+ ..+..+........ 
+ ..++.++.....#. 
+ ..++++##...#.. 
+ .+++++###..... 
+ .++.+#####.... 
+ .++++#####+... 
+ .++#######.... 
+ .+++###....##. 
+ .++######..... 
+ .++#####...... 
+ .+####.....#.. 
+ .+####......#. 
+  ............  
+                `.slice(1).split('\n');
+if (SMALL.length !== 16 || SMALL.some((r) => r.length !== 16)) throw new Error('SMALL must be 16 rows of 16');
+const SMALL_TONES = { '.': '#000', '+': '#a0a0a0', '#': '#fff' };
+const runs = Object.fromEntries(Object.keys(SMALL_TONES).map((ch) => [ch, '']));
+SMALL.forEach((row, y) => {
+  for (const m of row.matchAll(/([.+#])\1*/g)) runs[m[1]] += `M${m.index} ${y}h${m[0].length}v1h-${m[0].length}Z`;
+});
+writeFileSync(DOG + 'dog-small.svg', `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" shape-rendering="crispEdges">
+  <title>Bark, small</title>
+  <!-- The 16 px icon, drawn pixel for pixel in design/brand/_tools/trace-dog-art.mjs:
+       the sheepdog's head in profile, barking, on the black tile. -->
+${Object.entries(SMALL_TONES).map(([ch, fill]) => `  <path fill="${fill}" d="${runs[ch]}"/>`).join('\n')}
+</svg>
+`);
+// Its silhouette: every grey and white pixel, traced at 8× so the outline is exact.
+const UP = 8;
+const markSmall = potrace(16 * UP, (i) => '+#'.includes(SMALL[Math.floor(i / (16 * UP) / UP)][Math.floor((i % (16 * UP)) / UP)]), 1 / UP);
 rmSync(work, { recursive: true });
 
 writeFileSync(DOG + 'dog-art.svg', `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${GRID} ${GRID}" width="${GRID}" height="${GRID}">
@@ -136,6 +183,15 @@ writeFileSync(DOG + 'dog-mark.svg', `<svg xmlns="http://www.w3.org/2000/svg" vie
        floor line, even-odd. Whatever it sits on is the dog's black. Generated by
        design/brand/_tools/trace-dog-art.mjs. -->
   <path id="dog" fill="#fff" fill-rule="evenodd" d="${mark}"/>
+</svg>
+`);
+// The silhouette fills columns 2–13 and rows 2–13 of the 16 grid.
+writeFileSync(DOG + 'dog-mark-small.svg', `<svg xmlns="http://www.w3.org/2000/svg" viewBox="2 2 12 12" width="120" height="120">
+  <title>Bark mark, small</title>
+  <!-- The one-colour mark for small sizes, on dog-small.svg's 16 grid: the barking
+       head's silhouette with the eye cut out, even-odd. Generated by
+       design/brand/_tools/trace-dog-art.mjs. -->
+  <path id="dog" fill="#fff" fill-rule="evenodd" d="${markSmall}"/>
 </svg>
 `);
 console.log('crop', crop, 'mark box', box);

@@ -8,25 +8,31 @@
 // design/brand/logo/dog/app-icon-1024.png` first if src-tauri/icons needs its file set
 // recreating; this script then redraws every file in it.
 //
-// Sources (both made by _tools/trace-dog-art.mjs from logo/dog/dog-art-source.png):
-//   logo/dog/dog-art.svg     the logo: pixel art of a border collie barking into a
-//                            microphone, on black, square, on a 1024 grid
-//   logo/dog/dog-mark.svg    the one-colour mark: the art's white shapes
+// Sources (all made by _tools/trace-dog-art.mjs):
+//   logo/dog/dog-art.svg          the logo: pixel art of a border collie barking into a
+//                                 microphone, on black, square, on a 1024 grid
+//   logo/dog/dog-mark.svg         the one-colour mark: the art's white shapes
+//   logo/dog/dog-small.svg        the 16 px icon, drawn pixel for pixel
+//   logo/dog/dog-mark-small.svg   its one-colour silhouette
 //
-// The icon is a raster: Chrome composites one 1024 master (Apple's 824/1024 tile, the
+// The icon is a raster: Chrome composites a 1024 master (Apple's 824/1024 tile, the
 // art filling it, a hairline edge and the shadow) and sharp scales it down with
-// Lanczos, sharpening a little at 64 px and below. Every size uses the same art.
+// Lanczos, sharpening a little at 64 px and below. The whole scene only reads from
+// about 128 px, so from 64 px down the tile shows FACE, the art's barking head and
+// bark lines, and at 16 px the icon is dog-small.svg as drawn.
 //
 // Writes:
 //   logo/dog/app-icon-1024.png, readme-header.png
 //   apps/macos/{Fairspoken,FairspokenServer}/Resources/Assets.xcassets/AppIcon.appiconset/*.png
-//   apps/macos/Fairspoken/Resources/Assets.xcassets/BrandTile.imageset (BrandMark's art)
+//   apps/macos/Fairspoken/Resources/Assets.xcassets/BrandTile{,Full}.imageset (BrandMark's
+//     art: the face for small marks, the whole scene for large ones)
 //   apps/macos/Packages/FairspokenUI/Sources/FairspokenUI/DogMarkPaths.swift
 //   apps/android/app/src/main/res: the launcher's art foreground, black background
 //     and the mark as its monochrome (themed) layer
 //   src-tauri/icons: every PNG, icon.icns, icon.ico, the iOS set (full-bleed) and the
 //     Android set (the art as the adaptive foreground)
-//   src/assets/brand/dog-tile.jpg (the Tauri app's brand tiles)
+//   src/assets/brand/dog-tile.jpg (the Tauri app's small brand tiles: the face) and
+//     dog-art.jpg (the whole scene, for onboarding)
 //   src-tauri/src/host/dashboard.html: the header tile's inline image
 import { readFileSync, writeFileSync, readdirSync, mkdirSync, rmSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -55,6 +61,16 @@ const MARK = markSvg.match(/<path id="dog"[^>]*\sd="([^"]+)"/)[1];
 // The mark's extent on the art's 1024 grid: its viewBox.
 const [bx, by, bw, bh] = markSvg.match(/viewBox="([^"]+)"/)[1].split(/\s+/).map(Number);
 const BOX = { x: bx, y: by, w: bw, h: bh };
+// The face: the barking head and the bark lines, a square on the art's 1024 grid.
+const FACE = { x: 300, y: 210, size: 460 };
+const FACE_ART = await sharp(ART).extract({ left: FACE.x * 2, top: FACE.y * 2, width: FACE.size * 2, height: FACE.size * 2 }).png().toBuffer();
+/** The art for an icon `px` across: the face from 64 px down. */
+const artFor = (px) => (px <= 64 ? FACE_ART : ART);
+const SMALL = readFileSync(DOG + 'dog-small.svg');
+const markSmallSvg = readFileSync(DOG + 'dog-mark-small.svg', 'utf8');
+const MARK_SMALL = markSmallSvg.match(/<path id="dog"[^>]*\sd="([^"]+)"/)[1];
+const [sx, sy, sw, sh] = markSmallSvg.match(/viewBox="([^"]+)"/)[1].split(/\s+/).map(Number);
+const SMALL_BOX = { x: sx, y: sy, w: sw, h: sh };
 const round = (v, p = 3) => +v.toFixed(p);
 const dataUri = (buf, type = 'image/png') => `data:${type};base64,${buf.toString('base64')}`;
 
@@ -78,13 +94,14 @@ function continuousRect(x, y, size, radius = 185.4, steps = 48) {
   return `M${pts.join('L')}Z`;
 }
 const TILE = continuousRect(100, 100, 824);
-const art824 = await sharp(ART).resize(824, 824, { kernel: 'lanczos3' }).png().toBuffer();
+const art824 = new Map();
+for (const art of [ART, FACE_ART]) art824.set(art, await sharp(art).resize(824, 824, { kernel: 'lanczos3' }).png().toBuffer());
 
 /**
  * The 1024 master. `forPx` is the size it will be scaled to: the hairline edge and
  * the server's ruled lines are drawn heavier for small sizes so they survive.
  */
-function tileSvg({ server = false, forPx = 1024 } = {}) {
+function tileSvg({ server = false, forPx = 1024, art = ART } = {}) {
   const k = Math.max(1, 64 / forPx);
   const edge = Math.min(4 * k, 48), rule = Math.min(5 * k, 40);
   // Fairspoken Server keeps the dog and tells itself apart, as its old icon did, with
@@ -101,7 +118,7 @@ function tileSvg({ server = false, forPx = 1024 } = {}) {
 <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000" flood-opacity=".32"/></filter>
 </defs>
 <path d="${TILE}" fill="#000" filter="url(#shadow)"/>
-<image href="${dataUri(art824)}" x="100" y="100" width="824" height="824" clip-path="url(#tile)"/>
+<image href="${dataUri(art824.get(art))}" x="100" y="100" width="824" height="824" clip-path="url(#tile)"/>
 ${rules}
 <path d="${TILE}" fill="none" stroke="url(#edge)" stroke-width="${edge * 2}" clip-path="url(#tile)"/>
 </svg>
@@ -120,33 +137,37 @@ async function render(svg, w = 1024, h = w) {
   await page.evaluate(() => document.images[0].decode().then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
   return page.screenshot({ omitBackground: true, clip: { x: 0, y: 0, width: w, height: h } });
 }
-/**
- * Lanczos down to `px`, sharpened a little at 64 px and below. At 16 px the art's
- * greys blur into the white, so a steeper curve there keeps the white shapes ahead of
- * them (grey ~150 stays put, darker greys drop, near-whites clip to white). Values up
- * to 70, the tile's black and its hairline edge, are left alone.
- */
+/** Lanczos down to `px`, sharpened a little at 64 px and below. */
 async function scale(master, px) {
   let img = sharp(master).resize(px, px, { kernel: 'lanczos3' });
   if (px <= 64) img = img.sharpen({ sigma: px <= 32 ? 0.5 : 0.6, m1: 0.6, m2: 2 });
-  if (px > 16) return img.png({ compressionLevel: 9 }).toBuffer();
-  const { data, info } = await img.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  for (let i = 0; i < data.length; i += 4) {
-    for (let c = 0; c < 3; c++) {
-      const v = data[i + c];
-      data[i + c] = Math.max(Math.min(v, 70), Math.min(255, Math.round(CONTRAST_16 * v - (CONTRAST_16 - 1) * 150)));
+  return img.png({ compressionLevel: 9 }).toBuffer();
+}
+/**
+ * The 16 px icon: dog-small.svg pixel for pixel. The server's ruled lines are every
+ * third row of the tile's black, lifted a little.
+ */
+async function small({ server = false } = {}) {
+  const { data, info } = await sharp(SMALL).resize(16, 16).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  if (server) {
+    for (const y of [3, 6, 9, 12]) {
+      for (let x = 0; x < 16; x++) {
+        const i = (y * 16 + x) * 4;
+        if (data[i + 3] === 255 && data[i] === 0) data[i] = data[i + 1] = data[i + 2] = 40;
+      }
     }
   }
   return sharp(data, { raw: info }).png({ compressionLevel: 9 }).toBuffer();
 }
-const CONTRAST_16 = 1.3;
 const masters = new Map();
 async function icon(px, { server = false } = {}) {
-  // The master only changes with the line weights, which only change at 32 px and
-  // below, so share it between the sizes that draw the same weights.
+  if (px <= 16) return small({ server });
+  // The master changes with the art and the line weights, which only change at 32 px
+  // and below, so share it between the sizes that draw the same.
   const forPx = px <= 32 ? px : 1024;
-  const key = `${server}:${forPx}`;
-  if (!masters.has(key)) masters.set(key, await render(tileSvg({ server, forPx })));
+  const art = artFor(px);
+  const key = `${server}:${forPx}:${art === FACE_ART}`;
+  if (!masters.has(key)) masters.set(key, await render(tileSvg({ server, forPx, art })));
   const master = masters.get(key);
   return px === 1024 ? master : scale(master, px);
 }
@@ -159,14 +180,15 @@ for (const [dir, server] of [['Fairspoken', false], ['FairspokenServer', true]])
   const out = `${REPO}apps/macos/${dir}/Resources/Assets.xcassets/AppIcon.appiconset/`;
   for (const [pt, s] of MAC_SIZES) writeFileSync(`${out}icon_${pt}x${pt}${s === 2 ? '@2x' : ''}.png`, await icon(pt * s, { server }));
 }
-// BrandMark's tile: the art full-bleed (the view rounds and edges it).
-{
-  const dir = `${REPO}apps/macos/Fairspoken/Resources/Assets.xcassets/BrandTile.imageset/`;
+// BrandMark's tiles, full-bleed (the view rounds and edges them): BrandTile is the face,
+// for marks up to 48 pt; BrandTileFull the whole scene, for larger ones.
+for (const [name, file, art, px] of [['BrandTile', 'brand-tile', FACE_ART, 96], ['BrandTileFull', 'brand-tile-full', ART, 256]]) {
+  const dir = `${REPO}apps/macos/Fairspoken/Resources/Assets.xcassets/${name}.imageset/`;
   mkdirSync(dir, { recursive: true });
-  writeFileSync(dir + 'brand-tile.png', await sharp(ART).resize(128, 128, { kernel: 'lanczos3' }).png().toBuffer());
-  writeFileSync(dir + 'brand-tile@2x.png', await sharp(ART).resize(256, 256, { kernel: 'lanczos3' }).png().toBuffer());
+  writeFileSync(`${dir}${file}.png`, await sharp(art).resize(px / 2, px / 2, { kernel: 'lanczos3' }).png().toBuffer());
+  writeFileSync(`${dir}${file}@2x.png`, await sharp(art).resize(px, px, { kernel: 'lanczos3' }).png().toBuffer());
   writeFileSync(dir + 'Contents.json', JSON.stringify({
-    images: [{ filename: 'brand-tile.png', idiom: 'mac', scale: '1x' }, { filename: 'brand-tile@2x.png', idiom: 'mac', scale: '2x' }],
+    images: [{ filename: `${file}.png`, idiom: 'mac', scale: '1x' }, { filename: `${file}@2x.png`, idiom: 'mac', scale: '2x' }],
     info: { author: 'xcode', version: 1 },
   }, null, 2) + '\n');
 }
@@ -206,7 +228,7 @@ if (existsSync(TAURI + 'ios')) {
     const m = file.match(/^AppIcon-([\d.]+)(?:x[\d.]+)?@(\d)x/);
     if (!m) continue;
     const px = Math.round(Number(m[1]) * Number(m[2]));
-    let img = sharp(ART).resize(px, px, { kernel: 'lanczos3' }).flatten({ background: '#000' });
+    let img = sharp(artFor(px)).resize(px, px, { kernel: 'lanczos3' }).flatten({ background: '#000' });
     if (px <= 64) img = img.sharpen({ sigma: 0.6, m1: 0.6, m2: 2 });
     writeFileSync(`${TAURI}ios/${file}`, await img.png().toBuffer());
   }
@@ -261,11 +283,12 @@ if (existsSync(TAURI + 'android/values/ic_launcher_background.xml')) {
 
 // ── Web ──────────────────────────────────────────────────────────────────
 mkdirSync(REPO + 'src/assets/brand', { recursive: true });
-writeFileSync(REPO + 'src/assets/brand/dog-tile.jpg', await sharp(ART).resize(192, 192, { kernel: 'lanczos3' }).jpeg({ quality: 86, mozjpeg: true }).toBuffer());
+writeFileSync(REPO + 'src/assets/brand/dog-tile.jpg', await sharp(FACE_ART).resize(144, 144, { kernel: 'lanczos3' }).jpeg({ quality: 86, mozjpeg: true }).toBuffer());
+writeFileSync(REPO + 'src/assets/brand/dog-art.jpg', await sharp(ART).resize(256, 256, { kernel: 'lanczos3' }).jpeg({ quality: 86, mozjpeg: true }).toBuffer());
 {
   const file = REPO + 'src-tauri/src/host/dashboard.html';
   const html = readFileSync(file, 'utf8');
-  const jpg = await sharp(ART).resize(64, 64, { kernel: 'lanczos3' }).sharpen({ sigma: 0.6 }).jpeg({ quality: 84, mozjpeg: true }).toBuffer();
+  const jpg = await sharp(FACE_ART).resize(64, 64, { kernel: 'lanczos3' }).sharpen({ sigma: 0.6 }).jpeg({ quality: 84, mozjpeg: true }).toBuffer();
   const next = html.replace(/(<img class="logo-photo" src=")[^"]*(")/, `$1${dataUri(jpg, 'image/jpeg')}$2`);
   if (next === html && !html.includes(dataUri(jpg, 'image/jpeg'))) throw new Error('dashboard.html: no <img class="logo-photo" src="…"> to update');
   writeFileSync(file, next);
@@ -293,7 +316,8 @@ writeFileSync(REPO + 'src/assets/brand/dog-tile.jpg', await sharp(ART).resize(19
 await browser.close();
 
 // ── Swift (FairspokenUI's DogMark) ───────────────────────────────────────
-writeFileSync(REPO + 'apps/macos/Packages/FairspokenUI/Sources/FairspokenUI/DogMarkPaths.swift', `// Generated by design/brand/_tools/gen-dog-icons.mjs from design/brand/logo/dog/dog-mark.svg. Do not edit.
+writeFileSync(REPO + 'apps/macos/Packages/FairspokenUI/Sources/FairspokenUI/DogMarkPaths.swift', `// Generated by design/brand/_tools/gen-dog-icons.mjs from design/brand/logo/dog/dog-mark.svg
+// and dog-mark-small.svg. Do not edit.
 import CoreGraphics
 
 extension DogMark {
@@ -302,6 +326,12 @@ extension DogMark {
 
     /// The art's white shapes and its floor line (even-odd).
     static let pathData = "${MARK}"
+
+    /// The small mark's extent on its 16 grid.
+    static let smallBox = CGRect(x: ${SMALL_BOX.x}, y: ${SMALL_BOX.y}, width: ${SMALL_BOX.w}, height: ${SMALL_BOX.h})
+
+    /// The barking head's silhouette with the eye cut out (even-odd), for small sizes.
+    static let smallPathData = "${MARK_SMALL}"
 }
 `);
 console.log('done');

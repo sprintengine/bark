@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { shortcutHint } from "./shortcuts";
 import { SPEECH_MODELS, formatBytes, isMeasured, speechInfo, starterChoices } from "./modelCatalog";
-import dogTile from "./assets/brand/dog-tile.jpg";
+import dogArt from "./assets/brand/dog-art.jpg";
 
 // First-run setup in its own window: welcome, permissions, a microphone
 // check, a speech model, a first dictation, the training-data choice, done.
@@ -153,7 +153,7 @@ function renderWelcome(): void {
   const chip = (icon: Icon, text: string) => h("span", { class: "ob-chip" }, [svg(ICONS[icon]), text]);
   stepHost.replaceChildren(
     h("div", { class: "ob-welcome" }, [
-      h("span", { class: "ob-mark", "aria-hidden": "true" }, [h("img", { src: dogTile, alt: "" })]),
+      h("span", { class: "ob-mark", "aria-hidden": "true" }, [h("img", { src: dogArt, alt: "" })]),
       h("h1", { tabindex: "-1" }, ["Welcome to ", h("span", { class: "ob-wordmark" }, ["Bark"])]),
       h("p", {}, ["Speak in any app. Your words appear where you type,", h("br"), "transcribed privately on your own devices."]),
       h("div", { class: "ob-chips" }, [
