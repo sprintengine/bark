@@ -235,16 +235,22 @@ struct PillView: View {
     private func learnedRow(_ changes: [LearnedChange]) -> some View {
         HStack(spacing: 6) {
             PillGlyph(symbol: "character.book.closed")
-            Text(changes.map { "\($0.heard) → \($0.intended)" }.joined(separator: ", "))
+            Text(changes.map { Self.corrects($0) ? "\($0.heard) → \($0.intended)" : $0.intended }.joined(separator: ", "))
                 .font(.system(size: 13, weight: .medium)).foregroundStyle(Crystal.ink).lineLimit(1)
                 .frame(maxWidth: 360, alignment: .leading)
-                .accessibilityLabel("Learned " + changes.map { "\($0.heard) as \($0.intended)" }.joined(separator: ", "))
+                .accessibilityLabel("Learned " + changes.map { Self.corrects($0) ? "\($0.heard) as \($0.intended)" : $0.intended }
+                    .joined(separator: ", "))
             PillTextButton(title: "Undo", color: Crystal.primary) { dictation.undoLearned() }
         }
         .padding(.leading, 6)
         .padding(.trailing, 2)
         .frame(height: Self.height)
         .accessibilityElement(children: .contain)
+    }
+
+    /// Whether the change added a correction, not only a vocabulary term.
+    private static func corrects(_ change: LearnedChange) -> Bool {
+        change.promotions.contains { if case .correction = $0 { true } else { false } }
     }
 
     /// Before a recording (screenshots and the demo only: the floating pill hides when idle).

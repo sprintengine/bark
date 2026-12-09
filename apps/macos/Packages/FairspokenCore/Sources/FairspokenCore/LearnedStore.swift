@@ -150,6 +150,7 @@ public struct LearnedStore: Sendable {
     public static let medicineReason = "Medicine names are never changed automatically. Check this before accepting it."
     public static let shortWordReason = "Short words are never replaced automatically."
     public static let commonWordReason = "Everyday words are never replaced automatically, because the change would apply in every sentence."
+    public static let ordinaryWordReason = "One ordinary word is never swapped for another automatically. Check this before accepting it."
 
     public private(set) var items: [LearnedItem]
     public var drugs: DrugLexicon
@@ -255,6 +256,12 @@ public struct LearnedStore: Sendable {
                 // sentence. The intended term can still join the vocabulary above.
                 item.status = .suggested
                 item.reason = Self.commonWordReason
+            } else if !item.heard.trimmingCharacters(in: .whitespaces).contains(where: \.isWhitespace),
+                      !Self.isUncommonTerm(item.intended) {
+                // One word for another ("model" → "modal") is applied only when the intended
+                // word is a name or term ("Park" → "Bark").
+                item.status = .suggested
+                item.reason = Self.ordinaryWordReason
             } else {
                 item.status = .applied
                 promotions.append(.correction(from: item.heard, to: item.intended, models: item.models))
