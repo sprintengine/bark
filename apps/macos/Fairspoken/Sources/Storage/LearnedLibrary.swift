@@ -11,6 +11,8 @@ final class LearnedLibrary {
     private(set) var suggestions: [LearnedItem] = []
     /// The last thing learned, for the Vocabulary screen ("Learned from your edit: …").
     private(set) var lastChange: String?
+    /// A fix changed settings: the pill shows it with Undo.
+    @ObservationIgnored var onLearned: ((LearnedChange) -> Void)?
 
     @ObservationIgnored private var store: LearnedStore
     @ObservationIgnored private let settings: SettingsStore
@@ -49,7 +51,20 @@ final class LearnedLibrary {
         store.drugs = Self.drugs
         let promotions = store.observe(fix, model: model, now: Int64(Date().timeIntervalSince1970))
         save()
-        apply(promotions)
+        let applied = apply(promotions)
+        if !applied.isEmpty, let item = store.item(for: fix) {
+            onLearned?(LearnedChange(itemID: item.id, heard: fix.heard, intended: fix.intended, promotions: applied))
+        }
+    }
+
+    /// Takes back what one fix added (Undo in the pill) and dismisses it, so that it is never
+    /// learned again.
+    func undo(_ change: LearnedChange) {
+        settings.update { LearnedStore.undo(change.promotions, in: &$0) }
+        store.dismiss(change.itemID)
+        save()
+        lastChange = nil
+        Self.log.info("Undid a change learned from an edit")
     }
 
     /// Accepts a suggestion: its correction joins the dictionary, marked learned.
@@ -65,13 +80,22 @@ final class LearnedLibrary {
         save()
     }
 
-    private func apply(_ promotions: [Promotion]) {
-        guard !promotions.isEmpty else { return }
+    /// Returns the promotions that changed settings.
+    @discardableResult
+    private func apply(_ promotions: [Promotion]) -> [Promotion] {
+        guard !promotions.isEmpty else { return [] }
         var changes: [String] = []
-        settings.update { changes = LearnedStore.apply(promotions, to: &$0) }
-        guard !changes.isEmpty else { return }
+        var applied: [Promotion] = []
+        settings.update { settings in
+            for promotion in promotions {
+                let made = LearnedStore.apply([promotion], to: &settings)
+                if !made.isEmpty { changes += made; applied.append(promotion) }
+            }
+        }
+        guard !changes.isEmpty else { return [] }
         lastChange = changes.joined(separator: "; ")
         Self.log.info("Learned from an edit: \(changes.count) change(s)")
+        return applied
     }
 
     private func save() {
