@@ -95,7 +95,7 @@ public struct CleanupOptions: Equatable, Sendable {
     public var corrections = true
     public var spokenCommands = true
     /// Spoken symbols and amounts: "slash" as "/", web addresses, file names, email addresses,
-    /// "€2" and "5%". Every style runs this except verbatim.
+    /// "€2" and "5%". Every style runs this except verbatim, and the spoken commands switch turns it off.
     public var spokenSymbols = true
     /// Stray full stops and mid-sentence capitals, doubled punctuation.
     public var punctuationTidy = true
@@ -127,7 +127,7 @@ public struct CleanupOptions: Equatable, Sendable {
         var o = self
         if !settings.removeFillers { o.fillers = false; o.repeats = false }
         if !settings.fixSelfCorrections { o.restarts = false; o.corrections = false }
-        if !settings.spokenCommands { o.spokenCommands = false; o.punctuationTidy = false }
+        if !settings.spokenCommands { o.spokenCommands = false; o.spokenSymbols = false; o.punctuationTidy = false }
         return o
     }
 }
