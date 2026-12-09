@@ -147,6 +147,8 @@ final class AppModel {
         dictation.hotkeys = hotkeys
         dictation.editWatcher = editWatcher
         editWatcher.onFix = { [weak learned] fix, model in learned?.learn(fix, model: model) }
+        learned.onLearned = { [weak dictation] change in dictation?.announceLearned(change) }
+        dictation.onUndoLearned = { [weak learned] changes in changes.forEach { learned?.undo($0) } }
         editWatcher.onEdit = { [weak training] id, edited in training?.attachEdit(id, edited: edited) }
 
         // Carry an imported Tauri shortcut over once (KeyboardShortcuts owns it afterwards).
@@ -166,6 +168,7 @@ final class AppModel {
         hotkeys.onFnPress = { [weak self] in self?.dictation.fnPressed() }
         hotkeys.onFnRelease = { [weak self] in self?.dictation.fnReleased() }
         hotkeys.onPasteLast = { [weak self] in self?.pasteLast() }
+        hotkeys.onReturn = { [weak editWatcher] in editWatcher?.returnPressed() }
 
         pending.onRecovered = { [weak self] words, copied, placement in
             self?.dictation.announceRecovered(words: words, copied: copied, placement: placement)

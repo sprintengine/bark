@@ -23,6 +23,8 @@ final class HotkeyController {
     var onFnPress: (() -> Void)?
     var onFnRelease: (() -> Void)?
     var onPasteLast: (() -> Void)?
+    /// Return or keypad Enter was pressed in any app, while the Fn tap runs.
+    var onReturn: (() -> Void)?
 
     private let fnMonitor = FnKeyMonitor()
 
@@ -35,6 +37,7 @@ final class HotkeyController {
         fnMonitor.onChange = { [weak self] down in
             if down { self?.onFnPress?() } else { self?.onFnRelease?() }
         }
+        fnMonitor.onReturn = { [weak self] in self?.onReturn?() }
     }
 
     func setCancelEnabled(_ enabled: Bool) {
@@ -153,6 +156,11 @@ final class HotkeyController {
 /// `macos_input.rs` does. Needs Input Monitoring (not Accessibility). Re-enables itself
 /// when macOS disables the tap for timeout or user input.
 ///
+/// The tap also sees `keyDown`, only so that the edit watcher can tell when Return or keypad
+/// Enter is pressed: a chat box sends and clears the message on Return, and the watcher reads
+/// the field first to keep the user's fix. Every other key is ignored, and no key is ever
+/// logged or stored. Being listen-only, the tap never delays or changes an event.
+///
 /// A release can be lost (the tap disabled while Fn went up, sleep, the screen locking, secure
 /// input), which would leave a hold-to-talk recording running. So when the tap is re-enabled,
 /// and every 250 ms while Fn is held, the key's state is read from the session's modifier
@@ -162,6 +170,7 @@ final class HotkeyController {
 @MainActor
 final class FnKeyMonitor {
     var onChange: ((Bool) -> Void)?
+    var onReturn: (() -> Void)?
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var fnDown = false
@@ -175,7 +184,7 @@ final class FnKeyMonitor {
     func start() -> Bool {
         guard tap == nil else { return true }
         guard CGPreflightListenEventAccess() else { return false }
-        let mask = CGEventMask(1 << CGEventType.flagsChanged.rawValue)
+        let mask = CGEventMask(1 << CGEventType.flagsChanged.rawValue) | CGEventMask(1 << CGEventType.keyDown.rawValue)
         let refcon = Unmanaged.passUnretained(self).toOpaque()
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
                                           eventsOfInterest: mask, callback: fnTapCallback, userInfo: refcon) else {
@@ -204,6 +213,11 @@ final class FnKeyMonitor {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             // Fn may have gone up while the tap was off.
             checkStillHeld(reason: "after the tap was re-enabled")
+            return
+        }
+        // Return (36) and keypad Enter (76) only; nothing else that is typed is looked at.
+        if type == .keyDown {
+            if keyCode == 36 || keyCode == 76 { onReturn?() }
             return
         }
         guard type == .flagsChanged, keyCode == 63 else { return }

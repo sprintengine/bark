@@ -51,6 +51,8 @@ final class DictationController {
         case transcribing
         case done(Result)
         case failed(String)
+        /// What was just learned from the user's fixes, with Undo.
+        case learned([LearnedChange])
 
         var isListening: Bool { if case .listening = self { true } else { false } }
         var isActive: Bool {
@@ -68,6 +70,7 @@ final class DictationController {
             case .transcribing: "transcribing"
             case .done(let result): "done (\(result.delivery.label))"
             case .failed: "failed"
+            case .learned: "learned"
             }
         }
     }
@@ -129,6 +132,8 @@ final class DictationController {
     @ObservationIgnored private var destinationProbe = DestinationProbe()
 
     @ObservationIgnored var onPhaseChange: ((Phase) -> Void)?
+    /// Undo in the pill: takes back what was learned.
+    @ObservationIgnored var onUndoLearned: (([LearnedChange]) -> Void)?
     @ObservationIgnored var onNeedsOnboarding: (() -> Void)?
     /// Called as any recording starts (shortcut, fn, the menu bar, a button), before it takes the
     /// microphone: the setup guide's test steps aside.
@@ -767,6 +772,28 @@ final class DictationController {
         } else {
             scheduleReset(after: .milliseconds(1600))
         }
+    }
+
+    /// Something was learned from a fix: the pill shows the change with Undo for a few
+    /// seconds, when it is free or only showing a result. Fixes learned together show together.
+    func announceLearned(_ change: LearnedChange) {
+        let shown: [LearnedChange]
+        switch phase {
+        case .idle, .done: shown = [change]
+        case .learned(let earlier): shown = earlier + [change]
+        case .listening, .transcribing, .failed: return
+        }
+        resetTask?.cancel()
+        phase = .learned(shown)
+        scheduleReset(after: .seconds(6))
+    }
+
+    /// Undo in the pill.
+    func undoLearned() {
+        guard case .learned(let changes) = phase else { return }
+        resetTask?.cancel()
+        phase = .idle
+        onUndoLearned?(changes)
     }
 
     // MARK: Helpers
