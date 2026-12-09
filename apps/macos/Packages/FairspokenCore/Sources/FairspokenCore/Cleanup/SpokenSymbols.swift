@@ -1,14 +1,14 @@
 import Foundation
 
-/// Spoken symbols that the speech model leaves as words: "slash" in paths, "dot" in web
-/// addresses and file names, "at" in email addresses, and amounts of money and per cent.
+/// Spoken symbols that the speech model leaves as words: "dot" in web addresses and file names,
+/// "slash" in the paths that follow or lead to them, "at" in email addresses, and amounts of money and per cent.
 /// Each rule joins a few words into one, keeps the punctuation that followed the last of them,
 /// and records one formatting edit. Words in quotes are never touched.
 extension CleanupWork {
     mutating func applySpokenSymbols() {
-        let webAddresses = joinDots()
-        joinEmails(webAddresses)
-        joinSlashes()
+        let made = joinDots()
+        joinEmails(made.webAddresses)
+        joinSlashes(made.addresses)
         formatAmounts()
     }
 
@@ -61,9 +61,11 @@ extension CleanupWork {
     }
 
     /// "example dot com" becomes "example.com", and "readme dot md" becomes "readme.md". Works from
-    /// the right so that chains join too ("api dot example dot com"). Returns the origins of the
-    /// web addresses that it made, which are lower-cased; file names keep the speaker's case.
-    private mutating func joinDots() -> Set<Int> {
+    /// the right so that chains join too ("api dot example dot com"). Returns the origins of every
+    /// address that it made, and separately of the web addresses, which are lower-cased; file names
+    /// keep the speaker's case.
+    private mutating func joinDots() -> (addresses: Set<Int>, webAddresses: Set<Int>) {
+        var addresses = Set<Int>()
         var webAddresses = Set<Int>()
         var made: (index: Int, web: Bool)?
         var i = t.count - 2
@@ -76,6 +78,7 @@ extension CleanupWork {
                 if let web {
                     let core = t[i - 1].core + "." + t[i + 1].core
                     merge((i - 1)...(i + 1), into: web ? core.lowercased() : core)
+                    addresses.insert(t[i - 1].origin)
                     if web { webAddresses.insert(t[i - 1].origin) }
                     made = (i - 1, web)
                     i -= 2
@@ -84,7 +87,7 @@ extension CleanupWork {
             }
             i -= 1
         }
-        return webAddresses
+        return (addresses, webAddresses)
     }
 
     /// "name at example.com" becomes "name@example.com", only when the dot rule made the address.
@@ -100,19 +103,26 @@ extension CleanupWork {
         }
     }
 
-    /// "sprintengine slash Bark" becomes "sprintengine/Bark". After an ordinary small word the
-    /// slash starts a path instead ("to slash landing" becomes "to /landing"), unless the next
-    /// word is a small word too ("and slash or" becomes "and/or").
-    private mutating func joinSlashes() {
-        var i = 0
-        while i + 1 < t.count {
-            guard t[i].lower == "slash", isBare(i), canJoinRight(i + 1) else { i += 1; continue }
-            let next = t[i + 1]
-            if canJoinLeft(i - 1), !L.functionWords.contains(t[i - 1].lower) || L.functionWords.contains(next.lower) {
-                merge((i - 1)...(i + 1), into: t[i - 1].core + "/" + next.core)
-            } else {
-                merge(i...(i + 1), into: "/" + next.core)
-                i += 1
+    /// "example.com slash pricing" becomes "example.com/pricing", and "docs slash readme.md" becomes
+    /// "docs/readme.md". A slash joins only when one of its two words is an address that the dot rule
+    /// made, or a path that was joined onto one. People say "slash" as a word far more often than they
+    /// dictate a path, so "a forward slash in the terminal" and "slash command" stay as words.
+    private mutating func joinSlashes(_ addresses: Set<Int>) {
+        var paths = addresses
+        var joined = true
+        while joined {
+            joined = false
+            var i = 1
+            while i + 1 < t.count {
+                if t[i].lower == "slash", isBare(i), canJoinLeft(i - 1), canJoinRight(i + 1),
+                   paths.contains(t[i - 1].origin) || paths.contains(t[i + 1].origin) {
+                    let core = t[i - 1].core + "/" + t[i + 1].core
+                    merge((i - 1)...(i + 1), into: core)
+                    paths.insert(t[i - 1].origin)
+                    joined = true
+                } else {
+                    i += 1
+                }
             }
         }
     }

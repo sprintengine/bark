@@ -10,14 +10,12 @@ struct SpokenSymbolsTests {
 
     /// Each pair is what was heard and what cleanup should make of it.
     static let changed: [(String, String)] = [
-        // Slash.
-        ("The source code is on GitHub sprintengine slash Bark.", "The source code is on GitHub sprintengine/Bark."),
-        ("We need a separate route to slash landing", "We need a separate route to /landing"),
-        ("Open src slash app slash main", "Open src/app/main"),
-        ("Go to slash settings slash privacy, then save", "Go to /settings/privacy, then save"),
-        ("Run the slash review command", "Run the /review command"),
-        ("Slash help lists them", "/help lists them"),
-        ("You can use and slash or here", "You can use and/or here"),
+        // Slash, only next to an address or file name.
+        ("See example dot com slash pricing", "See example.com/pricing"),
+        ("Go to example dot com slash pricing slash plans, then save", "Go to example.com/pricing/plans, then save"),
+        ("Open docs slash readme dot md", "Open docs/readme.md"),
+        ("Open src slash docs slash readme dot md now", "Open src/docs/readme.md now"),
+        ("Go to example dot com, it has a slash through the logo", "Go to example.com, it has a slash through the logo"),
         // Dot in web addresses and file names.
         ("It is on example dot com.", "It is on example.com."),
         ("Call api dot example dot com, then retry", "Call api.example.com, then retry"),
@@ -55,6 +53,12 @@ struct SpokenSymbolsTests {
         "Look at the dot",
         "It ends with a slash",
         "Just slash",
+        "Essentially, actions is equivalent to me typing a forward slash in the terminal",
+        "Show a big list of all the sort of slash command options that I can run",
+        "The source code is on GitHub sprintengine slash Bark.",
+        "We need a separate route to slash landing",
+        "You can use and slash or here",
+        "I'm using slash like a word",
         "It costs a few euros",
         "Euros are fine",
         "Five people came",
