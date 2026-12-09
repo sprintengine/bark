@@ -96,9 +96,13 @@ public struct InsertionAnchor: Equatable, Sendable {
 public struct Mishearing: Equatable, Sendable {
     public var heard: String
     public var intended: String
-    public init(heard: String, intended: String) {
+    /// The fix starts a sentence, so a capital letter on its first word says nothing about
+    /// whether the word is a name.
+    public var atSentenceStart: Bool
+    public init(heard: String, intended: String, atSentenceStart: Bool = false) {
         self.heard = heard
         self.intended = intended
+        self.atSentenceStart = atSentenceStart
     }
 }
 
@@ -119,7 +123,9 @@ extension EditDiff {
     /// rewrite.
     public static func classify(inserted: String, edited: String) -> EditOutcome {
         let old = words(inserted)
-        let new = words(edited)
+        let editedChars = Array(edited)
+        let newTokens = wordTokens(editedChars)
+        let new = newTokens.map(\.word)
         if old.count > maxDiffWords || new.count > maxDiffWords { return .rewrite }
         let hunks = diffWords(old, new)
         if hunks.isEmpty { return .unchanged }
@@ -127,7 +133,11 @@ extension EditDiff {
         if old.isEmpty || (old.count > maxFixWords && removed * 2 > old.count) { return .rewrite }
         let fixes = hunks
             .filter { (1...maxFixWords).contains($0.removed.count) && (1...maxFixWords).contains($0.added.count) }
-            .map { Mishearing(heard: $0.removed.joined(separator: " "), intended: $0.added.joined(separator: " ")) }
+            .map { hunk in
+                Mishearing(heard: hunk.removed.joined(separator: " "), intended: hunk.added.joined(separator: " "),
+                           atSentenceStart: hunk.newStart < newTokens.count
+                               && startsSentence(editedChars, at: newTokens[hunk.newStart].offset))
+            }
             .filter { $0.heard != $0.intended && misheardAs($0.heard, $0.intended) }
         return .edited(fixes: fixes)
     }
@@ -156,6 +166,14 @@ extension EditDiff {
     }
 
     // MARK: Words
+
+    /// Whether the token at `offset` begins a sentence: nothing but spaces and opening quotes
+    /// come before it, or the text before it ends a sentence or a line.
+    static func startsSentence(_ text: [Character], at offset: Int) -> Bool {
+        var index = offset - 1
+        while index >= 0, text[index] == " " || text[index] == "\t" || "\"'“‘(".contains(text[index]) { index -= 1 }
+        return index < 0 || ".?!\n\r".contains(text[index])
+    }
 
     static func isAlphanumeric(_ c: Character) -> Bool { c.isLetter || c.isNumber }
 

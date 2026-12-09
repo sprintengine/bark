@@ -21,7 +21,7 @@ struct EditDiffTests {
         let edited = inserted.replacingOccurrences(of: "Their", with: "They're")
         let region = try #require(anchor.locate(in: edited))
         #expect(region == "They're going to ship the release on Friday. ")
-        #expect(EditDiff.classify(inserted: anchor.inserted, edited: region) == .edited(fixes: [fix("Their", "They're")]))
+        #expect(EditDiff.classify(inserted: anchor.inserted, edited: region) == .edited(fixes: [Mishearing(heard: "Their", intended: "They're", atSentenceStart: true)]))
     }
 
     @Test func nameFixIsAMisheardCandidate() throws {

@@ -201,7 +201,7 @@ public struct LearnedStore: Sendable {
             index = items.count - 1
         }
         if !model.isEmpty && !items[index].models.contains(model) { items[index].models.append(model) }
-        let promotions = review(&items[index])
+        let promotions = review(&items[index], atSentenceStart: fix.atSentenceStart)
         forgetOldest()
         return promotions
     }
@@ -233,10 +233,13 @@ public struct LearnedStore: Sendable {
     }
 
     /// Applies the promotion rules to an item that was just seen again.
-    private func review(_ item: inout LearnedItem) -> [Promotion] {
+    private func review(_ item: inout LearnedItem, atSentenceStart: Bool) -> [Promotion] {
         var promotions: [Promotion] = []
         let medicine = involvesMedicine(item.heard, item.intended)
-        if !item.vocabulary && !medicine && Self.isUncommonTerm(item.intended) {
+        // At the start of a sentence every word is capitalised, so "Weather" → "Whether" there
+        // is judged as "whether", not as a name.
+        let isTerm = Self.isUncommonTerm(atSentenceStart ? Self.lowercasingFirstLetter(item.intended) : item.intended)
+        if !item.vocabulary && !medicine && isTerm {
             item.vocabulary = true
             promotions.append(.vocabulary(item.intended))
         }
@@ -257,7 +260,7 @@ public struct LearnedStore: Sendable {
                 item.status = .suggested
                 item.reason = Self.commonWordReason
             } else if !item.heard.trimmingCharacters(in: .whitespaces).contains(where: \.isWhitespace),
-                      !Self.isUncommonTerm(item.intended) {
+                      !isTerm {
                 // One word for another ("model" → "modal") is applied only when the intended
                 // word is a name or term ("Park" → "Bark").
                 item.status = .suggested
@@ -329,6 +332,11 @@ public struct LearnedStore: Sendable {
     /// A name, place, product or identifier worth biasing towards: some word is capitalised,
     /// mixed-case or identifier-like, and is not an everyday word that is merely capitalised at a
     /// sentence start.
+    static func lowercasingFirstLetter(_ phrase: String) -> String {
+        guard let first = phrase.first else { return phrase }
+        return first.lowercased() + phrase.dropFirst()
+    }
+
     static func isUncommonTerm(_ phrase: String) -> Bool {
         phrase.split(whereSeparator: \.isWhitespace).contains { raw in
             var word = Substring(raw)

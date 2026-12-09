@@ -48,6 +48,21 @@ struct LearnedStoreTests {
             == [.vocabulary("Ogham"), .correction(from: "Occam", to: "Ogham", models: [model])])
     }
 
+    @Test func aCapitalAtTheStartOfASentenceIsNotTakenForAName() {
+        var store = LearnedStore()
+        for (heard, intended) in [("Weather", "Whether"), ("Model", "Modal")] {
+            let promotions = store.observe(Mishearing(heard: heard, intended: intended, atSentenceStart: true), model: model, now: 1)
+            #expect(promotions.isEmpty, "\(heard)")
+        }
+        #expect(store.suggestions.allSatisfy { $0.reason == LearnedStore.ordinaryWordReason })
+        // A name that keeps a capital inside the word is still a term at a sentence start.
+        #expect(store.observe(Mishearing(heard: "Get hub", intended: "GitHub", atSentenceStart: true), model: model, now: 1)
+            .contains(.vocabulary("GitHub")))
+        #expect(EditDiff.classify(inserted: "Weather we go. Ask about weather.", edited: "Whether we go. Ask about whether.")
+            == .edited(fixes: [Mishearing(heard: "Weather", intended: "Whether", atSentenceStart: true),
+                               Mishearing(heard: "weather", intended: "whether", atSentenceStart: false)]))
+    }
+
     @Test func anEverydayWordHeardIsOnlySuggested() {
         var store = LearnedStore()
         // The term still joins the vocabulary, but "cloud" is not replaced in every sentence.
