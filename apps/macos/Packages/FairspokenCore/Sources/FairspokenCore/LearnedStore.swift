@@ -7,10 +7,10 @@ import Foundation
 /// models that produced it. Only the word pair is stored, never the sentence around it.
 /// Promotion:
 /// - an uncommon capitalised name or term is added to the vocabulary the first time it is fixed;
-/// - a mapping becomes a correction, scoped to those speech models, after it is seen twice;
-/// - a mapping between two medicine-like words, a look-alike/sound-alike medicine, or a single
-///   short word is never applied automatically: it waits in Suggestions for the user to accept
-///   or dismiss.
+/// - a mapping becomes a correction, scoped to those speech models, the first time it is fixed;
+/// - a mapping between two medicine-like words, a look-alike/sound-alike medicine, a single
+///   short word, or a single everyday word heard is never applied automatically: it waits in
+///   Suggestions for the user to accept or dismiss.
 ///
 /// Applied entries are marked `origin: learned` in settings. Once an item has been applied,
 /// accepted or dismissed it is never promoted again, so a learned entry the user deletes stays
@@ -80,6 +80,23 @@ public enum Promotion: Equatable, Sendable {
     case correction(from: String, to: String, models: [String])
 }
 
+/// What one fix added to settings, so that the user can take it back straight away.
+public struct LearnedChange: Equatable, Sendable {
+    /// The `LearnedItem` that the fix counted towards.
+    public var itemID: String
+    public var heard: String
+    public var intended: String
+    /// The promotions that changed settings.
+    public var promotions: [Promotion]
+
+    public init(itemID: String, heard: String, intended: String, promotions: [Promotion]) {
+        self.itemID = itemID
+        self.heard = heard
+        self.intended = intended
+        self.promotions = promotions
+    }
+}
+
 /// The medicines in the bundled vocabulary packs (`is_drug_term` in vocabulary_packs.rs): each
 /// `drug` term and its accepted spellings, compared ignoring case, spacing, hyphens and accents.
 public struct DrugLexicon: Sendable {
@@ -124,13 +141,15 @@ public struct DrugLexicon: Sendable {
 }
 
 public struct LearnedStore: Sendable {
-    /// Sightings before a word mapping becomes a correction.
-    public static let correctionSightings = 2
+    /// Sightings before a word mapping becomes a correction. One, because a fix is often made
+    /// only once; the rules in `review` keep the risky mappings in Suggestions instead.
+    public static let correctionSightings = 1
     /// Oldest items are forgotten beyond this many.
     public static let maxItems = 500
 
     public static let medicineReason = "Medicine names are never changed automatically. Check this before accepting it."
     public static let shortWordReason = "Short words are never replaced automatically."
+    public static let commonWordReason = "Everyday words are never replaced automatically, because the change would apply in every sentence."
 
     public private(set) var items: [LearnedItem]
     public var drugs: DrugLexicon
@@ -161,6 +180,12 @@ public struct LearnedStore: Sendable {
     // MARK: Learning
 
     public var suggestions: [LearnedItem] { items.filter { $0.status == .suggested } }
+
+    /// The item that counts sightings of `fix`.
+    public func item(for fix: Mishearing) -> LearnedItem? {
+        let heardKey = fix.heard.lowercased()
+        return items.first { $0.heard.lowercased() == heardKey && $0.intended == fix.intended }
+    }
 
     /// Counts one sighting of `fix` from `model` and returns what it now earns.
     public mutating func observe(_ fix: Mishearing, model: String, now: Int64) -> [Promotion] {
@@ -225,6 +250,11 @@ public struct LearnedStore: Sendable {
             if Self.isShortSingleWord(item.heard) {
                 item.status = .suggested
                 item.reason = Self.shortWordReason
+            } else if Self.isCommonSingleWord(item.heard) {
+                // "cloud" → "Claude" as a blind replacement would change every "cloud" in every
+                // sentence. The intended term can still join the vocabulary above.
+                item.status = .suggested
+                item.reason = Self.commonWordReason
             } else {
                 item.status = .applied
                 promotions.append(.correction(from: item.heard, to: item.intended, models: item.models))
@@ -258,10 +288,35 @@ public struct LearnedStore: Sendable {
         return changes
     }
 
+    /// Takes back what `apply` added for one fix, when the user presses Undo. Only learned
+    /// entries are removed, so a term or correction that the user added themselves stays.
+    public static func undo(_ promotions: [Promotion], in settings: inout AppSettings) {
+        for promotion in promotions {
+            switch promotion {
+            case .vocabulary(let term):
+                guard let learned = settings.learnedVocabularyHints.firstIndex(where: { $0.lowercased() == term.lowercased() }) else { continue }
+                settings.learnedVocabularyHints.remove(at: learned)
+                settings.vocabularyHints.removeAll { $0.lowercased() == term.lowercased() }
+            case .correction(let from, let to, _):
+                settings.transcriptCorrections.removeAll {
+                    $0.origin == .learned && $0.from.lowercased() == from.lowercased() && $0.to == to
+                }
+            }
+        }
+    }
+
     // MARK: Rules
 
     static func isShortSingleWord(_ phrase: String) -> Bool {
         !phrase.contains(where: \.isWhitespace) && phrase.count <= 3
+    }
+
+    /// One everyday word, such as "cloud", that appears in many sentences.
+    static func isCommonSingleWord(_ phrase: String) -> Bool {
+        var word = Substring(phrase.trimmingCharacters(in: .whitespaces))
+        while let first = word.first, !EditDiff.isAlphanumeric(first) { word = word.dropFirst() }
+        while let last = word.last, !EditDiff.isAlphanumeric(last) { word = word.dropLast() }
+        return !word.contains(where: \.isWhitespace) && commonWords.contains(word.lowercased())
     }
 
     /// A name, place, product or identifier worth biasing towards: some word is capitalised,
@@ -280,7 +335,10 @@ public struct LearnedStore: Sendable {
     }
 
     /// Everyday English words, including those that start sentences. A short list, not a
-    /// frequency dictionary: it only has to stop sentence-initial capitals from looking like names.
+    /// frequency dictionary. It stops sentence-initial capitals from looking like names, and it
+    /// keeps a fix of an everyday word (`isCommonSingleWord`) from becoming a blind replacement.
+    /// Words that are also common names or product names are left out, so that a fix to one of
+    /// them can still add it to the vocabulary.
     static let commonWords: Set<String> = Set("""
         a about above after again against all also am an and any are aren't as \
         at back be because been before being below between both but by can can't cannot could couldn't \
@@ -298,7 +356,26 @@ public struct LearnedStore: Sendable {
         work would wouldn't yes yesterday yet you you'd you'll you're you've your yours yourself \
         yourselves monday tuesday wednesday thursday friday saturday sunday january february march \
         april june july august september october november december dear hello hey sorry maybe also \
-        actually anyway great cheers best regards morning afternoon evening night week year month day
+        actually anyway great cheers best regards morning afternoon evening night week year month day \
+        able across add added after ago agree ahead air almost alone along already although always \
+        among another answer around ask asked away bad bag ball bank base bed big bit board \
+        body book break bring brought build built busy buy call called came car card care carry \
+        case cause change check child children city class clean clear close closed cloud clouds code \
+        cold come coming company complete cost course cover cut data date deal decide different \
+        door done draft drop early easy eat else email end enough error even ever example \
+        except eye face fact family far fast feel file files fill find fine finish fire fix floor \
+        follow food form forward found free friend front full fun game gave give given glad group \
+        grow half hand happen happy hard head hear heard help high hold home hour hours house \
+        idea important inside issue keep kind knew lake large late later lead learn least leave left \
+        less letter level life light line list little live long lot love low main man mean meet \
+        meeting mind minute minutes miss moment money move name near nearly note nothing number \
+        often old open order page paper part pass past pay people person phone pick place plan \
+        point post power price problem public pull push put question quick quite rain reach \
+        read ready real reason red remember report rest result road room round run save saw school \
+        send sent set short show side sign simple since site small sound speak start state stay \
+        step stop story street strong talk team tell test text through told top town tried true try \
+        turn type understand use used user using usually view wait walk wall watch water week \
+        weekend whole wide window words world write wrong
         """.split(whereSeparator: \.isWhitespace).map(String.init))
 
     /// Medicines whose names are easily confused with another medicine's (look-alike/sound-alike
