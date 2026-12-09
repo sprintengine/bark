@@ -80,6 +80,11 @@ struct SpokenSymbolsTests {
         #expect(Self.clean("route to slash landing for two euros", .verbatim) == "route to slash landing for two euros")
     }
 
+    @Test func spokenCommandsSwitchTurnsSymbolsOff() {
+        let options = CleanupOptions.full.restricted(by: CleanupSettings(spokenCommands: false))
+        #expect(TranscriptCleanup.clean("Route to slash landing for two euros", options: options).text == "Route to slash landing for two euros")
+    }
+
     @Test func recordsAFormattingEdit() {
         let edits = TranscriptCleanup.clean("See example dot com", options: .full).edits
         #expect(edits.contains(CleanupEdit(kind: .formatting, removed: "example dot com", inserted: "example.com")))
