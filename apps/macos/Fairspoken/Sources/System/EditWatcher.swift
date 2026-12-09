@@ -53,8 +53,10 @@ final class EditWatcher {
         var anchor: InsertionAnchor
         var dictation: Dictation
         var armedAt: ContinuousClock.Instant
-        /// The dictation's region from the latest read that still found it.
+        /// The dictation's region from the latest read that still found it and is settled.
         var intact: String?
+        /// The previous poll's region, so that a poll taken mid-typing is not kept.
+        var lastPoll: String?
     }
 
     private let settings: SettingsStore
@@ -142,7 +144,7 @@ final class EditWatcher {
     /// in a multi-line editor Return only adds a line, and the next poll sees a cleared field.
     func returnPressed() {
         guard let pending = watch else { return }
-        Task { _ = await refresh(pending) }
+        Task { _ = await refresh(pending, settled: true) }
     }
 
     private func startPolling() {
@@ -161,7 +163,7 @@ final class EditWatcher {
                     due = focused == .some(false)
                 }
                 // The dictation is gone (sent, cleared or deleted): evaluate the intact copy now.
-                if !due { due = await self.refresh(pending) == .gone }
+                if !due { due = await self.refresh(pending, settled: false) == .gone }
                 // Still the same watch: a new dictation may have replaced it while AX answered.
                 if due, let current = self.watch, current.armedAt == pending.armedAt {
                     self.watch = nil
@@ -196,14 +198,17 @@ final class EditWatcher {
     }
 
     /// Reads the field and keeps the dictation as the latest intact copy while it is still there.
-    /// A dictation that was never seen intact is not reported gone: the paste may not show yet.
-    private func refresh(_ pending: Watch) async -> Reading {
+    /// A poll's reading is kept only when it matches the previous poll's, so that a word being
+    /// typed ("Claud") is not kept; a read on Return (`settled`) is kept at once. A dictation
+    /// that was never seen intact is not reported gone: the paste may not show yet.
+    private func refresh(_ pending: Watch, settled: Bool) async -> Reading {
         let reading = await read(pending)
         // Still the same watch: a new dictation may have replaced it while AX answered.
         guard let current = watch, current.armedAt == pending.armedAt else { return .unknown }
         switch reading {
         case .found(let region):
-            watch?.intact = region
+            if settled || region == current.lastPoll { watch?.intact = region }
+            if !settled { watch?.lastPoll = region }
             return reading
         case .gone:
             return current.intact == nil ? .unknown : .gone

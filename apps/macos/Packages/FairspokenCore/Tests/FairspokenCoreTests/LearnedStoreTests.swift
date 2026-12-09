@@ -35,6 +35,19 @@ struct LearnedStoreTests {
         #expect(store.items[0].models == [model, "large-v3-turbo"])
     }
 
+    @Test func oneWordIsReplacedOnlyByANameOrTerm() {
+        var store = LearnedStore()
+        for (heard, intended) in [("model", "modal"), ("weather", "whether"), ("loose", "lose")] {
+            #expect(store.observe(fix(heard, intended), model: model, now: 1).isEmpty, "\(heard)")
+        }
+        #expect(store.suggestions.count == 3)
+        #expect(store.suggestions.allSatisfy { $0.reason == LearnedStore.ordinaryWordReason })
+        #expect(store.observe(fix("Park", "Bark"), model: model, now: 1)
+            == [.vocabulary("Bark"), .correction(from: "Park", to: "Bark", models: [model])])
+        #expect(store.observe(fix("Occam", "Ogham"), model: model, now: 1)
+            == [.vocabulary("Ogham"), .correction(from: "Occam", to: "Ogham", models: [model])])
+    }
+
     @Test func anEverydayWordHeardIsOnlySuggested() {
         var store = LearnedStore()
         // The term still joins the vocabulary, but "cloud" is not replaced in every sentence.
@@ -99,7 +112,7 @@ struct LearnedStoreTests {
         #expect(learning.suggestions.first?.reason == LearnedStore.medicineReason)
         var plain = LearnedStore()
         _ = plain.observe(fix("Zyloric", "allopurinol"), model: model, now: 1)
-        #expect(plain.suggestions.isEmpty)
+        #expect(plain.suggestions.first?.reason != LearnedStore.medicineReason)
     }
 
     @Test func shortSingleWordsWaitForTheUser() {
