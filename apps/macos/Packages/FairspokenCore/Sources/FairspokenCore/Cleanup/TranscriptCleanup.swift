@@ -29,6 +29,7 @@ public enum TranscriptCleanup {
         if options.corrections { work.applyCueCorrections() }
         if options.restarts { work.removePartialRestarts() }
         if options.fillers { work.removeSoftFillers() }
+        if options.spokenSymbols { work.applySpokenSymbols() }
         if options.punctuationTidy { work.tidyPunctuation() }
         if options.sentenceCase { work.applySentenceCase() }
         if options.dropFinalFullStopWhenShort { work.dropFinalFullStopIfShort() }
@@ -51,7 +52,7 @@ struct CleanupWork {
     var t: [WordToken]
     var edits: [PositionedEdit] = []
     private var sequence = 0
-    private let tags = TagCache()
+    let tags = TagCache()
 
     init(_ tokens: [WordToken]) { t = tokens }
 
