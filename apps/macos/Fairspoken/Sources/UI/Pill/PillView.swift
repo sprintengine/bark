@@ -108,6 +108,7 @@ struct PillView: View {
         case .listening: true
         case .transcribing: true
         case .failed: failure?.canRetry ?? false
+        case .learned: true
         default: false
         }
     }
@@ -120,6 +121,7 @@ struct PillView: View {
         case .transcribing: transcribingRow
         case .done(let result): doneRow(result)
         case .failed: if let failure { failureRow(failure) }
+        case .learned(let changes): learnedRow(changes)
         case .idle: readyRow
         }
     }
@@ -229,6 +231,28 @@ struct PillView: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// What was learned from the user's fix ("cloud → Claude"), and Undo.
+    private func learnedRow(_ changes: [LearnedChange]) -> some View {
+        HStack(spacing: 6) {
+            PillGlyph(symbol: "character.book.closed")
+            Text(changes.map { Self.corrects($0) ? "\($0.heard) → \($0.intended)" : $0.intended }.joined(separator: ", "))
+                .font(.system(size: 13, weight: .medium)).foregroundStyle(Crystal.ink).lineLimit(1)
+                .frame(maxWidth: 360, alignment: .leading)
+                .accessibilityLabel("Learned " + changes.map { Self.corrects($0) ? "\($0.heard) as \($0.intended)" : $0.intended }
+                    .joined(separator: ", "))
+            PillTextButton(title: "Undo", color: Crystal.primary) { dictation.undoLearned() }
+        }
+        .padding(.leading, 6)
+        .padding(.trailing, 2)
+        .frame(height: Self.height)
+        .accessibilityElement(children: .contain)
+    }
+
+    /// Whether the change added a correction, not only a vocabulary term.
+    private static func corrects(_ change: LearnedChange) -> Bool {
+        change.promotions.contains { if case .correction = $0 { true } else { false } }
+    }
+
     /// Before a recording (screenshots and the demo only: the floating pill hides when idle).
     private var readyRow: some View {
         HStack(spacing: 6) {
@@ -308,6 +332,7 @@ struct PillView: View {
         case .transcribing: 2
         case .done: 3
         case .failed: 4
+        case .learned: 5
         }
     }
 

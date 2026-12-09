@@ -79,7 +79,7 @@
 {"raw": "I'll be there at five. Scratch that. I'll be there at six.", "expected": "I'll be there at six.", "category": "selfCorrection", "note": "sentence-initial 'Scratch that' deletes the previous sentence"}
 {"raw": "The dose is 50 mg, I mean 25 mg, twice a day.", "expected": "The dose is 25 mg, twice a day.", "category": "selfCorrection", "note": "dose repaired with 'I mean', repair keeps its own comma"}
 {"raw": "See you on Tuesday. Sorry, Wednesday.", "expected": "See you on Wednesday.", "category": "selfCorrection", "note": "repair in the next sentence keeps its full stop, drops the first"}
-{"raw": "It costs 50 euros, sorry, 60.", "expected": "It costs 60 euros.", "category": "selfCorrection", "note": "number repair without a unit keeps the original unit"}
+{"raw": "It costs 50 euros, sorry, 60.", "expected": "It costs €60.", "category": "selfCorrection", "note": "number repair without a unit keeps the original unit, which then becomes a symbol"}
 {"raw": "The meeting is at 3 pm, sorry, 4 pm.", "expected": "The meeting is at 4 pm.", "category": "selfCorrection", "note": "time repaired with 'sorry'"}
 {"raw": "Book it for Thursday, no sorry, Friday.", "expected": "Book it for Friday.", "category": "selfCorrection", "note": "weekday repaired with 'no sorry'"}
 {"raw": "We're flying out on Tuesday, sorry, on Wednesday.", "expected": "We're flying out on Wednesday.", "category": "selfCorrection", "note": "repeated preposition: the wrong 'on' goes too"}
@@ -335,7 +335,7 @@
 {"raw": "I can't make 5, sorry. 6?", "expected": "I can't make 5, sorry. 6?", "category": "mustNotChange", "note": "sorry ending its sentence before a number"}
 {"raw": "If you need it, it is in the drawer.", "expected": "If you need it, it is in the drawer.", "category": "mustNotChange", "note": "a comma closing an if clause separates two words"}
 {"raw": "If you like this, this one is better.", "expected": "If you like this, this one is better.", "category": "mustNotChange", "note": "a comma closing an if clause separates two words"}
-{"raw": "They cost five euros each. The total is ten.", "expected": "They cost five euros each. The total is ten.", "category": "mustNotChange", "note": "each can end a sentence"}
+{"raw": "They cost five euros each. The total is ten.", "expected": "They cost €5 each. The total is ten.", "category": "punctuation", "note": "each can end a sentence"}
 {"raw": "That's all I can think of. The rest is fine.", "expected": "That's all I can think of. The rest is fine.", "category": "mustNotChange", "note": "of can end a sentence"}
 {"raw": "Take vitamin A. The dose is small.", "expected": "Take vitamin A. The dose is small.", "category": "mustNotChange", "note": "a capital A is a letter, not the article"}
 {"raw": "We need new line items in the budget.", "expected": "We need new line items in the budget.", "category": "mustNotChange", "note": "new line items is a noun phrase"}

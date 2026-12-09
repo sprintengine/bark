@@ -18,19 +18,61 @@ struct LearnedStoreTests {
         return DrugLexicon(packs: [(try? Data(contentsOf: pack)) ?? Data()])
     }()
 
-    @Test func uncommonNameJoinsTheVocabularyOnTheFirstFix() {
+    @Test func uncommonNameJoinsTheVocabularyAndCorrectsOnTheFirstFix() {
         var store = LearnedStore()
-        #expect(store.observe(fix("Neve", "Niamh"), model: model, now: 1) == [.vocabulary("Niamh")])
-        // A second sighting adds the scoped correction, never the term again.
-        #expect(store.observe(fix("neve", "Niamh"), model: model, now: 2) == [.correction(from: "Neve", to: "Niamh", models: [model])])
-        #expect(store.observe(fix("Neve", "Niamh"), model: model, now: 3).isEmpty)
+        #expect(store.observe(fix("Neve", "Niamh"), model: model, now: 1)
+            == [.vocabulary("Niamh"), .correction(from: "Neve", to: "Niamh", models: [model])])
+        // Seeing it again adds nothing twice.
+        #expect(store.observe(fix("neve", "Niamh"), model: model, now: 2).isEmpty)
+        #expect(store.item(for: fix("neve", "Niamh"))?.count == 2)
     }
 
-    @Test func commonWordMappingNeedsTwoSightingsAndRecordsItsModels() {
+    @Test func aPhraseBecomesACorrectionOnTheFirstFix() {
         var store = LearnedStore()
+        #expect(store.observe(fix("pie torch", "PyTorch"), model: model, now: 1)
+            == [.vocabulary("PyTorch"), .correction(from: "pie torch", to: "PyTorch", models: [model])])
+        _ = store.observe(fix("pie torch", "PyTorch"), model: "large-v3-turbo", now: 2)
+        #expect(store.items[0].models == [model, "large-v3-turbo"])
+    }
+
+    @Test func oneWordIsReplacedOnlyByANameOrTerm() {
+        var store = LearnedStore()
+        for (heard, intended) in [("model", "modal"), ("weather", "whether"), ("loose", "lose")] {
+            #expect(store.observe(fix(heard, intended), model: model, now: 1).isEmpty, "\(heard)")
+        }
+        #expect(store.suggestions.count == 3)
+        #expect(store.suggestions.allSatisfy { $0.reason == LearnedStore.ordinaryWordReason })
+        #expect(store.observe(fix("Park", "Bark"), model: model, now: 1)
+            == [.vocabulary("Bark"), .correction(from: "Park", to: "Bark", models: [model])])
+        #expect(store.observe(fix("Occam", "Ogham"), model: model, now: 1)
+            == [.vocabulary("Ogham"), .correction(from: "Occam", to: "Ogham", models: [model])])
+    }
+
+    @Test func aCapitalAtTheStartOfASentenceIsNotTakenForAName() {
+        var store = LearnedStore()
+        for (heard, intended) in [("Weather", "Whether"), ("Model", "Modal")] {
+            let promotions = store.observe(Mishearing(heard: heard, intended: intended, atSentenceStart: true), model: model, now: 1)
+            #expect(promotions.isEmpty, "\(heard)")
+        }
+        #expect(store.suggestions.allSatisfy { $0.reason == LearnedStore.ordinaryWordReason })
+        // A name that keeps a capital inside the word is still a term at a sentence start.
+        #expect(store.observe(Mishearing(heard: "Get hub", intended: "GitHub", atSentenceStart: true), model: model, now: 1)
+            .contains(.vocabulary("GitHub")))
+        #expect(EditDiff.classify(inserted: "Weather we go. Ask about weather.", edited: "Whether we go. Ask about whether.")
+            == .edited(fixes: [Mishearing(heard: "Weather", intended: "Whether", atSentenceStart: true),
+                               Mishearing(heard: "weather", intended: "whether", atSentenceStart: false)]))
+    }
+
+    @Test func anEverydayWordHeardIsOnlySuggested() {
+        var store = LearnedStore()
+        // The term still joins the vocabulary, but "cloud" is not replaced in every sentence.
+        #expect(store.observe(fix("cloud", "Claude"), model: model, now: 1) == [.vocabulary("Claude")])
         #expect(store.observe(fix("their", "there"), model: model, now: 1).isEmpty)
-        #expect(store.observe(fix("their", "there"), model: "large-v3-turbo", now: 2)
-            == [.correction(from: "their", to: "there", models: [model, "large-v3-turbo"])])
+        #expect(store.suggestions.map(\.heard) == ["cloud", "their"])
+        #expect(store.suggestions.allSatisfy { $0.reason == LearnedStore.commonWordReason })
+        #expect(LearnedStore.isCommonSingleWord("Cloud,"))
+        #expect(!LearnedStore.isCommonSingleWord("cloud code"))
+        #expect(!LearnedStore.isCommonSingleWord("Neve"))
     }
 
     @Test func sentenceInitialCapitalsAndCaseOnlyFixesAreNotCorrections() {
@@ -66,8 +108,7 @@ struct LearnedStoreTests {
     @Test func aCommonWordHeardForAMedicineStillLearns() {
         var store = LearnedStore()
         // Only the intended side is a medicine, and not a look-alike one.
-        #expect(store.observe(fix("ram a pill", "ramipril"), model: model, now: 1).isEmpty)
-        #expect(store.observe(fix("ram a pill", "ramipril"), model: model, now: 2)
+        #expect(store.observe(fix("ram a pill", "ramipril"), model: model, now: 1)
             == [.correction(from: "ram a pill", to: "ramipril", models: [model])])
         #expect(store.suggestions.isEmpty)
     }
@@ -86,13 +127,12 @@ struct LearnedStoreTests {
         #expect(learning.suggestions.first?.reason == LearnedStore.medicineReason)
         var plain = LearnedStore()
         _ = plain.observe(fix("Zyloric", "allopurinol"), model: model, now: 1)
-        #expect(plain.suggestions.isEmpty)
+        #expect(plain.suggestions.first?.reason != LearnedStore.medicineReason)
     }
 
     @Test func shortSingleWordsWaitForTheUser() {
         var store = LearnedStore()
-        _ = store.observe(fix("an", "and"), model: model, now: 1)
-        #expect(store.observe(fix("an", "and"), model: model, now: 2).isEmpty)
+        #expect(store.observe(fix("an", "and"), model: model, now: 1).isEmpty)
         #expect(store.suggestions.first?.reason == LearnedStore.shortWordReason)
     }
 
@@ -112,6 +152,26 @@ struct LearnedStoreTests {
         #expect(settings.transcriptCorrections[0].origin == .manual)
         #expect(settings.transcriptCorrections[1].origin == .learned)
         #expect(settings.transcriptCorrections[1].models == [model])
+    }
+
+    @Test func undoRemovesOnlyWhatWasLearned() throws {
+        var settings = AppSettings()
+        settings.vocabularyHints = ["Claude"]
+        settings.transcriptCorrections = [TranscriptCorrection(from: "neve", to: "Niamh")]
+        let promotions: [Promotion] = [.vocabulary("Niamh"), .correction(from: "Neve", to: "Niamh", models: [model])]
+        LearnedStore.apply(promotions + [.correction(from: "pie torch", to: "PyTorch", models: [])], to: &settings)
+        LearnedStore.undo(promotions + [.vocabulary("Claude")], in: &settings)
+        // The user's own term and correction stay, as does the other learned correction.
+        #expect(settings.vocabularyHints == ["Claude"])
+        #expect(settings.learnedVocabularyHints.isEmpty)
+        #expect(settings.transcriptCorrections.map(\.from) == ["neve", "pie torch"])
+
+        // Undo dismisses the item, so the same fix is never learned again.
+        var store = LearnedStore()
+        _ = store.observe(fix("Neve", "Niamh"), model: model, now: 1)
+        let id = try #require(store.item(for: fix("Neve", "Niamh"))).id
+        store.dismiss(id)
+        #expect(store.observe(fix("Neve", "Niamh"), model: model, now: 2).isEmpty)
     }
 
     @Test func aFullDictionaryIsLeftAlone() {
