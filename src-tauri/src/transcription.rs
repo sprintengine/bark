@@ -1797,12 +1797,10 @@ fn whisper_params<'a>(language: &'a str, initial_prompt: Option<&str>) -> FullPa
         params.set_initial_prompt(&initial_prompt.replace('\0', " "));
     }
 
-    if language == "auto" {
-        params.set_language(None);
-        params.set_detect_language(true);
-    } else {
-        params.set_language(Some(language));
-    }
+    // whisper.cpp detects the language when it is "auto". Its
+    // `detect_language` flag means "detect it and stop", which would leave
+    // the transcript empty, so it stays off.
+    params.set_language(Some(language));
     params
 }
 

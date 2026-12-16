@@ -17,6 +17,7 @@ mod ensemble;
 mod format_classifier;
 mod format_context;
 mod host;
+mod host_protocol;
 mod hugging_face;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod learned;

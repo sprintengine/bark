@@ -19,10 +19,11 @@ pub(super) fn test_runtime(
     job_tx: mpsc::SyncSender<super::TranscriptionJob>,
     metrics: Arc<Mutex<HostMetrics>>,
 ) -> HostRuntime {
+    let live = Arc::new(HostLiveConfig::new(&config));
     HostRuntime {
         job_tx,
         metrics,
-        live: Arc::new(HostLiveConfig::new(&config)),
+        live: Arc::clone(&live),
         models: ModelService::default(),
         config_path: std::env::temp_dir().join(format!(
             "fairspoken-host-config-test-{}.json",
@@ -33,7 +34,15 @@ pub(super) fn test_runtime(
         batch_admissions: super::Slots::new(config.worker_count + config.queue_capacity),
         public_handlers: super::Slots::new(super::MAX_PUBLIC_HANDLERS),
         authenticated_handlers: super::Slots::new(super::MAX_AUTHENTICATED_HANDLERS),
-        polish: None,
+        polish: Arc::new(super::HostPolish::new(
+            Arc::new(crate::local_models::LocalModels::new(
+                std::env::temp_dir().join("bark-host-test-polish"),
+            )),
+            live,
+            Default::default(),
+            false,
+        )),
+        live_streams: Arc::new(super::LiveRegistry::default()),
     }
 }
 
@@ -48,7 +57,7 @@ pub(super) fn serve_test_host(runtime: Arc<HostRuntime>) -> std::net::SocketAddr
     let metrics = Arc::clone(&runtime.metrics);
     let server = tiny_http::Server::http("127.0.0.1:0").expect("bind");
     let addr = server.server_addr().to_ip().expect("ip address");
-    thread::spawn(move || super::serve(&server, &runtime, &metrics, &updater, "127.0.0.1:0"));
+    thread::spawn(move || super::serve(&server, &runtime, &metrics, Some(&updater), "127.0.0.1:0"));
     addr
 }
 

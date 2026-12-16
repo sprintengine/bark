@@ -23,14 +23,10 @@ pub const FINISH_CANCELLED: &str = "Transcription was cancelled";
 const HEALTH_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(10);
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RemoteHealth {
-    pub ok: bool,
-    pub mode: String,
-    pub backend: String,
-    pub server_version: Option<String>,
-}
+/// The health answer now lives with the rest of the protocol types.
+pub use crate::host_protocol::Health as RemoteHealth;
+pub use crate::host_protocol::BACKEND_ID;
+use crate::host_protocol::{encode_audio_frame, encode_wav};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -363,49 +359,6 @@ pub fn transcribe_remote(
     Ok(result)
 }
 
-pub fn read_stream_frame(reader: &mut impl Read) -> Result<Option<AudioFrame>, String> {
-    let mut header = [0_u8; 8];
-    if !read_exact_or_eof(reader, &mut header)? {
-        return Ok(None);
-    }
-
-    let sample_rate = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
-    let sample_count = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
-    if sample_rate == 0 || sample_rate > 192_000 {
-        return Err("Remote stream frame has an unsupported sample rate".to_string());
-    }
-    if sample_count == 0 {
-        return Ok(Some(AudioFrame {
-            pcm_i16: Vec::new(),
-            sample_rate,
-        }));
-    }
-    if sample_count > 192_000 {
-        return Err("Remote stream frame is too large".to_string());
-    }
-
-    let mut payload = vec![0_u8; sample_count * 2];
-    reader
-        .read_exact(&mut payload)
-        .map_err(|err| format!("Failed to read remote stream frame: {err}"))?;
-    let pcm_i16 = payload
-        .chunks_exact(2)
-        .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]))
-        .collect();
-    Ok(Some(AudioFrame {
-        pcm_i16,
-        sample_rate,
-    }))
-}
-
-fn write_stream_frame(frame: &AudioFrame, target: &mut Vec<u8>) {
-    target.extend_from_slice(&frame.sample_rate.to_le_bytes());
-    target.extend_from_slice(&(frame.pcm_i16.len() as u32).to_le_bytes());
-    for sample in &frame.pcm_i16 {
-        target.extend_from_slice(&sample.to_le_bytes());
-    }
-}
-
 /// The streaming request body: captured frames, brought down to 16 kHz (the
 /// rate hosts transcribe at, a third of the bytes of 48 kHz capture) and
 /// encoded as protocol frames. Each frame carries its rate, so a host takes
@@ -427,7 +380,7 @@ impl AudioFrameReader {
         }
     }
 
-    fn to_stream_rate(&mut self, frame: AudioFrame) -> AudioFrame {
+    fn resample_to_stream_rate(&mut self, frame: AudioFrame) -> AudioFrame {
         if self
             .downsampler
             .as_ref()
@@ -446,7 +399,7 @@ impl AudioFrameReader {
 
     fn encode(&mut self, frame: &AudioFrame) {
         let mut encoded = Vec::with_capacity(8 + frame.pcm_i16.len() * 2);
-        write_stream_frame(frame, &mut encoded);
+        encode_audio_frame(frame, &mut encoded);
         self.pending = Cursor::new(encoded);
     }
 }
@@ -464,7 +417,7 @@ impl Read for AudioFrameReader {
 
             match self.rx.recv() {
                 Ok(frame) => {
-                    let frame = self.to_stream_rate(frame);
+                    let frame = self.resample_to_stream_rate(frame);
                     // A few capture samples may not complete an output yet.
                     if !frame.pcm_i16.is_empty() {
                         self.encode(&frame);
@@ -489,79 +442,6 @@ impl Read for AudioFrameReader {
         }
     }
 }
-
-fn read_exact_or_eof(reader: &mut impl Read, target: &mut [u8]) -> Result<bool, String> {
-    let mut read = 0;
-    while read < target.len() {
-        match reader.read(&mut target[read..]) {
-            Ok(0) if read == 0 => return Ok(false),
-            Ok(0) => return Err("Remote stream ended mid-frame".to_string()),
-            Ok(n) => read += n,
-            Err(err) => return Err(format!("Failed to read remote stream: {err}")),
-        }
-    }
-    Ok(true)
-}
-
-#[allow(dead_code)]
-pub fn encode_wav(recording: &Recording) -> Result<Vec<u8>, String> {
-    let mut cursor = Cursor::new(Vec::new());
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: recording.sample_rate,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    {
-        let mut writer = hound::WavWriter::new(&mut cursor, spec)
-            .map_err(|err| format!("Failed to create WAV encoder: {err}"))?;
-        for sample in &recording.pcm_i16 {
-            writer
-                .write_sample(*sample)
-                .map_err(|err| format!("Failed to encode WAV sample: {err}"))?;
-        }
-        writer
-            .finalize()
-            .map_err(|err| format!("Failed to finalize WAV: {err}"))?;
-    }
-    Ok(cursor.into_inner())
-}
-
-pub fn decode_wav(bytes: &[u8]) -> Result<Recording, String> {
-    let cursor = Cursor::new(bytes);
-    let mut reader =
-        hound::WavReader::new(cursor).map_err(|err| format!("Failed to read WAV: {err}"))?;
-    let spec = reader.spec();
-    if spec.channels == 0 {
-        return Err("WAV file has no audio channels".to_string());
-    }
-    if spec.bits_per_sample != 16 || spec.sample_format != hound::SampleFormat::Int {
-        return Err("Only 16-bit PCM WAV audio is supported".to_string());
-    }
-
-    let channels = usize::from(spec.channels);
-    let mut pcm_i16 = Vec::new();
-    let mut frame = Vec::with_capacity(channels);
-    for sample in reader.samples::<i16>() {
-        frame.push(sample.map_err(|err| format!("Failed to decode WAV sample: {err}"))?);
-        if frame.len() == channels {
-            let sum: i32 = frame.iter().map(|sample| i32::from(*sample)).sum();
-            pcm_i16.push((sum / channels as i32) as i16);
-            frame.clear();
-        }
-    }
-
-    Ok(Recording {
-        pcm_i16,
-        sample_rate: spec.sample_rate,
-        dropped_stream_frames: 0,
-    })
-}
-
-/// Engine identifier sent over the remote-host protocol and stored in
-/// transcript history. Parakeet is the default engine; a host built with the
-/// `whisper` feature also accepts the legacy "whisper" identifier.
-pub const BACKEND_ID: &str = "parakeet";
 
 pub fn selected_model_id(settings: &Settings) -> &'static str {
     settings.model.model_id()
@@ -705,47 +585,15 @@ fn host_is_private_name(host: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        decode_wav, encode_wav, format_remote_error, read_stream_frame, remote_connect_timeout,
-        resolve_remote_target, resolve_remote_target_with, validate_remote_base_url,
-        write_stream_frame,
+        format_remote_error, remote_connect_timeout, resolve_remote_target,
+        resolve_remote_target_with, validate_remote_base_url,
     };
-    use crate::audio::{AudioFrame, Recording};
+    use crate::audio::AudioFrame;
+    use crate::host_protocol::{read_body_frame, BodyFrame};
     use crate::settings::{Settings, TranscriptionLocation};
 
     const TEST_CLOUD_URL: &str = "https://cloud.example.com";
     use std::time::Duration;
-
-    #[test]
-    fn wav_round_trip_preserves_mono_pcm() {
-        let recording = Recording {
-            pcm_i16: vec![0, 1000, -1000],
-            sample_rate: 16_000,
-            dropped_stream_frames: 0,
-        };
-
-        let wav = encode_wav(&recording).expect("encode wav");
-        let decoded = decode_wav(&wav).expect("decode wav");
-
-        assert_eq!(decoded.sample_rate, 16_000);
-        assert_eq!(decoded.pcm_i16, recording.pcm_i16);
-    }
-
-    #[test]
-    fn stream_frame_round_trip_preserves_audio_frame() {
-        let frame = AudioFrame {
-            pcm_i16: vec![1, -2, 3],
-            sample_rate: 48_000,
-        };
-        let mut encoded = Vec::new();
-        write_stream_frame(&frame, &mut encoded);
-
-        let decoded = read_stream_frame(&mut encoded.as_slice())
-            .expect("decode frame")
-            .expect("frame exists");
-
-        assert_eq!(decoded.sample_rate, frame.sample_rate);
-        assert_eq!(decoded.pcm_i16, frame.pcm_i16);
-    }
 
     #[test]
     fn remote_stream_uses_configured_connect_timeout_only() {
@@ -772,8 +620,11 @@ mod tests {
             .unwrap();
         let mut reader = body.as_slice();
         let mut decoded = Vec::new();
-        while let Some(frame) = read_stream_frame(&mut reader).unwrap() {
-            decoded.push(frame);
+        while let Some(frame) = read_body_frame(&mut reader).unwrap() {
+            match frame {
+                BodyFrame::Audio(frame) => decoded.push(frame),
+                BodyFrame::Request(_) => panic!("the old client sends no request frames"),
+            }
         }
         decoded
     }
@@ -868,18 +719,6 @@ mod tests {
             .expect_err("cancel ends the wait");
         assert_eq!(err, super::FINISH_CANCELLED);
         assert!(started.elapsed() < Duration::from_secs(2));
-    }
-
-    #[test]
-    fn stream_frame_rejects_unsupported_sample_rate() {
-        let mut encoded = Vec::new();
-        encoded.extend_from_slice(&0_u32.to_le_bytes());
-        encoded.extend_from_slice(&1_u32.to_le_bytes());
-        encoded.extend_from_slice(&1_i16.to_le_bytes());
-
-        let err = read_stream_frame(&mut encoded.as_slice()).expect_err("zero sample rate rejects");
-
-        assert!(err.contains("sample rate"));
     }
 
     #[test]

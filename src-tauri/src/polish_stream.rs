@@ -125,9 +125,13 @@ impl PolishStream {
     }
 
     /// Raw bytes already sealed, so callers can tell how much work is left.
-    #[cfg(test)]
     pub fn sealed_raw_len(&self) -> usize {
         self.sealed_raw.len()
+    }
+
+    /// The polished text of the sealed raw prefix.
+    pub fn sealed(&self) -> &str {
+        &self.sealed
     }
 
     /// Seals `raw[..end]` with `sealed_text` appended to the polished prefix,
@@ -146,7 +150,7 @@ impl PolishStream {
 
     /// Whether `raw` extends the sealed raw prefix byte for byte. Chunk
     /// merging only appends, so anything else is a rebuilt transcript.
-    fn extends_sealed(&self, raw: &str) -> bool {
+    pub fn extends_sealed(&self, raw: &str) -> bool {
         raw.starts_with(&self.sealed_raw)
     }
 
