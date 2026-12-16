@@ -1,8 +1,11 @@
 //! The words of one line while the cleanup works on them, and the removal
 //! that every deletion rule shares.
 
+use std::collections::HashSet;
+
 use super::{EditKind, PositionedEdit, StageOptions};
 use crate::lexicon::{self, has};
+use crate::polish_input::Format;
 use crate::text::{self, Token, CLOSERS};
 
 pub(crate) struct Work {
@@ -10,6 +13,11 @@ pub(crate) struct Work {
     pub edits: Vec<PositionedEdit>,
     sequence: usize,
     pub english: bool,
+    /// The text goes to code, which turns on the code-only spoken forms.
+    pub code: bool,
+    /// The origins of the words that the spoken forms stage may not change:
+    /// quoted words, code and dictionary terms. The stage fills it in.
+    pub frozen: HashSet<usize>,
     /// Dictionary terms written in lowercase. A capital never moves onto one.
     lowercase_terms: Vec<String>,
     /// Every dictionary term and misspelling as its words in lowercase, for
@@ -26,6 +34,8 @@ impl Work {
             edits: Vec::new(),
             sequence: 0,
             english: options.is_english(),
+            code: options.format == Format::Code,
+            frozen: HashSet::new(),
             lowercase_terms: options
                 .dictionary
                 .iter()
