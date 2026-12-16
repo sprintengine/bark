@@ -397,7 +397,9 @@ words from `repair_prefixes` that have no punctuation, then one of:
 - **day:** a word in `weekdays` or `relative_days`;
 - **month:** a word in `months` that starts with a capital;
 - **number:** a run of number tokens with no punctuation between them,
-  optionally followed by a counted word;
+  optionally followed by a counted word. An "and" with no punctuation joins
+  the run when it sits between a scale word and a cardinal ("one hundred and
+  six"), as in the number grammar of the spoken forms;
 - **name:** one to three name words;
 - **term:** an occurrence of a dictionary term, written exactly as the term.
 
@@ -415,7 +417,8 @@ counted word or not, both readings are tried, with the counted word first.
 The **reparandum** is the words just before the cue, of the same class as the
 repair. Its last word may not have `?` or `!`, so an answered question is not
 a correction. For a day or a month it is one word. For a number it is a run of
-number tokens, optionally followed by a counted word. When the repair has a
+number tokens, read the same way as the repair's, optionally followed by a
+counted word. When the repair has a
 counted word, the reparandum must have the same one, in the singular or the
 plural, or both must be time markers (`am`, `pm`, `a.m`, `p.m`, `o'clock`).
 "2 kids, sorry, 3 dogs" is not a correction. For a name it is one to three

@@ -450,12 +450,8 @@ impl Work {
             candidates.push(make(j, RepairClass::Month, None));
         } else if is_number(word) {
             let mut e = j;
-            while e + 1 < self.len()
-                && self.tokens[e].trail.is_empty()
-                && is_number(&self.tokens[e + 1])
-                && !self.tokens[e + 1].quoted
-            {
-                e += 1;
+            while let Some(next) = self.number_run_continues(e) {
+                e = next;
             }
             if e + 1 < self.len() && self.tokens[e].trail.is_empty() && self.is_counted_word(e + 1)
             {
@@ -551,12 +547,8 @@ impl Work {
                         return None;
                     }
                 }
-                while s > 0
-                    && self.tokens[s - 1].trail.is_empty()
-                    && is_number(&self.tokens[s - 1])
-                    && !self.tokens[s - 1].quoted
-                {
-                    s -= 1;
+                while let Some(previous) = self.number_run_reaches_back(s) {
+                    s = previous;
                 }
                 s
             }
@@ -754,6 +746,47 @@ impl Work {
             }
         }
         None
+    }
+
+    /// The next word of a run of number tokens after word `e`: the next
+    /// number token, or the cardinal after an "and" that follows a scale word
+    /// ("one hundred and six"). No punctuation may sit between them.
+    fn number_run_continues(&self, e: usize) -> Option<usize> {
+        let joins =
+            |k: usize| k < self.len() && is_number(&self.tokens[k]) && !self.tokens[k].quoted;
+        if !self.tokens[e].trail.is_empty() {
+            return None;
+        }
+        if joins(e + 1) {
+            return Some(e + 1);
+        }
+        let after_and = e + 2;
+        (has(lexicon::SCALES, self.lower(e))
+            && joins(after_and)
+            && self.lower(e + 1) == "and"
+            && self.tokens[e + 1].trail.is_empty()
+            && !self.tokens[e + 1].quoted
+            && has(
+                lexicon::CARDINALS,
+                self.lower(after_and).split('-').next().unwrap_or(""),
+            ))
+        .then_some(after_and)
+    }
+
+    /// The word before word `s` that extends a run of number tokens back, as
+    /// `number_run_continues` reads it forward.
+    fn number_run_reaches_back(&self, s: usize) -> Option<usize> {
+        if s == 0 {
+            return None;
+        }
+        if is_number(&self.tokens[s - 1])
+            && !self.tokens[s - 1].quoted
+            && self.number_run_continues(s - 1) == Some(s)
+        {
+            return Some(s - 1);
+        }
+        (s >= 2 && self.number_run_continues(s - 2) == Some(s) && !self.tokens[s - 2].quoted)
+            .then(|| s - 2)
     }
 
     // The guard and the sentence rule.
