@@ -104,7 +104,11 @@ the [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) release `b10930`
 ## Runtimes and libraries
 
 - **ONNX Runtime** (downloaded by the `ort` crate at build time) — MIT,
-  © Microsoft Corporation.
+  © Microsoft Corporation. The native macOS apps link it too, inside
+  bark-core, for the cleanup tagger.
+- **tokenizers** ([huggingface/tokenizers](https://github.com/huggingface/tokenizers),
+  the Rust crate, which reads the cleanup tagger's `tokenizer.json`) —
+  Apache License 2.0, © Hugging Face, Inc. It uses Oniguruma (BSD-2-Clause).
 - **whisper.cpp** (compiled in only with `--features whisper`) — MIT.
 - **Tauri** — MIT OR Apache-2.0.
 - **rphonetic** 4 ([Dalvany/rphonetic](https://github.com/Dalvany/rphonetic),

@@ -599,6 +599,7 @@ impl HostMetrics {
             pairing_password_source: live.auth().pairing_password_source(),
             voice_activity_detection: live.voice_activity_detection(),
             polish_model: live.polish_model(),
+            cleanup_tagger: live.cleanup_tagger_model(),
             model: live.model_summary(),
             models: inventory.models,
             model_download: self.model_download.clone(),
@@ -721,6 +722,9 @@ pub(super) struct StatsSnapshot<'a> {
     pub(super) voice_activity_detection: bool,
     /// The polish model's catalog id, or `null` for none.
     pub(super) polish_model: Option<&'static str>,
+    /// The loaded cleanup tagger's model id, or `null` while the rules make
+    /// the deletions. Never its path.
+    pub(super) cleanup_tagger: Option<String>,
     /// The served model: one id when uniform across workers, else "mixed".
     pub(super) model: String,
     /// Every model this build can serve, installed or not, with the workers

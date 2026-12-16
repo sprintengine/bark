@@ -6,6 +6,11 @@
 //! `bark-core-ffi`) the Mac app call it for every text step, so each step
 //! exists once. The callers run the speech and polish models; this library
 //! builds the polish model's input and checks what it returns.
+//!
+//! The one exception is the cleanup tagger's model runtime
+//! (`tagger::OnnxTagger`), behind the `tagger` feature, which reads a model
+//! directory and runs ONNX Runtime. The pipeline itself only takes a
+//! `tagger::WordTagger`, so it stays pure.
 
 pub mod app_categories;
 pub mod corrections;
@@ -20,6 +25,7 @@ pub mod polish;
 pub mod polish_input;
 pub mod spoken_forms;
 pub mod style;
+pub mod tagger;
 mod text;
 pub mod transcript_cleanup;
 pub mod vocabulary;

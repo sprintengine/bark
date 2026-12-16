@@ -30,7 +30,12 @@ pub(super) fn handle_request(
     // host and gets one; they reveal nothing else.
     if matches!((request.method(), path), (&Method::Get, "/v1/hello")) {
         let name = runtime.live.name();
-        let hello = Hello::new(&name, SERVER_VERSION, runtime.live.auth().mode());
+        let hello = Hello::new(
+            &name,
+            SERVER_VERSION,
+            runtime.live.auth().mode(),
+            runtime.live.cleanup_tagger_model().is_some(),
+        );
         let body = serde_json::to_string(&hello)
             .map_err(|err| format!("Failed to serialize hello response: {err}"))?;
         return respond_json(request, StatusCode(200), body);
@@ -273,6 +278,7 @@ pub(super) fn handle_batch_transcription(
         outcome,
         &options,
         &runtime.polish,
+        runtime.live.cleanup_tagger(),
         None,
         duration_seconds,
         super_request,
@@ -441,6 +447,7 @@ pub(super) fn handle_stream_transcription(
         outcome,
         &options,
         &runtime.polish,
+        runtime.live.cleanup_tagger(),
         Some(&stream_text),
         duration_seconds,
         super_request,

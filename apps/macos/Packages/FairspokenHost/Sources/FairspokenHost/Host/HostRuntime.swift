@@ -41,6 +41,8 @@ public final class HostRuntime: Sendable {
     private let sizes = Mutex<[String: Int64]>([:])
     /// Called (on an arbitrary thread) after the live settings change.
     private let onLiveChange = Mutex<(@Sendable (HostLiveSettings) -> Void)?>(nil)
+    /// The cleanup tagger and its model id, once its model has loaded.
+    private let loadedTagger = Mutex<(tagger: CleanupTagger, model: String)?>(nil)
 
     public var knownModels: Set<String> { Set(backend.catalog.map(\.id)) }
 
@@ -113,6 +115,25 @@ public final class HostRuntime: Sendable {
 
     /// The name `/v1/hello` and `/v1/pair` report.
     public var displayName: String { name.withLock { $0 } }
+
+    /// The cleanup tagger for the pipeline, or nil while the rules make the deletions.
+    public var cleanupTagger: CleanupTagger? { loadedTagger.withLock { $0?.tagger } }
+
+    /// The loaded tagger's model id for `/v1/stats` and `/v1/hello`, never its path.
+    public var cleanupTaggerModel: String? { loadedTagger.withLock { $0?.model } }
+
+    /// Loads the cleanup tagger that the environment or the config file names, or the one in
+    /// the default folder, in the background, so that the host starts at once. Dictations
+    /// before it is ready use the rules.
+    public func loadCleanupTagger(environment: [String: String] = ProcessInfo.processInfo.environment) {
+        let source = CleanupTaggerLoader.source(environment: environment, saved: configuration.cleanupTagger,
+                                                configURL: configURL)
+        Task.detached(priority: .utility) { [weak self] in
+            guard let tagger = CleanupTaggerLoader.load(source) else { return }
+            let model = tagger.modelId()
+            self?.loadedTagger.withLock { $0 = (tagger, model) }
+        }
+    }
 
     /// Renames the host (app only); empty goes back to this Mac's name.
     public func setDisplayName(_ next: String) {
@@ -193,9 +214,10 @@ public final class HostRuntime: Sendable {
         let source = pairingPasswordSource
         let bindAddr = bindAddr
         let models = modelInfos()
+        let tagger = cleanupTaggerModel
         return metrics.locked { s in
             HostMetrics.snapshot(s, bindAddr: bindAddr, serverVersion: serverVersion, live: live, models: models,
-                                 pairingEnabled: pairing, pairingSource: source)
+                                 pairingEnabled: pairing, pairingSource: source, cleanupTagger: tagger)
         }
     }
 
@@ -206,11 +228,12 @@ public final class HostRuntime: Sendable {
         let source = pairingPasswordSource
         let bindAddr = bindAddr
         let models = modelInfos()
+        let tagger = cleanupTaggerModel
         let result = metrics.locked { s -> Result<(EventSubscription, HostJSON), EventHub.SubscribeError> in
             do {
                 let sub = try metrics.events.subscribe()
                 return .success((sub, HostMetrics.snapshot(s, bindAddr: bindAddr, serverVersion: serverVersion, live: live, models: models,
-                                 pairingEnabled: pairing, pairingSource: source)))
+                                 pairingEnabled: pairing, pairingSource: source, cleanupTagger: tagger)))
             } catch let error as EventHub.SubscribeError {
                 return .failure(error)
             } catch {
@@ -228,10 +251,11 @@ public final class HostRuntime: Sendable {
         let source = pairingPasswordSource
         let bindAddr = bindAddr
         let models = modelInfos()
+        let tagger = cleanupTaggerModel
         return metrics.locked { s in
             let frames = metrics.events.observe()
             return (HostMetrics.snapshot(s, bindAddr: bindAddr, serverVersion: serverVersion, live: live, models: models,
-                                 pairingEnabled: pairing, pairingSource: source), frames)
+                                 pairingEnabled: pairing, pairingSource: source, cleanupTagger: tagger), frames)
         }
     }
 

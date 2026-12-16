@@ -7,6 +7,31 @@ license = "MIT"
 repository = "https://github.com/sprintengine/bark"
 edition = "2021"
 
+[features]
+# The cleanup tagger's model runtime (`tagger::OnnxTagger`): ONNX Runtime, the
+# tokenizer and the SHA-256 check of the model file. Without it, bark-core
+# still has the tagger's decoder and the pipeline still takes a tagger, but
+# nothing in it can load a model. The crate that links the final binary
+# decides how ONNX Runtime is linked: the desktop app already links it for
+# its speech models, and bark-core-ffi turns on `ort/download-binaries`.
+tagger = ["dep:ort", "dep:tokenizers", "dep:sha2"]
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The same version and features as the desktop app's own `ort`, so that a
+# build links one ONNX Runtime.
+ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "api-24"], optional = true }
+# The same features as parakeet-rs uses, so that the desktop app builds one
+# copy of the tokenizer and its regex engine.
+tokenizers = { version = "0.23.1", default-features = false, features = ["onig"], optional = true }
+sha2 = { version = "0.11", optional = true }
+
+[dev-dependencies]
+# The tests link a downloaded ONNX Runtime. They only load a model when
+# BARK_CLEANUP_TAGGER_TEST_MODEL names one (tests/tagger_model.rs).
+ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "api-24", "download-binaries", "tls-native"] }
+
+[[example]]
+name = "cleanup_tagger"
+required-features = ["tagger"]

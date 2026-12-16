@@ -369,8 +369,11 @@ dependencies = [
 name = "bark-core"
 version = "0.1.0"
 dependencies = [
+ "ort",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
+ "tokenizers",
 ]
 
 [[package]]
@@ -378,6 +381,7 @@ name = "bark-core-ffi"
 version = "0.1.0"
 dependencies = [
  "bark-core",
+ "ort",
  "uniffi",
 ]
 

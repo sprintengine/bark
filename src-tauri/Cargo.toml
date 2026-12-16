@@ -22,7 +22,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 # The text pipeline, shared with the Mac app.
-bark-core = { path = "../crates/bark-core" }
+bark-core = { path = "../crates/bark-core", features = ["tagger"] }
 tauri = { version = "2", features = ["macos-private-api"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }

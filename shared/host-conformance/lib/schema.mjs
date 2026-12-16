@@ -88,6 +88,7 @@ export const STATS_SPEC = {
   pairingEnabled: t.bool,
   voiceActivityDetection: t.bool,
   polishModel: t.stringOrNull,
+  cleanupTagger: t.stringOrNull,
   model: t.nestring,
   models: t.array(itemOf(MODEL)),
   modelDownload: t.nullOr(t.object(DOWNLOAD)),

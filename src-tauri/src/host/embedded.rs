@@ -109,6 +109,15 @@ pub fn start(options: EmbeddedOptions) -> Result<EmbeddedHost, String> {
     live.set_saved_model_links(saved.model_links.clone());
     live.set_saved_polish_model(polish_model.map(str::to_string));
     live.set_voice_activity_detection(saved.voice_activity_detection);
+    super::cleanup_tagger::load_in_background(
+        Arc::clone(live),
+        super::cleanup_tagger::source(
+            crate::app_dirs::env_var(super::cleanup_tagger::CLEANUP_TAGGER_ENV).as_deref(),
+            saved.cleanup_tagger.as_deref(),
+            &runtime.config_path,
+        ),
+    );
+    live.set_saved_cleanup_tagger(saved.cleanup_tagger.clone());
     let (auth, _) = HostAuth::resolve(
         None,
         saved.token.clone(),

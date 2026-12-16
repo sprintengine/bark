@@ -54,4 +54,19 @@ export default [
       ctx.note(`${s.workerCount} worker(s), queueCapacity ${s.queueCapacity}, model ${s.model}, installed: ${installed.join(', ') || 'none'}`);
     },
   },
+  {
+    name: 'stats.cleanup-tagger',
+    description: 'cleanupTagger in /v1/stats is null or a model id of 12 hex digits (never a path), and /v1/hello lists "cleanupTagger" in its features exactly when it is not null',
+    async run(ctx) {
+      const stats = await ctx.host.get('/v1/stats');
+      check(stats.status === 200, `GET /v1/stats: ${describe(stats)}`);
+      const id = stats.json.cleanupTagger;
+      check(id === null || /^[0-9a-f]{12}$/.test(id), `cleanupTagger should be null or 12 hex digits, got ${JSON.stringify(id)}`);
+      const hello = await ctx.host.get('/v1/hello', { auth: 'none' });
+      check(hello.status === 200, `GET /v1/hello: ${describe(hello)}`);
+      const listed = (hello.json.features || []).includes('cleanupTagger');
+      check(listed === (id !== null), `/v1/hello ${listed ? 'lists' : 'does not list'} cleanupTagger, but /v1/stats has cleanupTagger ${JSON.stringify(id)}`);
+      ctx.note(id === null ? 'no cleanup tagger: the rules make the deletions' : `cleanup tagger ${id}`);
+    },
+  },
 ];

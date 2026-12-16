@@ -63,6 +63,7 @@ public actor EmbeddedHost {
         let listener = try await bind(sharing: sharing, preferredPort: preferredPort, limits: limits, router: router)
         runtime.setBindAddr(host: loopback, port: listener.boundPort)
         runtime.startWorkers()
+        runtime.loadCleanupTagger()
         let endpoint = Endpoint(baseURL: url(listener.boundPort), port: listener.boundPort, token: credentials.token ?? "", sharing: sharing)
         return EmbeddedHost(runtime: runtime, router: router, endpoint: endpoint, listener: listener, configURL: configURL,
                             preferredPort: preferredPort, limits: limits)
