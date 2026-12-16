@@ -590,6 +590,12 @@ has no punctuation joins the word before it and the word after it when:
   `top_level_domains` (a web address), a word in `file_extensions` (a file
   name), or an address of the same kind that the rule has just made.
 
+A word made only of letters joins a web address even when it is code-like
+because of a capital inside it: "GitHub dot com" becomes `github.com`. This
+holds only when a bare "dot" and a word in `top_level_domains` follow it.
+Everywhere else such a word stays code, so "the GitHub dot product idea" and
+"fetchUser dot json" stay as spoken.
+
 A web address is lower-cased. A file name keeps the speaker's case
 (`README.md`). The trailing punctuation of the last word is kept.
 

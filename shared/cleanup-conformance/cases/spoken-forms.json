@@ -818,6 +818,38 @@
       "why": "A slash next to an address joins."
     },
     {
+      "id": "spoken.web-mixed-case",
+      "stage": "spoken_forms",
+      "input": "Visit GitHub dot com today.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Visit github.com today.",
+      "why": "A word made only of letters joins a web address even with a capital inside it, and the address is lower-cased."
+    },
+    {
+      "id": "spoken.web-mixed-case-path",
+      "stage": "spoken_forms",
+      "input": "Open GitHub dot com slash bark.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Open github.com/bark.",
+      "why": "A mixed-case web address takes a path like any other."
+    },
+    {
+      "id": "spoken.mixed-case-dot-product",
+      "stage": "spoken_forms",
+      "input": "Discuss the GitHub dot product idea.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Discuss the GitHub dot product idea.",
+      "why": "A mixed-case word stays code when the word after dot is not a top-level domain."
+    },
+    {
+      "id": "spoken.camel-case-file-name",
+      "stage": "spoken_forms",
+      "input": "Open fetchUser dot json.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Open fetchUser dot json.",
+      "why": "Only a top-level domain lets a mixed-case word join, so a file name after it stays as spoken."
+    },
+    {
       "id": "spoken.email",
       "stage": "spoken_forms",
       "input": "Write to dev at example dot com.",

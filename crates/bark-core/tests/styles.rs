@@ -879,14 +879,8 @@ fn spoken_symbols_are_written() {
             "The config is in settings.json",
         ),
         (
-            "Visit example dot com slash sprintengine slash Bark",
-            "Visit example.com/sprintengine/Bark",
-        ),
-        // A word of code is never changed, and "GitHub" has a capital inside
-        // it, so its address stays as spoken.
-        (
-            "Visit GitHub dot com slash sprintengine",
-            "Visit GitHub dot com slash sprintengine",
+            "Visit GitHub dot com slash sprintengine slash Bark",
+            "Visit github.com/sprintengine/Bark",
         ),
         // Email addresses.
         (

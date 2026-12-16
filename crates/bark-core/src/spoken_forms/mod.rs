@@ -40,14 +40,14 @@ pub fn write_spoken_forms(text: &str, options: &StageOptions) -> String {
 impl Work {
     pub fn apply_spoken_forms(&mut self) {
         let terms = self.term_mask();
-        self.frozen = self
-            .tokens
-            .iter()
-            .zip(terms)
-            .filter(|(t, in_term)| {
-                t.quoted || *in_term || (is_code_like(t.core()) && !is_number(t))
+        self.frozen = (0..self.len())
+            .filter(|&i| {
+                let t = &self.tokens[i];
+                t.quoted
+                    || terms[i]
+                    || (is_code_like(t.core()) && !is_number(t) && !self.names_a_website(i))
             })
-            .map(|(t, _)| t.origin)
+            .map(|i| self.tokens[i].origin)
             .collect();
         let (addresses, web_addresses) = self.join_dots();
         self.join_emails(&web_addresses);
@@ -61,6 +61,20 @@ impl Work {
             self.apply_casing_cues();
         }
         self.write_numbers();
+    }
+
+    /// A word made only of letters, in any case, that a bare "dot" and a
+    /// top-level domain follow: "GitHub dot com" is a web address, even though
+    /// "GitHub" would otherwise count as code.
+    fn names_a_website(&self, i: usize) -> bool {
+        i + 2 < self.len()
+            && self.tokens[i].core().chars().all(char::is_alphabetic)
+            && self.tokens[i].trail.is_empty()
+            && self.lower(i + 1) == "dot"
+            && self.tokens[i + 1].lead.is_empty()
+            && self.tokens[i + 1].trail.is_empty()
+            && self.tokens[i + 2].lead.is_empty()
+            && has(lexicon::TOP_LEVEL_DOMAINS, self.lower(i + 2))
     }
 
     /// A word that the stage may change: not punctuation alone, not quoted,
@@ -469,6 +483,12 @@ mod tests {
             "he said \"example dot com\" twice"
         );
         assert_eq!(forms("set src/main dot rs"), "set src/main dot rs");
+        assert_eq!(forms("visit GitHub dot com"), "visit github.com");
+        assert_eq!(
+            forms("the GitHub dot product idea"),
+            "the GitHub dot product idea"
+        );
+        assert_eq!(forms("open fetchUser dot json"), "open fetchUser dot json");
         let options = StageOptions {
             dictionary: vec![DictionaryEntry::new("Dash Dash Go")],
             ..StageOptions::new("en")
