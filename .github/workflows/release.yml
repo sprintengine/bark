@@ -204,7 +204,7 @@ jobs:
             platform: windows-x86_64
             target: ""
             bundles: nsis
-            hostBinary: src-tauri/target/release/transcription-host.exe
+            hostBinary: target/release/transcription-host.exe
             hostTarget: windows-x64
           # The transcription host only, signed and notarized. Macs run the
           # native apps (the macos-app job), not the Tauri app. No Intel Mac
@@ -214,7 +214,7 @@ jobs:
             platform: darwin-aarch64
             target: aarch64-apple-darwin
             bundles: ""
-            hostBinary: src-tauri/target/aarch64-apple-darwin/release/transcription-host
+            hostBinary: target/aarch64-apple-darwin/release/transcription-host
             hostTarget: macos-arm64
           - name: linux
             # ubuntu-24.04 (glibc 2.39): the prebuilt ONNX Runtime pulled in by
@@ -225,7 +225,7 @@ jobs:
             platform: linux-x86_64
             target: ""
             bundles: appimage,deb
-            hostBinary: src-tauri/target/release/transcription-host
+            hostBinary: target/release/transcription-host
             hostTarget: linux-x64
           # The transcription host only: there is no Linux arm64 desktop app.
           # Same glibc 2.39 floor as the x64 leg.
@@ -234,7 +234,7 @@ jobs:
             platform: linux-aarch64
             target: ""
             bundles: ""
-            hostBinary: src-tauri/target/release/transcription-host
+            hostBinary: target/release/transcription-host
             hostTarget: linux-arm64
 
     # Windows runners default to pwsh, where "${VERSION}" is an empty
@@ -278,7 +278,7 @@ jobs:
       - name: Cache Rust build outputs
         uses: swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          workspaces: src-tauri -> target
+          workspaces: . -> target
           key: ${{ matrix.platform }}
 
       - name: Install Windows native dependencies
@@ -369,7 +369,7 @@ jobs:
             exit 1
           fi
           npx tauri build --bundles "$BUNDLES" --config "$config"
-          echo "BUNDLE_DIR=src-tauri/target/release/bundle" >> "$GITHUB_ENV"
+          echo "BUNDLE_DIR=target/release/bundle" >> "$GITHUB_ENV"
 
       # createUpdaterArtifacts signs the AppImage and, on Tauri 2, the .deb as
       # well: a .deb install updates from the linux-x86_64-deb entry of
@@ -383,13 +383,13 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           npx tauri build --bundles "$BUNDLES" --config '{"bundle":{"createUpdaterArtifacts":true}}'
-          for deb in src-tauri/target/release/bundle/deb/*.deb; do
+          for deb in target/release/bundle/deb/*.deb; do
             if [ ! -f "$deb.sig" ]; then
               echo "Signing $(basename "$deb") for the updater."
               npx tauri signer sign "$deb" > /dev/null
             fi
           done
-          echo "BUNDLE_DIR=src-tauri/target/release/bundle" >> "$GITHUB_ENV"
+          echo "BUNDLE_DIR=target/release/bundle" >> "$GITHUB_ENV"
 
       # Renames the bundles so every leg's files can share one release, checks
       # each updater signature against the shipped public key, and writes this

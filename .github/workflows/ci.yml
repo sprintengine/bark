@@ -66,7 +66,7 @@ jobs:
       - name: Cache Rust build outputs
         uses: swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          workspaces: src-tauri -> target
+          workspaces: . -> target
 
       - name: Install Linux native dependencies
         run: |
@@ -124,7 +124,7 @@ jobs:
       - name: Cache Rust build outputs
         uses: swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          workspaces: src-tauri -> target
+          workspaces: . -> target
 
       - name: Install frontend dependencies
         run: npm ci
@@ -169,7 +169,7 @@ jobs:
       - name: Cache Rust build outputs
         uses: swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          workspaces: src-tauri -> target
+          workspaces: . -> target
 
       - name: Install Windows native dependencies
         shell: pwsh
@@ -219,7 +219,7 @@ jobs:
       - name: Cache Rust build outputs
         uses: swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          workspaces: src-tauri -> target
+          workspaces: . -> target
 
       # The host is a bin of the Tauri crate, so it links the same libraries.
       - name: Install Linux native dependencies
@@ -350,5 +350,5 @@ jobs:
       - name: Check Rust dependency licenses
         uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
-          manifest-path: src-tauri/Cargo.toml
+          manifest-path: Cargo.toml
           command: check licenses

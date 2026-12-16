@@ -61,7 +61,7 @@ The one-liner it wraps:
 FAIRSPOKEN_HOST_ADDR=127.0.0.1:48970 FAIRSPOKEN_HOST_TOKEN=secret \
 FAIRSPOKEN_HOST_CONFIG_PATH=$(mktemp -d)/host-config.json \
 FAIRSPOKEN_HOST_WORKERS=1 FAIRSPOKEN_HOST_QUEUE_CAPACITY=2 \
-  src-tauri/target/release/transcription-host
+  target/release/transcription-host
 ```
 
 Build the binary with `cd src-tauri && cargo build --release --bin transcription-host`.

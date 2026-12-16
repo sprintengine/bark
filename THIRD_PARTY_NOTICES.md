@@ -136,5 +136,5 @@ the [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) release `b10930`
 
 The full set of Rust dependency licenses is checked in CI with
 [`cargo-deny`](https://github.com/EmbarkStudios/cargo-deny) against the allow
-list in `src-tauri/deny.toml`. Run `cargo deny --manifest-path src-tauri/Cargo.toml check licenses`
+list in `deny.toml`. Run `cargo deny check licenses`
 to reproduce it locally.

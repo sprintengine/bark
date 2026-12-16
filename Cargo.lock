@@ -307,6 +307,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bark-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "bark-core-ffi"
+version = "0.1.0"
+dependencies = [
+ "bark-core",
+]
+
+[[package]]
 name = "base64"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

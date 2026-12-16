@@ -6,7 +6,7 @@ dist/
 dist-ssr/
 
 # Rust/Tauri build output
-src-tauri/target/
+/target/
 
 # Environment and local config
 .env

@@ -43,7 +43,7 @@ Run a host the phone can reach, for example:
 
 ```sh
 FAIRSPOKEN_HOST_ADDR=0.0.0.0:48173 FAIRSPOKEN_HOST_PAIRING_PASSWORD=<password> \
-  src-tauri/target/release/transcription-host
+  target/release/transcription-host
 ```
 
 Then connect with the host's Tailscale name or `100.x` address. The app

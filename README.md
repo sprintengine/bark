@@ -104,7 +104,7 @@ Prerequisites: Node 22+, a stable Rust toolchain, `cmake`, `libclang`, and the
 ```bash
 npm install
 npm run tauri dev      # run in development
-npm run tauri build    # produce an installer in src-tauri/target/release/bundle
+npm run tauri build    # produce an installer in target/release/bundle
 ```
 
 The first launch downloads the Parakeet model (~2.5 GB) into the model cache.
@@ -189,7 +189,7 @@ tailnet over HTTPS with a real `*.ts.net` certificate:
 
 ```bash
 cargo build --manifest-path src-tauri/Cargo.toml --release --bin transcription-host
-FAIRSPOKEN_HOST_TOKEN=<choose-a-token> src-tauri/target/release/transcription-host
+FAIRSPOKEN_HOST_TOKEN=<choose-a-token> target/release/transcription-host
 tailscale serve --bg --https=443 http://127.0.0.1:48173
 ```
 
@@ -203,7 +203,7 @@ Instead of copying the token to every client, give the host a pairing
 password (6 to 128 characters; a six-digit number works):
 
 ```bash
-FAIRSPOKEN_HOST_PAIRING_PASSWORD=<password> src-tauri/target/release/transcription-host
+FAIRSPOKEN_HOST_PAIRING_PASSWORD=<password> target/release/transcription-host
 # or save it in the host config:
 transcription-host --set-pairing-password      # reads it from standard input
 transcription-host --clear-pairing-password
