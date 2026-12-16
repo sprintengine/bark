@@ -1,4 +1,5 @@
 mod catalog;
+mod cleanup_tagger;
 mod cli;
 mod config;
 pub mod embedded;
@@ -45,8 +46,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{HashMap, VecDeque};
-use std::env;
 use socket2::{Domain, Protocol, Socket, TcpKeepalive, Type};
+use std::env;
 use std::io::Read;
 use std::net::{SocketAddr, TcpListener, ToSocketAddrs};
 use std::panic::{self, AssertUnwindSafe};
@@ -133,6 +134,9 @@ pub fn run_transcription_host() -> Result<(), String> {
     let saved_polish_model = persisted
         .as_ref()
         .and_then(|persisted| persisted.polish_model.clone());
+    let persisted_cleanup_tagger = persisted
+        .as_ref()
+        .and_then(|persisted| persisted.cleanup_tagger.clone());
     let polish_model = resolve_polish_model(
         crate::app_dirs::env_var(POLISH_MODEL_ENV).as_deref(),
         saved_polish_model.as_deref(),
@@ -204,6 +208,16 @@ pub fn run_transcription_host() -> Result<(), String> {
     runtime.live.set_name(host_name, saved_name);
     runtime.live.set_saved_model_links(saved_model_links);
     runtime.live.set_saved_polish_model(saved_polish_model);
+    let saved_cleanup_tagger = persisted_cleanup_tagger;
+    cleanup_tagger::load_in_background(
+        Arc::clone(&runtime.live),
+        cleanup_tagger::source(
+            crate::app_dirs::env_var(cleanup_tagger::CLEANUP_TAGGER_ENV).as_deref(),
+            saved_cleanup_tagger.as_deref(),
+            &runtime.config_path,
+        ),
+    );
+    runtime.live.set_saved_cleanup_tagger(saved_cleanup_tagger);
     if let Some(on) = saved_voice_activity_detection {
         runtime.live.set_voice_activity_detection(on);
     }
@@ -693,6 +707,7 @@ mod tests {
                 model_links: Default::default(),
                 polish_model: None,
                 voice_activity_detection: true,
+                cleanup_tagger: None,
             },
         );
         assert_eq!(config.max_active_streams, 32);

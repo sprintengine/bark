@@ -17,6 +17,7 @@ use crate::transcription::{TranscriptPreview, TranscriptionPreviewSender};
 use bark_core::app_categories::AppCategory;
 use bark_core::pipeline::{Dictation, Processed};
 use bark_core::style::Style;
+use bark_core::tagger::WordTagger;
 use std::sync::atomic::AtomicBool;
 use std::thread::JoinHandle;
 
@@ -65,11 +66,13 @@ pub(super) fn speech_settings(options: &TranscriptionOptions) -> Settings {
 /// What bark-core's pipeline runs `text` with: the style and the switches
 /// that it allows, the dictionary, the kept terms (the hints and the pack
 /// terms that the text writes), the corrections and snippets for the model
-/// that ran, and the destination's layout.
+/// that ran, the destination's layout, and the cleanup tagger when the host
+/// has one.
 pub(super) fn dictation(
     options: &TranscriptionOptions,
     speech_model: &str,
     text: &str,
+    tagger: Option<Arc<dyn WordTagger>>,
 ) -> Dictation {
     let style = options.style();
     let switches = options.cleanup();
@@ -91,11 +94,17 @@ pub(super) fn dictation(
         allows_rich_text: options.rich_text(),
         layout: true,
         spoken_cues: switches.spoken_commands,
+        tagger,
     }
 }
 
-pub(super) fn clean(options: &TranscriptionOptions, speech_model: &str, text: &str) -> Processed {
-    bark_core::pipeline::process(text, &dictation(options, speech_model, text))
+pub(super) fn clean(
+    options: &TranscriptionOptions,
+    speech_model: &str,
+    text: &str,
+    tagger: Option<Arc<dyn WordTagger>>,
+) -> Processed {
+    bark_core::pipeline::process(text, &dictation(options, speech_model, text, tagger))
 }
 
 /// Whether the request's text goes through the polish model: it asked for
@@ -200,11 +209,13 @@ fn polish_whole(
 /// Builds the answer from what the speech model heard. `stream` is the
 /// stream's text state, whose polish passes already covered all but the
 /// last stretch. `upload_end` is when the upload ended, where `totalMs`
-/// starts.
+/// starts. `tagger` is the host's cleanup tagger, if it has one.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn answer(
     outcome: TranscriptionOutcome,
     options: &TranscriptionOptions,
     polish: &HostPolish,
+    tagger: Option<Arc<dyn WordTagger>>,
     stream: Option<&StreamText>,
     duration_seconds: f32,
     super_request: super_mode::SuperModeRequest,
@@ -238,7 +249,7 @@ pub(super) fn answer(
     }
 
     let cleanup_started = Instant::now();
-    let cleaned = clean(options, &outcome.model, &raw);
+    let cleaned = clean(options, &outcome.model, &raw, tagger.clone());
     let mut cleanup_ms = cleanup_started.elapsed().as_millis() as u64;
     answer.steps.push(STEP_CLEANUP.to_string());
     let fits_edges = options.text_before().is_some() || options.text_after().is_some();
@@ -282,7 +293,7 @@ pub(super) fn answer(
     };
     let polished = polished_raw.map(|text| {
         let started = Instant::now();
-        let processed = clean(options, &outcome.model, &text);
+        let processed = clean(options, &outcome.model, &text, tagger.clone());
         cleanup_ms += started.elapsed().as_millis() as u64;
         processed
     });
@@ -647,6 +658,7 @@ mod tests {
             &options(json),
             &no_model(),
             None,
+            None,
             2.5,
             super_mode::SuperModeRequest::NotRequested,
             Instant::now(),
@@ -804,6 +816,7 @@ mod tests {
             &options(r#"{"language":"en","polish":true}"#),
             &polish,
             None,
+            None,
             1.0,
             super_mode::SuperModeRequest::NotRequested,
             Instant::now(),
@@ -848,6 +861,7 @@ mod tests {
                 &options(json),
                 &polish,
                 None,
+                None,
                 1.0,
                 super_mode::SuperModeRequest::NotRequested,
                 Instant::now(),
@@ -865,6 +879,7 @@ mod tests {
             heard("Um, hello there."),
             &options(r#"{"language":"en","polish":true}"#),
             &no_model(),
+            None,
             None,
             1.0,
             super_mode::SuperModeRequest::NotRequested,
@@ -887,6 +902,7 @@ mod tests {
             heard("And then we ship it."),
             &stream.options(),
             &no_model(),
+            None,
             Some(&stream),
             1.0,
             super_mode::SuperModeRequest::NotRequested,

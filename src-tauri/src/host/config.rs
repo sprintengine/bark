@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 pub(super) const DEFAULT_HOST_WORKERS: usize = 1;
 pub(super) const DEFAULT_HOST_QUEUE_CAPACITY: usize = 8;
@@ -163,6 +163,11 @@ pub(super) struct PersistedHostConfig {
     /// the app's setting of the same name does. `FAIRSPOKEN_HOST_VAD` seeds it.
     #[serde(default = "default_voice_activity_detection")]
     pub(super) voice_activity_detection: bool,
+    /// The cleanup tagger's model folder, or `off`;
+    /// `FAIRSPOKEN_HOST_CLEANUP_TAGGER` overrides it. Absent means the
+    /// `cleanup-tagger` folder next to this file. Restart-only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) cleanup_tagger: Option<String>,
 }
 
 fn default_voice_activity_detection() -> bool {
@@ -186,6 +191,7 @@ impl PersistedHostConfig {
             model_links: BTreeMap::new(),
             polish_model: None,
             voice_activity_detection: env_bool(VAD_ENV, true),
+            cleanup_tagger: None,
         }
     }
 }
@@ -379,6 +385,7 @@ pub(super) fn persist_live_config(path: &Path, live: &HostLiveConfig) -> Result<
             model_links: live.saved_model_links(),
             polish_model: live.saved_polish_model(),
             voice_activity_detection: live.voice_activity_detection(),
+            cleanup_tagger: live.saved_cleanup_tagger(),
         },
     )
 }
@@ -462,6 +469,11 @@ pub(super) struct HostLiveConfig {
     saved_polish_model: Mutex<Option<String>>,
     /// The polish model that the host serves, or `None` for none.
     polish_model: Mutex<Option<&'static str>>,
+    /// The config file's `cleanupTagger`, kept as found so that rewriting
+    /// the file never drops it.
+    saved_cleanup_tagger: Mutex<Option<String>>,
+    /// The cleanup tagger, once its model has loaded.
+    cleanup_tagger: Mutex<Option<Arc<bark_core::tagger::OnnxTagger>>>,
     /// Whether other apps may use the host. Only an app that embeds the host
     /// turns this off, and then pairing is off too.
     sharing: AtomicBool,
@@ -483,6 +495,8 @@ impl HostLiveConfig {
             saved_model_links: Mutex::new(BTreeMap::new()),
             saved_polish_model: Mutex::new(None),
             polish_model: Mutex::new(None),
+            saved_cleanup_tagger: Mutex::new(None),
+            cleanup_tagger: Mutex::new(None),
             sharing: AtomicBool::new(true),
             super_mode: config.super_mode,
             voice_activity_detection: AtomicBool::new(env_bool(VAD_ENV, true)),
@@ -547,6 +561,32 @@ impl HostLiveConfig {
 
     pub(super) fn set_sharing(&self, on: bool) {
         self.sharing.store(on, Ordering::Relaxed);
+    }
+
+    fn saved_cleanup_tagger(&self) -> Option<String> {
+        lock_unpoisoned(&self.saved_cleanup_tagger).clone()
+    }
+
+    pub(super) fn set_saved_cleanup_tagger(&self, saved: Option<String>) {
+        *lock_unpoisoned(&self.saved_cleanup_tagger) = saved;
+    }
+
+    /// The cleanup tagger for the pipeline, or `None` for the rules.
+    pub(super) fn cleanup_tagger(&self) -> Option<Arc<dyn bark_core::tagger::WordTagger>> {
+        lock_unpoisoned(&self.cleanup_tagger)
+            .clone()
+            .map(|tagger| tagger as Arc<dyn bark_core::tagger::WordTagger>)
+    }
+
+    /// The loaded tagger's model id, never its path.
+    pub(super) fn cleanup_tagger_model(&self) -> Option<String> {
+        lock_unpoisoned(&self.cleanup_tagger)
+            .as_ref()
+            .map(|tagger| tagger.model_id())
+    }
+
+    pub(super) fn set_cleanup_tagger(&self, tagger: Option<Arc<bark_core::tagger::OnnxTagger>>) {
+        *lock_unpoisoned(&self.cleanup_tagger) = tagger;
     }
 
     fn saved_polish_model(&self) -> Option<String> {
@@ -842,7 +882,12 @@ mod model_link_tests {
         assert!(resolve(&[], None, &[]).unwrap().is_empty());
         assert!(resolve(&[], Some("   "), &[]).unwrap().is_empty());
         // An empty link on a higher level means the usual download.
-        let links = resolve(&[("large-v3", "")], None, &[("large-v3", "https://file.example/large.zip")]).unwrap();
+        let links = resolve(
+            &[("large-v3", "")],
+            None,
+            &[("large-v3", "https://file.example/large.zip")],
+        )
+        .unwrap();
         assert!(links.is_empty());
     }
 

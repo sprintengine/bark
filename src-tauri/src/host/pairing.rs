@@ -204,23 +204,36 @@ pub(super) struct Hello<'a> {
     name: &'a str,
     server_version: &'static str,
     auth: &'static str,
-    /// Optional routes this host serves. A client checks for a name here
-    /// before it calls the route; a host without the field has none of them.
-    features: &'static [&'static str],
+    /// Optional routes and capabilities that this host has. A client checks
+    /// for a name here before it calls the route; a host without the field
+    /// has none of them.
+    features: Vec<&'static str>,
 }
 
-/// What `features` in `/v1/hello` lists: `polish` is `POST /v1/polish`.
+/// What `features` in `/v1/hello` always lists: `polish` is
+/// `POST /v1/polish`.
 pub(super) const HELLO_FEATURES: &[&str] = &["polish"];
+/// Listed in `features` while a cleanup tagger makes the deletions.
+pub(super) const CLEANUP_TAGGER_FEATURE: &str = "cleanupTagger";
 
 impl<'a> Hello<'a> {
-    pub(super) fn new(name: &'a str, server_version: &'static str, auth: AuthMode) -> Self {
+    pub(super) fn new(
+        name: &'a str,
+        server_version: &'static str,
+        auth: AuthMode,
+        cleanup_tagger: bool,
+    ) -> Self {
+        let mut features = HELLO_FEATURES.to_vec();
+        if cleanup_tagger {
+            features.push(CLEANUP_TAGGER_FEATURE);
+        }
         Self {
             service: HELLO_SERVICE,
             protocol: HELLO_PROTOCOL,
             name,
             server_version,
             auth: auth.as_str(),
-            features: HELLO_FEATURES,
+            features,
         }
     }
 }
@@ -590,12 +603,20 @@ mod tests {
     #[test]
     fn hello_has_exactly_the_protocol_fields() {
         let hello =
-            serde_json::to_value(Hello::new("Studio Mac", "0.4.0", AuthMode::Password)).unwrap();
+            serde_json::to_value(Hello::new("Studio Mac", "0.4.0", AuthMode::Password, false))
+                .unwrap();
         assert_eq!(
             hello,
             serde_json::json!({"service": "fairspoken-host", "protocol": 2,
                 "name": "Studio Mac", "serverVersion": "0.4.0", "auth": "password",
                 "features": ["polish"]})
+        );
+        let tagged =
+            serde_json::to_value(Hello::new("Studio Mac", "0.4.0", AuthMode::Password, true))
+                .unwrap();
+        assert_eq!(
+            tagged["features"],
+            serde_json::json!(["polish", "cleanupTagger"])
         );
     }
 
