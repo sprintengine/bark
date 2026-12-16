@@ -493,7 +493,7 @@ final class DictationController {
         let live: @Sendable () async throws -> TranscriptionOutput = { [weak self] in
             do {
                 if placement == .neuralEngine { try await self?.waitForEngine() }
-                return Self.withoutLoneFiller(try await session.finish(allSamples: decodeSamples), id: id)
+                return Self.withoutPhantom(try await session.finish(allSamples: decodeSamples), audio: decodeSamples, id: id)
             } catch {
                 // The engine never became ready, or the dictation was cancelled: stop the
                 // session's live decoding too.
@@ -648,7 +648,8 @@ final class DictationController {
                 if placement == .neuralEngine { try await self?.waitForEngine() }
                 // Cancelled while the model loaded: never start decoding.
                 guard !Task.isCancelled, self?.measuredRun == run else { return }
-                result = .success(Self.withoutLoneFiller(try await session.finish(allSamples: placement == .neuralEngine ? Self.trimmed(samples, activity, id: id) : samples), id: id))
+                let decoded = placement == .neuralEngine ? Self.trimmed(samples, activity, id: id) : samples
+                result = .success(Self.withoutPhantom(try await session.finish(allSamples: decoded), audio: decoded, id: id))
             } catch {
                 session.cancel()
                 result = .failure(error)
@@ -845,11 +846,12 @@ final class DictationController {
         return Array(kept)
     }
 
-    /// No text when the whole transcript is a lone filler ("Uh."), which is what noise that
-    /// reaches the model tends to decode to (`FillerChunk`). The dictation is then "Nothing heard".
-    private nonisolated static func withoutLoneFiller(_ output: TranscriptionOutput, id: Int) -> TranscriptionOutput {
-        guard FillerChunk.isLoneFiller(output.text) else { return output }
-        voiceActivityLog.info("Dictation \(id): the transcript was a lone filler, so nothing was heard")
+    /// No text when the whole transcript is what noise decodes to: a lone filler ("Uh."), or a
+    /// stock phrase ("Thank you.") from audio with too little voiced sound to hold it
+    /// (`PhantomChunk`). The dictation is then "Nothing heard".
+    private nonisolated static func withoutPhantom(_ output: TranscriptionOutput, audio: [Float], id: Int) -> TranscriptionOutput {
+        guard PhantomChunk.isPhantom(output.text, audio: audio[...]) else { return output }
+        voiceActivityLog.info("Dictation \(id): the transcript was made up from noise, so nothing was heard")
         var empty = output
         empty.text = ""
         return empty

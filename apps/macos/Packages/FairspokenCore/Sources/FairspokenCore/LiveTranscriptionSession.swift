@@ -172,8 +172,9 @@ public final class LiveTranscriptionSession: TranscriptionSession, @unchecked Se
         }
     }
 
-    /// One decode; nil when the engine isn't ready (still loading) or failed. A lone filler that
-    /// noise decoded to counts as no words (`FillerChunk`).
+    /// One decode; nil when the engine isn't ready (still loading) or failed. Text that noise
+    /// decoded to (a lone "Uh.", or "Thank you." from near-silence) counts as no words
+    /// (`PhantomChunk`).
     private func decode(_ samples: [Float]) async -> String? {
         let started = ContinuousClock.now
         guard let output = try? await engine.transcribe(samples, options: options) else { return nil }
@@ -183,6 +184,6 @@ public final class LiveTranscriptionSession: TranscriptionSession, @unchecked Se
             $0.stats.decodeMs += ms
             $0.stats.longestDecodeMs = max($0.stats.longestDecodeMs, ms)
         }
-        return FillerChunk.isLoneFiller(output.text) ? "" : output.text
+        return PhantomChunk.isPhantom(output.text, audio: samples[...]) ? "" : output.text
     }
 }

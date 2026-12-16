@@ -103,18 +103,85 @@ struct VoiceActivityTests {
         #expect(RecordingGate.evaluate(short, speech: Self.activity(Self.run([(0.9, 7)]))) == .tooShort)
     }
 
-    // MARK: Filler chunks
+    // MARK: Parts of a recording
 
-    @Test func aLoneFillerIsDroppedButYeahIsNot() {
+    /// `seconds` of audio at `level`.
+    static func audio(_ seconds: Double, _ level: Float) -> [Float] { [Float](repeating: level, count: Int(seconds * 16_000)) }
+
+    @Test func aPartWithSpeechIsTrimmedToIt() {
+        // Speech in frames 62..<93 of 156; the part is the whole recording.
+        let a = Self.activity(Self.run([(0.05, 62), (0.9, 31), (0.05, 63)]))
+        let part = 0..<(156 * Self.frame)
+        #expect(a.decision(for: part, samples: Self.audio(5, 0.1)[...]) == .decode(a.speechRange(in: part)!))
+    }
+
+    @Test func onceTheModelHasHeardSpeechAPartWithoutAnyIsSkipped() {
+        // Speech early on, then a long noisy stretch: the energy thresholds hear sound in it, but
+        // the speaker's voice has been found and isn't there, so it is skipped.
+        let a = Self.activity(Self.run([(0.9, 31), (0.05, 125)]))
+        let tail = (62 * Self.frame)..<(156 * Self.frame)
+        #expect(a.decision(for: tail, samples: Self.audio(3, 0.1)[...]) == .skip)
+    }
+
+    @Test func whileTheModelHasHeardNoSpeechTheEnergyThresholdsBreakTheTie() {
+        let a = Self.activity(Self.run([(0.05, 156)]))
+        let part = 0..<(156 * Self.frame)
+        // Sound the model calls silence could be a whisper: it waits for the end of the recording.
+        #expect(a.decision(for: part, samples: Self.audio(5, 0.1)[...]) == .undecided)
+        // Both hear nothing.
+        #expect(a.decision(for: part, samples: Self.audio(5, 0.0005)[...]) == .skip)
+    }
+
+    // MARK: Phantom chunks
+
+    @Test func thePhraseListsMatchTheRustApp() {
+        // Copied from `PHANTOM_PHRASES` and `FILLER_CHUNKS` in src-tauri/src/transcription.rs.
+        // The lists move into the shared library later, so they must not drift apart.
+        #expect(PhantomChunk.phantomPhrases == [
+            "thank you", "thank you very much", "thank you so much", "thanks for watching",
+            "thank you for watching", "bye", "bye bye", "you", "mm hmm", "mhm", "uh huh",
+        ])
+        #expect(PhantomChunk.fillers == ["uh", "um", "er", "erm", "hmm"])
+        #expect(PhantomChunk.minimumSpeechMs == 450)
+    }
+
+    @Test func aLoneFillerIsDroppedWhateverTheAudioHolds() {
+        let voiced = Self.audio(2, 0.1)[...]
         for filler in ["Uh.", "um", "Er...", "ERM!", "Hmm?", " uh ", "\"Um,\""] {
-            #expect(FillerChunk.isLoneFiller(filler), "\(filler)")
+            #expect(PhantomChunk.isPhantom(filler, audio: voiced), "\(filler)")
         }
-        for kept in ["Yeah.", "yeah", "Uh huh.", "Um, okay.", "", "...", "Hum.", "Uhm, no", "Er, Tuesday"] {
-            #expect(!FillerChunk.isLoneFiller(kept), "\(kept)")
+        for kept in ["Yeah.", "Um, okay.", "", "...", "Hum.", "Uhm, no", "Er, Tuesday"] {
+            #expect(!PhantomChunk.isPhantom(kept, audio: []), "\(kept)")
         }
     }
 
-    @Test func liveTextIgnoresAChunkThatIsALoneFiller() async throws {
+    @Test func aStockPhraseIsDroppedOnlyFromAudioWithTooLittleVoicedSound() {
+        // A click: 30 ms of sound in a second of near-silence.
+        let click = Self.audio(0.03, 0.2) + Self.audio(1, 0.0005)
+        // 300 ms of voiced sound is too little to say "Thank you"; 600 ms is enough.
+        let short = Self.audio(0.3, 0.1) + Self.audio(1, 0.0005)
+        let said = Self.audio(0.6, 0.1) + Self.audio(1, 0.0005)
+        for phrase in ["Thank you.", "Thanks for watching!", "Bye-bye.", "Mm-hmm.", "you", "Uh huh."] {
+            #expect(PhantomChunk.isPhantom(phrase, audio: click[...]), "\(phrase)")
+            #expect(PhantomChunk.isPhantom(phrase, audio: short[...]), "\(phrase)")
+            #expect(!PhantomChunk.isPhantom(phrase, audio: said[...]), "\(phrase)")
+        }
+        // Only a whole chunk that is the phrase counts.
+        #expect(!PhantomChunk.isPhantom("Thank you, Sam.", audio: click[...]))
+        #expect(!PhantomChunk.isPhantom("Yeah.", audio: click[...]))
+    }
+
+    @Test func voicedSoundIsCountedIn30MsWindows() {
+        #expect(PhantomChunk.voicedMs(Self.audio(0.3, 0.1)[...]) == 300)
+        // A peak of 0.02 alone makes a window voiced, as does an RMS of 0.004 alone.
+        var peaks = Self.audio(0.3, 0)
+        stride(from: 0, to: peaks.count, by: 480).forEach { peaks[$0] = 0.02 }
+        #expect(PhantomChunk.voicedMs(peaks[...]) == 300)
+        #expect(PhantomChunk.voicedMs(Self.audio(0.3, 0.0041)[...]) == 300)
+        #expect(PhantomChunk.voicedMs(Self.audio(0.3, 0.003)[...]) == 0)
+    }
+
+    @Test func liveTextIgnoresAChunkThatIsAPhantom() async throws {
         let texts = Mutex<[String]>([])
         var timing = LiveTranscriptionSession.Timing()
         timing.interval = .milliseconds(20)
@@ -186,9 +253,27 @@ struct VoiceActivityTests {
         let long = (188 * Self.frame)..<(218 * Self.frame)
         #expect(a.pauseCut(earliest: 0, latest: a.judgedSamples) == long.lowerBound + long.count / 2)
         #expect(a.pauseCut(earliest: 0, latest: 150 * Self.frame) == short.lowerBound + short.count / 2)
-        // Only the part of a pause inside the window counts.
-        #expect(a.pauseCut(earliest: 210 * Self.frame, latest: a.judgedSamples) == 210 * Self.frame + 4 * Self.frame)
+        // Only the part of a pause inside the window counts, and the cut leaves the leading pad
+        // with the speech after it.
+        #expect(a.pauseCut(earliest: 210 * Self.frame, latest: a.judgedSamples) == 218 * Self.frame - 4000)
+        #expect(a.pauseCut(earliest: 200 * Self.frame, latest: 205 * Self.frame) == 202 * Self.frame + Self.frame / 2)
         #expect(a.pauseCut(earliest: 230 * Self.frame, latest: a.judgedSamples) == nil)
+    }
+
+    @Test func theCutKeepsThePadsWithTheSpeech() {
+        // Speech, then a 1 s pause of which the window holds the first half: its middle is too
+        // close to the speech, so the cut moves to 400 ms after it.
+        let a = Self.activity(Self.run([(0.9, 94), (0.05, 31), (0.9, 50)]))
+        #expect(a.pauseCut(earliest: 94 * Self.frame, latest: 110 * Self.frame) == 94 * Self.frame + 6400)
+        // When the window is too narrow for that, the middle it is.
+        #expect(a.pauseCut(earliest: 94 * Self.frame, latest: 100 * Self.frame) == 97 * Self.frame)
+        // But not in a pause at the end of the analysed audio: that waits for more audio.
+        let ending = Self.activity(Self.run([(0.9, 94), (0.05, 20)]))
+        #expect(ending.pauseCut(earliest: 94 * Self.frame, latest: 100 * Self.frame) == nil)
+        // Silence at the end of the analysed audio with one loud frame that speech could start
+        // from: the cut stays 250 ms before it.
+        let open = Self.activity(Self.run([(0.05, 100), (0.9, 1)]))
+        #expect(open.pauseCut(earliest: 90 * Self.frame, latest: open.judgedSamples) == 100 * Self.frame - 4000)
     }
 
     @Test func theLiveSegmenterCutsAtAPauseAfterSevenSeconds() {

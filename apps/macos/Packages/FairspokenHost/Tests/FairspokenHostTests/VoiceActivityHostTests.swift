@@ -123,6 +123,70 @@ struct VoiceActivityHostTests {
         await h.shutdown()
     }
 
+    /// Where speech that the model hears between `from` and `to` seconds is decoded from and to,
+    /// with the trimming pads.
+    static func padded(from: Double, to: Double) -> Int {
+        let start = (Int(from * 16_000) / frame) * frame
+        let end = (Int(to * 16_000) / frame) * frame
+        return (end + 6_400) - (start - 4_000)
+    }
+
+    /// A long stream in which the model never hears speech, but the energy thresholds hear sound:
+    /// the segments wait for the end of the stream and are then all decoded, in order.
+    @Test func aLongStreamTheModelCallsSilentIsDecodedWhole() async throws {
+        let h = Harness()
+        h.backend.voiceActivityModel = ScriptedModel(speech: { _ in false })
+        await h.startWorkers()
+        let response = try #require(await streamRequest(h, seconds: 20))
+        #expect(response.status == 200)
+        let calls = h.backend.transcribeCalls.map(\.samples)
+        #expect(calls.count > 1)
+        #expect(calls.reduce(0, +) == 320_000)
+        let expected = calls.map { String(format: "Stub transcript of %.2f seconds.", Double($0) / 16_000) }.joined(separator: " ")
+        #expect(response.json["text"] as? String == expected)
+        await h.shutdown()
+    }
+
+    /// Noise before the speech is cut off into a segment before the model has heard anything.
+    /// Once it hears speech later in the stream, that segment is dropped.
+    @Test func noiseBeforeTheSpeechIsDroppedOnceTheModelHearsSpeech() async throws {
+        let h = Harness()
+        h.backend.voiceActivityModel = ScriptedModel(speech: Self.speech(from: 14, to: 16))
+        await h.startWorkers()
+        let response = try #require(await streamRequest(h, seconds: 20))
+        #expect(response.status == 200)
+        #expect(h.backend.transcribeCalls.map(\.samples) == [Self.padded(from: 14, to: 16)])
+        await h.shutdown()
+    }
+
+    /// Noise after the speech is skipped, though the energy thresholds hear sound in it: the
+    /// model has found the speaker's voice and it isn't there.
+    @Test func aNoisyTailAfterTheSpeechIsSkipped() async throws {
+        let h = Harness()
+        h.backend.voiceActivityModel = ScriptedModel(speech: Self.speech(from: 1, to: 3))
+        await h.startWorkers()
+        let response = try #require(await streamRequest(h, seconds: 20))
+        #expect(response.status == 200)
+        #expect(h.backend.transcribeCalls.map(\.samples) == [Self.padded(from: 1, to: 3)])
+        await h.shutdown()
+    }
+
+    @Test func aStockPhraseFromNearSilenceIsDropped() async throws {
+        let h = Harness()
+        h.backend.voiceActivityModel = ScriptedModel(speech: { _ in true })
+        h.backend.cannedText = "Thank you."
+        await h.startWorkers()
+        let silent = try #require(await streamRequest(h, seconds: 2, silent: true))
+        #expect(silent.status == 200)
+        #expect(silent.json["text"] as? String == "")
+        // Over voiced audio, someone said it.
+        let voiced = try #require(await streamRequest(h, seconds: 2))
+        #expect(voiced.json["text"] as? String == "Thank you.")
+        let wav = await wavRequest(h, seconds: 2, silent: true)
+        #expect(wav.json["text"] as? String == "")
+        await h.shutdown()
+    }
+
     @Test func aSegmentThatDecodesToALoneFillerIsDropped() async throws {
         let h = Harness()
         h.backend.voiceActivityModel = ScriptedModel(speech: { _ in true })

@@ -187,6 +187,28 @@ public struct VoiceActivity: Sendable, Equatable {
         return lower..<upper
     }
 
+    /// What to do with the part of a recording at `range` (`samples` is that part's audio).
+    public enum PartDecision: Equatable, Sendable {
+        /// Decode this range: the speech in the part, with its pads, or all of it.
+        case decode(Range<Int>)
+        /// Nothing to decode.
+        case skip
+        /// The model has heard no speech anywhere yet, but the energy thresholds hear sound in
+        /// this part. Decode it only if the model hears no speech in the whole recording either.
+        case undecided
+    }
+
+    /// Whether to decode a part of the recording. Once the model has heard speech anywhere in the
+    /// recording, it is trusted: a part with speech is trimmed to it and a part without is
+    /// skipped, because the energy thresholds hear sound in any noisy part and the speaker's
+    /// voice has been found. Only while the model has heard no speech at all do the energy
+    /// thresholds break the tie, so a whisper the model misses entirely is never lost.
+    public func decision(for range: Range<Int>, samples: ArraySlice<Float>) -> PartDecision {
+        if let speech = speechRange(in: range) { return .decode(speech) }
+        if hasSpeech { return .skip }
+        return RecordingGate.isEnergySilent(AudioStats(samples: Array(samples), sampleRate: Double(Self.sampleRate))) ? .skip : .undecided
+    }
+
     /// `samples` (the whole recording) without the silence before the first speech and after
     /// the last, keeping the pads. The whole recording when it holds no speech, since the gate,
     /// not trimming, decides that a recording is empty.
@@ -215,20 +237,38 @@ public struct VoiceActivity: Sendable, Equatable {
         return result
     }
 
-    /// Where to cut audio between `earliest` and `latest`: the middle of the longest pause that
-    /// overlaps that window, or nil when there is none. Only analysed audio is considered.
+    /// Where to cut audio between `earliest` and `latest`: in the longest pause that overlaps that
+    /// window, or nil when there is none. Only analysed audio is considered.
+    ///
+    /// The cut goes in the middle of the part of the pause inside the window, moved if it can be
+    /// so that the trimming pads on both sides stay with their speech. A part without speech may
+    /// be skipped, and the pads would go with it. A pause that runs to the end of the analysed
+    /// audio may already hold the start of speech that the model hasn't confirmed yet. The cut
+    /// keeps the leading pad clear of that too, and when the window leaves no room for both pads
+    /// there is no cut yet, since more audio is on its way.
     public func pauseCut(earliest: Int, latest: Int) -> Int? {
         let latest = min(latest, judgedSamples)
         guard earliest < latest else { return nil }
-        var best: Range<Int>?
+        var best: (overlap: Range<Int>, pause: Range<Int>)?
         for pause in pauses() {
             let lower = max(pause.lowerBound, earliest)
             let upper = min(pause.upperBound, latest)
             guard lower < upper else { continue }
-            if best == nil || upper - lower > best!.count { best = lower..<upper }
+            if best == nil || upper - lower > best!.overlap.count { best = (lower..<upper, pause) }
         }
-        guard let best else { return nil }
-        return best.lowerBound + best.count / 2
+        guard let (overlap, pause) = best else { return nil }
+        let middle = overlap.lowerBound + overlap.count / 2
+        let rate = Double(Self.sampleRate)
+        // No speech before a pause that starts the recording, so no trailing pad to keep.
+        let afterPad = pause.lowerBound == 0 ? 0 : pause.lowerBound + Int(Self.trailingPadSeconds * rate)
+        // The earliest that speech not yet confirmed can turn out to have started.
+        let open = pause.upperBound == judgedSamples
+        let speechStart = open ? max(0, frameCount - hysteresis.startFrames + 1) * Self.frameSamples : pause.upperBound
+        let beforePad = speechStart - Int(Self.leadingPadSeconds * rate)
+        let lower = max(overlap.lowerBound, afterPad)
+        let upper = min(overlap.upperBound - 1, beforePad)
+        if lower <= upper { return min(max(middle, lower), upper) }
+        return open ? nil : middle
     }
 }
 
