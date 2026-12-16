@@ -726,11 +726,24 @@ Digits are written like this:
   count.
 - "o'clock" times stay as words ("five o'clock"), and so do "noon",
   "midnight" and spoken fractions of the hour ("half two").
-- A **year** follows a word in `year_cues` or a capitalised month. It is two
-  groups: a first group from 10 to 99, and a second group from 10 to 99, "oh"
-  and a digit word, or "hundred". "in twenty twenty four" becomes "in 2024" and
-  "in nineteen oh five" becomes "in 1905". A year said with "thousand" is an
-  ordinary number with no separator ("since 2009").
+- A **year** is said as two pairs. The first pair is "nineteen" or "twenty",
+  and the second is from 10 to 99, or "oh" and a digit word. Only the 1900s and
+  the 2000s are read this way, so "in eighteen sixty five" stays as spoken. "in
+  twenty twenty four" becomes "in 2024" and "in nineteen oh five" becomes "in
+  1905".
+- A year from the 1900s needs no cue, because nothing else is said that way:
+  "I read nineteen eighty four" becomes "I read 1984". Like any number, it
+  stays as words when it starts a sentence.
+- A year from the 2000s needs a cue, because "twenty twenty" is also said of
+  eyesight. The cue is a word in `year_cues` or a capitalised month just before
+  it, or "the" just before it and a lowercase word that is not a function word
+  just after it: "the twenty twenty four budget" becomes "the 2024 budget",
+  but "twenty twenty vision" stays.
+- A **decade** is "nineteen" or "twenty" and a plural tens word, or
+  "hundreds": "the nineteen eighties" becomes "the 1980s". One from the 2000s
+  needs a cue as a year does, and "the" before it is enough.
+- A year said with "thousand" is an ordinary number with no separator: "since
+  two thousand and nine" becomes "since 2009".
 
 ### Amounts
 

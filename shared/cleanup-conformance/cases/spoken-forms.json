@@ -810,6 +810,70 @@
       "why": "A year said as thousands has no separator."
     },
     {
+      "id": "spoken.year-twenty-twenty-six",
+      "stage": "spoken_forms",
+      "input": "We launch in twenty twenty six.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We launch in 2026.",
+      "why": "A year from the 2000s after a year cue is written in digits."
+    },
+    {
+      "id": "spoken.year-no-cue-nineteen",
+      "stage": "spoken_forms",
+      "input": "I read nineteen eighty four last year.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I read 1984 last year.",
+      "why": "A year from the 1900s needs no cue."
+    },
+    {
+      "id": "spoken.year-the-budget",
+      "stage": "spoken_forms",
+      "input": "Send me the twenty twenty four budget.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Send me the 2024 budget.",
+      "why": "The before a year and a word after it are a cue for a year from the 2000s."
+    },
+    {
+      "id": "spoken.year-two-thousand-and-five",
+      "stage": "spoken_forms",
+      "input": "It came out in two thousand and five.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It came out in 2005.",
+      "why": "A year said with thousand is an ordinary number with no separator."
+    },
+    {
+      "id": "spoken.decade",
+      "stage": "spoken_forms",
+      "input": "Music from the nineteen eighties was loud.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Music from the 1980s was loud.",
+      "why": "A decade is written as the year and an s."
+    },
+    {
+      "id": "spoken.twenty-twenty-vision",
+      "stage": "spoken_forms",
+      "input": "He has twenty twenty vision.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "He has twenty twenty vision.",
+      "why": "A pair that starts with twenty needs a year cue, so eyesight stays as spoken."
+    },
+    {
+      "id": "spoken.twenty-twenty-no-cue",
+      "stage": "spoken_forms",
+      "input": "The score ended twenty twenty.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "The score ended twenty twenty.",
+      "why": "Without a year cue, twenty twenty is not clearly a year, so it stays as spoken."
+    },
+    {
+      "id": "spoken.year-eighteen-hundreds",
+      "stage": "spoken_forms",
+      "input": "It was built in eighteen sixty five.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It was built in eighteen sixty five.",
+      "why": "Only the 1900s and the 2000s are read as years in two pairs."
+    },
+    {
       "id": "spoken.web-address",
       "stage": "spoken_forms",
       "input": "It is on example dot com.",

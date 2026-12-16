@@ -67,6 +67,16 @@ fn ordinal(word: &str) -> Option<u64> {
     Some(tens + unit)
 }
 
+/// A decade said as a plural: "eighties" is 80 and "hundreds" is 0, as in
+/// "the nineteen hundreds".
+fn decade(word: &str) -> Option<u64> {
+    if word == "hundreds" {
+        return Some(0);
+    }
+    let tens = format!("{}y", word.strip_suffix("ies")?);
+    cardinal(&tens).filter(|t| *t >= 20)
+}
+
 fn big_scale(word: &str) -> Option<u64> {
     BIG_SCALES
         .iter()
@@ -333,39 +343,64 @@ impl Work {
         Some((value, k))
     }
 
-    /// A year after a cue such as "in" or a capitalised month: two groups,
-    /// the first from 10 to 99 and the second from 10 to 99, "oh" and a digit,
-    /// or "hundred". "twenty twenty four" is 2024.
+    /// A year said in two pairs, "nineteen" or "twenty" and then 10 to 99 or
+    /// "oh" and a digit ("twenty twenty four" is 2024), or a decade ("the
+    /// nineteen eighties" is "the 1980s"). Only the 1900s and 2000s count.
+    ///
+    /// A year from the 1900s needs no cue, because nothing else is said that
+    /// way, but it stays as words when it starts a sentence. A year from the
+    /// 2000s needs a cue, because "twenty twenty" is also said of eyesight:
+    /// a word such as "in" or a capitalised month before it, or "the" before
+    /// it and a word after it ("the twenty twenty four budget"). "two thousand
+    /// and five" is an ordinary number, which the number grammar writes as
+    /// 2005.
     fn year(&self, i: usize) -> Option<Item> {
-        if i == 0 || self.has_trail(i - 1) {
-            return None;
-        }
-        let before = &self.tokens[i - 1];
-        let cue = has(lexicon::YEAR_CUES, before.lower())
-            || (has(lexicon::MONTHS, before.lower()) && before.is_capitalised());
-        if !cue || !self.number_word_usable(i, true) {
-            return None;
-        }
-        let (first, first_end) = self.two_digit_group(i, true)?;
-        let next = first_end + 1;
-        if self.has_trail(first_end) || next >= self.len() || !self.number_word_usable(next, false)
+        let century = match self.lower(i) {
+            "nineteen" => 19,
+            "twenty" => 20,
+            _ => return None,
+        };
+        let next = i + 1;
+        if next >= self.len()
+            || self.has_trail(i)
+            || !self.number_word_usable(i, true)
+            || !self.number_word_usable(next, false)
+            || self.number_before(i)
         {
             return None;
         }
-        let (second, end) = if self.lower(next) == "hundred" {
-            (0, next)
-        } else if self.lower(next) == "oh" {
-            (self.oh_digit(next)?, next + 1)
+        let (written, end) = if let Some(decade) = decade(self.lower(next)) {
+            (format!("{}s", century * 100 + decade), next)
         } else {
-            self.two_digit_group(next, false)?
+            let (second, end) = if self.lower(next) == "oh" {
+                (self.oh_digit(next)?, next + 1)
+            } else {
+                self.two_digit_group(next, false)?
+            };
+            if self.number_after(end) {
+                return None;
+            }
+            ((century * 100 + second).to_string(), end)
         };
-        if self.number_after(end) {
-            return None;
-        }
-        Some(Item {
+        let before = (i > 0 && !self.has_trail(i - 1)).then(|| &self.tokens[i - 1]);
+        let cue = before.is_some_and(|t| {
+            has(lexicon::YEAR_CUES, t.lower())
+                || (has(lexicon::MONTHS, t.lower()) && t.is_capitalised())
+        });
+        let after_the = before.is_some_and(|t| t.lower() == "the");
+        let noun_after = !self.has_trail(end)
+            && end + 1 < self.len()
+            && self.tokens[end + 1].lead.is_empty()
+            && self.tokens[end + 1].core().chars().all(char::is_lowercase)
+            && !lexicon::is_function_word(self.lower(end + 1))
+            && !self.is_number_like(end + 1);
+        let clear = cue
+            || (century == 19 && !self.is_sentence_start(i))
+            || (after_the && ((end == next && decade(self.lower(next)).is_some()) || noun_after));
+        clear.then(|| Item {
             start: i,
             end,
-            kind: Kind::Fixed(vec![(first * 100 + second).to_string()]),
+            kind: Kind::Fixed(vec![written]),
         })
     }
 
@@ -967,7 +1002,6 @@ mod tests {
     fn writes_times_years_and_ordinals() {
         assert_eq!(forms("meet at two thirty pm"), "meet at 2:30 pm");
         assert_eq!(forms("meet at seven oh five a.m."), "meet at 7:05 a.m.");
-        assert_eq!(forms("meet around two thirty."), "meet around 2:30.");
         assert_eq!(forms("meet at half ten"), "meet at half ten");
         assert_eq!(forms("come at ten o'clock"), "come at ten o'clock");
         assert_eq!(forms("born in nineteen eighty five"), "born in 1985");
@@ -978,20 +1012,26 @@ mod tests {
 
     #[test]
     fn leaves_unclear_numbers_as_spoken() {
-        assert_eq!(
-            forms("the twenty twenty four budget"),
-            "the twenty twenty four budget"
-        );
+        assert_eq!(forms("the twenty twenty four budget"), "the 2024 budget");
+        assert_eq!(forms("the nineteen eighties"), "the 1980s");
+        assert_eq!(forms("meet around two thirty."), "meet around 2:30.");
         assert_eq!(
             forms("we read about Apollo Eleven"),
             "we read about Apollo Eleven"
         );
         assert_eq!(forms("she is twenty-something"), "she is twenty-something");
         assert_eq!(
+            forms("he has twenty twenty vision"),
+            "he has twenty twenty vision"
+        );
+        assert_eq!(
+            forms("built in eighteen sixty five"),
+            "built in eighteen sixty five"
+        );
+        assert_eq!(
             forms("about twelve thirty people"),
             "about twelve thirty people"
         );
-        assert_eq!(forms("the nineteen eighties"), "the nineteen eighties");
         assert_eq!(
             forms("that's the point five people made"),
             "that's the point five people made"
