@@ -2,45 +2,6 @@
 # conformance test fails when a case that is not listed here fails, and when a
 # listed case passes, so remove an id as soon as its rule is built.
 
-# The joined and close dictionary matches ("tide well" for "Tidewell"),
-# including diacritic folding and the sound path.
-dictionary.accent-folded
-dictionary.accent-folded-2
-dictionary.accent-folded-start
-dictionary.changed-line-spacing
-dictionary.fuzzy-amoxicillin
-dictionary.fuzzy-anthrolex
-dictionary.fuzzy-bytebucket
-dictionary.fuzzy-clopidogrel
-dictionary.fuzzy-esomeprazole
-dictionary.fuzzy-fr
-dictionary.fuzzy-hostgress
-dictionary.fuzzy-possessive
-dictionary.fuzzy-quorvantis
-dictionary.fuzzy-sketchbrook
-dictionary.joined
-dictionary.joined-all-caps
-dictionary.joined-curly-possessive
-dictionary.joined-datahound
-dictionary.joined-de
-dictionary.joined-elasticseek
-dictionary.joined-hypercube
-dictionary.joined-hyphen
-dictionary.joined-inner-capital
-dictionary.joined-possessive
-dictionary.joined-question
-dictionary.joined-quoted
-dictionary.joined-tailgrid
-dictionary.joined-wordforge
-dictionary.multi-sound-dinodb
-dictionary.multi-sound-klaud-kode
-dictionary.multi-sound-kwikbase
-dictionary.multi-spelling
-dictionary.multi-spelling-hostgress
-dictionary.multi-two-terms
-dictionary.term-lines
-dictionary.term-repeated
-
 # The deletion guard for dictionary terms. The guard for negations and numbers
 # in partial restarts is built.
 deletion.band-name
