@@ -1,6 +1,6 @@
 // Whole-run audit of one /v1/events subscriber held open from the first
-// check to the last: framing, payload shapes, terminal events, no
-// transcript text, and snapshot + events == the final /v1/stats.
+// check to the last: framing, payload shapes, terminal events, no transcript
+// or live text, and snapshot + events == the final /v1/stats.
 
 import { check, skip } from '../lib/assert.mjs';
 import { sleep } from '../lib/http.mjs';
@@ -11,7 +11,7 @@ import { terminalProblems } from '../lib/context.mjs';
 export default [
   {
     name: 'events.audit',
-    description: 'over the whole run: every frame well-formed, every payload has exactly its PROTOCOL.md fields, every job_queued has exactly one terminal event, no transcript text or pairing password in any event, and the snapshot plus all events matches the final /v1/stats',
+    description: 'over the whole run: every frame well-formed, every payload has exactly its PROTOCOL.md fields, every job_queued has exactly one terminal event, no answer text (text, rawText, cleanedText, polishedText, html), live text or pairing password in any event, and the snapshot plus all events matches the final /v1/stats',
     async run(ctx) {
       const sub = ctx.audit;
       if (!sub) skip('the audit subscriber was not opened');
@@ -26,7 +26,12 @@ export default [
       for (const e of sub.events) {
         if (e.data === undefined) problems.push(`${e.type} data is not JSON`);
         else problems.push(...validateEvent(e.type, e.data));
-        if (e.data && typeof e.data === 'object' && 'text' in e.data) problems.push(`${e.type} carries a text field`);
+        if (e.data && typeof e.data === 'object') {
+          for (const key of ['text', 'rawText', 'cleanedText', 'polishedText', 'committed', 'tentative']) {
+            if (key in e.data) problems.push(`${e.type} carries a ${key} field`);
+          }
+        }
+        if (e.type === 'partial' || e.type === 'final') problems.push(`a live-text ${e.type} event appears in the event feed`);
       }
       // worker_state is sent only on change.
       const lastState = new Map();
@@ -41,7 +46,7 @@ export default [
       problems.push(...terminalProblems(sub.events.slice(1), { knownJobs }));
       const texts = [...new Set(ctx.transcripts.map((t) => t.trim()).filter((t) => t.length >= 8))];
       for (const text of texts) {
-        if (sub.frames.some((f) => f.raw.includes(text) || f.raw.includes(JSON.stringify(text).slice(1, -1)))) problems.push(`transcript ${JSON.stringify(text)} appears in the event feed`);
+        if (sub.frames.some((f) => f.raw.includes(text) || f.raw.includes(JSON.stringify(text).slice(1, -1)))) problems.push(`the text ${JSON.stringify(text)}, which a transcription answer or live text carried, appears in the event feed`);
       }
       for (const secret of ctx.pairingSecrets) {
         if (sub.frames.some((f) => f.raw.includes(secret))) problems.push('a pairing password appears in the event feed');

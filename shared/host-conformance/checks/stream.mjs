@@ -1,13 +1,15 @@
-// POST /v1/transcriptions/stream (chunked PCM frames).
+// POST /v1/transcriptions/stream: a chunked body of request frames and PCM
+// audio frames.
 
 import { check, describe, expectError, fail, is4xx, median } from '../lib/assert.mjs';
 import { concat, encodeFrame, framesFor, silence, tone, upsample } from '../lib/audio.mjs';
 import { sleep } from '../lib/http.mjs';
 import { traceJob } from '../lib/context.mjs';
+import { encodeRequestFrame } from '../lib/request.mjs';
 import { checkTranscription } from './batch.mjs';
 
 /** Sends raw chunks then ends the body; returns the response. */
-async function sendChunks(ctx, chunks, { headers = {}, intervalMs = 0 } = {}) {
+export async function sendChunks(ctx, chunks, { headers = {}, intervalMs = 0 } = {}) {
   // Each rejected stream still queues a job; let earlier ones drain so a
   // small queue never turns the expected error into a 429.
   await ctx.waitForQuiet();
@@ -16,20 +18,21 @@ async function sendChunks(ctx, chunks, { headers = {}, intervalMs = 0 } = {}) {
   return upload.end();
 }
 
-function noResponse(res, label) {
+export function noResponse(res, label) {
   if (res.status === null) fail(`${label}: no HTTP response (${res.error?.code || res.error?.message})`);
 }
 
 export default [
   {
     name: 'stream.speech',
-    description: 'frames sent over time (with zero-count frames between them) transcribe: same response as a batch upload',
+    description: 'a request frame and audio frames sent over time (with zero-count frames between them) transcribe: the same answer as a batch upload',
     async run(ctx) {
       await ctx.requireModel();
       const speech = ctx.speech;
-      const res = await ctx.streamAudio(speech.samples, speech.sampleRate, { frameMs: 100, intervalMs: 50, zeroFrames: true });
+      const request = { language: 'en' };
+      const res = await ctx.streamAudio(speech.samples, speech.sampleRate, { request, frameMs: 100, intervalMs: 50, zeroFrames: true });
       noResponse(res, 'stream');
-      const body = await checkTranscription(ctx, res, { seconds: speech.samples.length / speech.sampleRate, label: 'POST /v1/transcriptions/stream', speech });
+      const body = await checkTranscription(ctx, res, { seconds: speech.samples.length / speech.sampleRate, label: 'POST /v1/transcriptions/stream', speech, request });
       ctx.note(`release-to-text ${res.latencyMs.toFixed(0)} ms; transcript ${JSON.stringify(body.text)}`);
     },
   },
@@ -41,9 +44,10 @@ export default [
       const speech = ctx.speech;
       const latencies = [];
       for (let i = 0; i < 3; i += 1) {
-        const res = await ctx.streamAudio(speech.samples, speech.sampleRate, { frameMs: 100, intervalMs: 100 });
+        const request = { language: 'en' };
+        const res = await ctx.streamAudio(speech.samples, speech.sampleRate, { request, frameMs: 100, intervalMs: 100 });
         noResponse(res, `run ${i + 1}`);
-        await checkTranscription(ctx, res, { seconds: speech.samples.length / speech.sampleRate, label: `stream run ${i + 1}`, speech });
+        await checkTranscription(ctx, res, { seconds: speech.samples.length / speech.sampleRate, label: `stream run ${i + 1}`, speech, request });
         latencies.push(res.latencyMs);
       }
       ctx.shared.latencies = latencies;
@@ -52,7 +56,7 @@ export default [
   },
   {
     name: 'stream.48k',
-    description: 'a stream at 48000 Hz is accepted and transcribes',
+    description: 'a stream at 48000 Hz without a request frame is accepted and transcribes',
     async run(ctx) {
       await ctx.requireModel();
       const speech = ctx.speech;
@@ -66,23 +70,23 @@ export default [
     name: 'stream.sample-rate-change',
     description: 'a sample-rate change mid-stream answers 413',
     async run(ctx) {
-      const res = await sendChunks(ctx, [...framesFor(tone(0.3), 16000), ...framesFor(tone(0.3, 48000), 48000)], { intervalMs: 10 });
+      const res = await sendChunks(ctx, [encodeRequestFrame({}), ...framesFor(tone(0.3), 16000), ...framesFor(tone(0.3, 48000), 48000)], { intervalMs: 10 });
       noResponse(res, 'sample-rate change');
       expectError(res, 413, 'stream switching 16000 → 48000 Hz');
     },
   },
   {
     name: 'stream.bad-sample-rate',
-    description: 'sample_rate 0 or above 192000 answers 4xx',
+    description: 'sample_rate above 192000 answers 4xx, first or after valid frames (a 0 starts a request frame: see request.malformed-frame)',
     async run(ctx) {
-      for (const rate of [0, 192001, 0xffffffff]) {
+      for (const rate of [192001, 0xffffffff]) {
         const res = await sendChunks(ctx, [encodeFrame(rate, tone(0.1))]);
         noResponse(res, `sample_rate ${rate}`);
         expectError(res, is4xx, `stream frame with sample_rate ${rate}`);
       }
-      const late = await sendChunks(ctx, [...framesFor(tone(0.2), 16000), encodeFrame(0, tone(0.1))]);
-      noResponse(late, 'sample_rate 0 after valid frames');
-      expectError(late, is4xx, 'stream frame with sample_rate 0 after valid frames');
+      const late = await sendChunks(ctx, [...framesFor(tone(0.2), 16000), encodeFrame(192001, tone(0.1))]);
+      noResponse(late, 'sample_rate 192001 after valid frames');
+      expectError(late, is4xx, 'stream frame with sample_rate 192001 after valid frames');
     },
   },
   {
@@ -97,7 +101,7 @@ export default [
   },
   {
     name: 'stream.empty',
-    description: 'an empty body or only zero-count frames answers 400',
+    description: 'an empty body, only zero-count frames, or only request frames answers 400',
     async run(ctx) {
       const empty = await sendChunks(ctx, []);
       noResponse(empty, 'empty stream');
@@ -105,11 +109,14 @@ export default [
       const zeros = await sendChunks(ctx, Array.from({ length: 5 }, () => encodeFrame(16000, new Int16Array(0))), { intervalMs: 10 });
       noResponse(zeros, 'zero-count frames');
       expectError(zeros, 400, 'stream of only zero-count frames');
+      const requestOnly = await sendChunks(ctx, [encodeRequestFrame({ language: 'en' }), encodeFrame(16000, new Int16Array(0)), encodeRequestFrame({ textAfter: 'and so on' })], { intervalMs: 10 });
+      noResponse(requestOnly, 'request frames only');
+      expectError(requestOnly, 400, 'stream of request frames and a zero-count frame, with no audio');
     },
   },
   {
     name: 'stream.truncated',
-    description: 'a body that ends mid-frame (header or samples) answers 4xx',
+    description: 'a body that ends inside a frame (an audio frame\'s header or samples, or a request frame) answers 4xx',
     async run(ctx) {
       const good = framesFor(tone(0.3), 16000);
       const frame = encodeFrame(16000, tone(0.1));
@@ -119,15 +126,10 @@ export default [
       const midHeader = await sendChunks(ctx, [...good, frame.subarray(0, 5)]);
       noResponse(midHeader, 'truncated header');
       expectError(midHeader, is4xx, 'stream ending inside a frame header');
-    },
-  },
-  {
-    name: 'stream.backend-header',
-    description: 'x-fairspoken-backend other than parakeet/whisper answers 400',
-    async run(ctx) {
-      const res = await sendChunks(ctx, framesFor(tone(0.3), 16000), { headers: { 'x-fairspoken-backend': 'nonsense' } });
-      noResponse(res, 'bad backend header');
-      expectError(res, 400, 'stream with x-fairspoken-backend: nonsense');
+      const request = encodeRequestFrame({ language: 'en', textBefore: 'Hi Sam,' });
+      const midRequest = await sendChunks(ctx, [...good, request.subarray(0, request.length - 7)]);
+      noResponse(midRequest, 'truncated request frame');
+      expectError(midRequest, is4xx, 'stream ending inside a request frame');
     },
   },
   {

@@ -258,7 +258,10 @@ export default [
         }
         eq(streamFinished.data.streamId, streamStarted.data.streamId, 'stream_finished.streamId');
         check(terminalProblems(sub.events.slice(from)).length === 0, () => terminalProblems(sub.events.slice(from)).join('; '));
-        if (res.json.text.trim()) check(!sub.frames.some((f) => f.raw.includes(res.json.text.trim())), 'the transcript text appears in the event feed');
+        for (const key of ['text', 'rawText', 'cleanedText', 'polishedText']) {
+          const value = typeof res.json[key] === 'string' ? res.json[key].trim() : '';
+          if (value) check(!sub.frames.some((f) => f.raw.includes(value)), `the answer's ${key} appears in the event feed`);
+        }
 
         await ctx.waitForIdle(30000);
         await sleep(200);
@@ -291,7 +294,7 @@ export default [
         const tag = ctx.tag();
         const speech = ctx.speech;
         const seconds = speech.samples.length / speech.sampleRate;
-        const res = await ctx.batch(wav16(speech.samples, speech.sampleRate), tag.headers);
+        const res = await ctx.batch(wav16(speech.samples, speech.sampleRate), { headers: tag.headers });
         check(res.status === 200, `batch: ${res.status} ${excerpt(res.text)}`);
         const { jobQueued, jobStarted, terminal } = await traceJob(sub, { from, client: tag.client, source: 'batch' });
         check(jobStarted, 'no job_started for the batch job');

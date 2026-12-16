@@ -1,5 +1,6 @@
-// Shape validators for /v1/stats and /v1/events payloads, written from
-// PROTOCOL.md. Each returns a list of problems (empty when valid).
+// Shape validators for /v1/stats, /v1/events payloads and the transcription
+// answer, written from PROTOCOL.md. Each returns a list of problems (empty
+// when valid).
 
 export const WORKER_STATES = ['idle', 'loading', 'transcribing', 'model-unavailable'];
 export const SOURCES = ['stream', 'batch'];
@@ -85,6 +86,8 @@ export const STATS_SPEC = {
   maxRecordingSeconds: t.range(10, 600),
   useGpu: t.bool,
   pairingEnabled: t.bool,
+  voiceActivityDetection: t.bool,
+  polishModel: t.stringOrNull,
   model: t.nestring,
   models: t.array(itemOf(MODEL)),
   modelDownload: t.nullOr(t.object(DOWNLOAD)),
@@ -164,3 +167,83 @@ export function validateEvent(type, data) {
 }
 
 export const TERMINAL = new Set(['job_completed', 'job_failed']);
+
+export const EDIT_KINDS = ['filler', 'repetition', 'restart', 'selfCorrection', 'spokenCommand', 'punctuation', 'formatting', 'vocabulary'];
+export const SUPER_MODE_OUTCOMES = ['used', 'shed', 'unavailable', 'off'];
+export const ANSWER_KEYS = ['text', 'rawText', 'cleanedText', 'polishedText', 'html', 'edits', 'steps', 'timings', 'durationSeconds', 'backend', 'model', 'serverVersion'];
+const TIMINGS = { queueMs: t.uint, transcribeMs: t.uint, cleanupMs: t.uint, polishMs: t.uint, totalMs: t.uint };
+const EDIT = { kind: t.oneOf(EDIT_KINDS), removed: t.string, inserted: t.string };
+
+/** `text` with the edges that the cursor fit may change taken off: the first letter's case and one final period. */
+export function withoutEdges(text) {
+  let out = String(text).trim();
+  if (out.endsWith('.') && !out.endsWith('..')) out = out.slice(0, -1);
+  return out.charAt(0).toLowerCase() + out.slice(1);
+}
+
+/**
+ * The transcription answer of PROTOCOL.md "The answer", for a request with
+ * `request` options (an object, or undefined for a body without a request
+ * frame). Checks every field and type, the `superMode` fields only when the
+ * request asked for super mode, the order of `steps`, and how `text` follows
+ * from `polishedText`, `cleanedText` and the edges.
+ */
+export function validateAnswer(body, request = {}, path = 'answer') {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return [`${path} is not a JSON object`];
+  const problems = [];
+  const askedSuper = request?.superMode === true;
+  const spec = {
+    text: t.string,
+    rawText: t.string,
+    cleanedText: t.string,
+    polishedText: t.stringOrNull,
+    html: t.stringOrNull,
+    edits: t.array(itemOf(EDIT)),
+    steps: t.array((v, p, pr) => { if (typeof v !== 'string') pr.push(`${p} should be a string`); }),
+    timings: t.object(TIMINGS, { exact: true }),
+    durationSeconds: t.number,
+    backend: t.oneOf(BACKENDS),
+    model: t.nestring,
+    serverVersion: t.nestring,
+  };
+  if (askedSuper) spec.superMode = t.oneOf(SUPER_MODE_OUTCOMES);
+  if (askedSuper && body.superMode === 'used') spec.secondaryModel = t.nestring;
+  shape(body, spec, path, problems, { exact: true });
+  for (const edit of Array.isArray(body.edits) ? body.edits : []) {
+    if (edit && typeof edit === 'object') {
+      for (const key of Object.keys(edit)) if (!(key in EDIT)) problems.push(`${path}.edits[] has unexpected field ${key}`);
+    }
+  }
+  if (problems.length) return problems;
+
+  const edges = typeof request?.textBefore === 'string' || typeof request?.textAfter === 'string';
+  const heardNothing = body.rawText.trim() === '';
+  if (heardNothing) {
+    if (JSON.stringify(body.steps) !== '["transcribe"]') problems.push(`${path}.steps is ${JSON.stringify(body.steps)}, expected ["transcribe"] when the speech model heard nothing`);
+    for (const key of ['text', 'cleanedText']) if (body[key] !== '') problems.push(`${path}.${key} is ${JSON.stringify(body[key])}, expected "" when the speech model heard nothing`);
+    if (body.polishedText !== null && body.polishedText !== '') problems.push(`${path}.polishedText is ${JSON.stringify(body.polishedText)} when the speech model heard nothing`);
+    return problems;
+  }
+  const expectedSteps = ['transcribe', 'cleanup', ...(body.polishedText !== null ? ['polish'] : []), ...(edges ? ['edges'] : [])];
+  if (JSON.stringify(body.steps) !== JSON.stringify(expectedSteps)) {
+    problems.push(`${path}.steps is ${JSON.stringify(body.steps)}, expected ${JSON.stringify(expectedSteps)} (polishedText ${body.polishedText === null ? 'null' : 'set'}, ${edges ? 'with' : 'without'} textBefore or textAfter)`);
+  }
+  const base = body.polishedText ?? body.cleanedText;
+  if (!edges && body.text !== base) {
+    problems.push(`${path}.text ${JSON.stringify(body.text)} should equal ${body.polishedText !== null ? 'polishedText' : 'cleanedText'} ${JSON.stringify(base)} when the request has no textBefore or textAfter`);
+  }
+  if (edges && withoutEdges(body.text) !== withoutEdges(base)) {
+    problems.push(`${path}.text ${JSON.stringify(body.text)} should differ from ${body.polishedText !== null ? 'polishedText' : 'cleanedText'} ${JSON.stringify(base)} only in its first capital and its final period`);
+  }
+  if (request?.richText !== true && body.html !== null) problems.push(`${path}.html should be null when the request does not ask for richText, got ${JSON.stringify(body.html)}`);
+  if (request?.polish !== true && body.polishedText !== null) problems.push(`${path}.polishedText should be null when the request does not ask for polish`);
+  if (request?.style === 'verbatim' && body.polishedText !== null) problems.push(`${path}.polishedText should be null for the verbatim style`);
+  if (body.timings.polishMs > 0 && body.polishedText === null && request?.polish !== true) problems.push(`${path}.timings.polishMs is ${body.timings.polishMs} without a polish request`);
+  return problems;
+}
+
+/** A live-text `partial` event: exactly `{revision, committed, tentative}`. */
+export function validatePartial(data, path = 'partial') {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return [`${path} data is not a JSON object`];
+  return shape(data, { revision: t.range(1, 2 ** 31), committed: t.string, tentative: t.string }, path, [], { exact: true });
+}
