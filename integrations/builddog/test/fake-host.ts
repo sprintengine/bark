@@ -14,6 +14,8 @@ export type FakeHostOptions = {
   /** The pairing password. With a token and no password, `auth` is `token`. */
   password?: string
   features?: string[]
+  /** The protocol version that `/v1/hello` reports: 2 unless a test says otherwise, and none when it is null. */
+  protocol?: number | null
   /** How long `/v1/hello` waits before it answers. */
   helloDelayMs?: number
   /** The answer to `/v1/transcriptions`, once the upload is read. */
@@ -34,6 +36,10 @@ export type Recorded = {
   bytes: number
   /** The body as JSON, when it was JSON. */
   json?: Record<string, unknown>
+  /** The JSON of a transcription's request frame, when the body started with one. */
+  frame?: Record<string, unknown>
+  /** How many bytes of a transcription's body came after its request frame. */
+  wavBytes?: number
 }
 
 export type FakeHost = {
@@ -51,6 +57,47 @@ export function fakeTidy(text: string): string {
   const words = text.split(/\s+/).filter((word) => word && !/^(?:um|uh)$/i.test(word))
   const joined = words.join(' ')
   return joined ? `${joined[0]!.toUpperCase()}${joined.slice(1)}.` : ''
+}
+
+/**
+ * Splits a transcription body as the host does: an optional request frame
+ * (a u32 of 0, a u32 byte count, then that many bytes of JSON, both numbers
+ * little-endian), then a WAV file. Null when the body is neither.
+ */
+export function splitTranscription(body: Buffer): { frame?: Record<string, unknown>; wav: Buffer } | null {
+  if (body.byteLength >= 8 && body.readUInt32LE(0) === 0) {
+    const length = body.readUInt32LE(4)
+    if (body.byteLength < 8 + length) return null
+    let frame: unknown
+    try {
+      frame = JSON.parse(body.subarray(8, 8 + length).toString('utf8'))
+    } catch {
+      return null
+    }
+    if (typeof frame !== 'object' || frame === null || Array.isArray(frame)) return null
+    const wav = body.subarray(8 + length)
+    return wav.subarray(0, 4).toString('latin1') === 'RIFF' ? { frame: frame as Record<string, unknown>, wav } : null
+  }
+  return body.subarray(0, 4).toString('latin1') === 'RIFF' ? { wav: body } : null
+}
+
+/** The protocol 2 answer for what the speech model heard, with the cleanup that `fakeTidy` stands in for. */
+export function fakeAnswer(rawText: string): Record<string, unknown> {
+  const cleanedText = fakeTidy(rawText)
+  return {
+    text: cleanedText,
+    rawText,
+    cleanedText,
+    polishedText: null,
+    html: null,
+    edits: [],
+    steps: rawText ? ['transcribe', 'cleanup'] : ['transcribe'],
+    timings: { queueMs: 0, transcribeMs: 12, cleanupMs: 1, polishMs: 0, totalMs: 13 },
+    durationSeconds: 1,
+    backend: 'parakeet',
+    model: 'parakeet-tdt-0.6b-v3',
+    serverVersion: '0.0.0',
+  }
 }
 
 function json(response: ServerResponse, reply: Reply): void {
@@ -97,9 +144,17 @@ export async function startFakeHost(options: FakeHostOptions = {}): Promise<Fake
     if (path === '/v1/hello' && request.method === 'GET') {
       if (o.helloDelayMs) await new Promise((resolve) => setTimeout(resolve, o.helloDelayMs))
       const auth = !o.token ? 'none' : o.password ? 'password' : 'token'
+      const protocol = o.protocol === undefined ? 2 : o.protocol
       return json(response, {
         status: 200,
-        body: { service: 'fairspoken-host', protocol: 1, name: o.name ?? 'Fake', serverVersion: '0.0.0', auth, features: o.features ?? [] },
+        body: {
+          service: 'fairspoken-host',
+          ...(protocol === null ? {} : { protocol }),
+          name: o.name ?? 'Fake',
+          serverVersion: '0.0.0',
+          auth,
+          features: o.features ?? [],
+        },
       })
     }
     if (path === '/v1/pair' && request.method === 'POST') {
@@ -116,8 +171,13 @@ export async function startFakeHost(options: FakeHostOptions = {}): Promise<Fake
 
     if (path === '/v1/health' && request.method === 'GET')
       return json(response, { status: 200, body: { ok: true, mode: 'standalone-host', backend: 'parakeet' } })
-    if (path === '/v1/transcriptions' && request.method === 'POST')
-      return json(response, o.transcription?.(record) ?? { status: 200, body: { text: 'um hello there', durationSeconds: 1 } })
+    if (path === '/v1/transcriptions' && request.method === 'POST') {
+      const split = splitTranscription(body)
+      if (!split) return json(response, { status: 400, body: { error: 'The body is not a WAV file' } })
+      if (split.frame) record.frame = split.frame
+      record.wavBytes = split.wav.byteLength
+      return json(response, o.transcription?.(record) ?? { status: 200, body: fakeAnswer('um hello there') })
+    }
     if (path === '/v1/polish' && request.method === 'POST') {
       if (!(o.features ?? []).includes('polish')) return json(response, { status: 404, body: { error: 'not found' } })
       if (!record.json || typeof record.json.text !== 'string')

@@ -2,7 +2,7 @@
 // BuildDog shows a thrown error's message beside the provider's name, so each
 // one says what happened and, where there is something to do, what to do.
 
-import { Refused, Unreachable } from './protocol'
+import { HOST_PROTOCOL, Refused, Unreachable } from './protocol'
 
 /** The host that a message is about. */
 export type HostLabel = { name: string; local: boolean }
@@ -27,6 +27,11 @@ export const words = {
   noTailnet: (problem: string) => `${NOT_RUNNING_HERE} ${sentence(problem)}, so no other computer was searched.`,
   addressDidNotAnswer: (address: string) =>
     `No Bark host answered at ${address}. Check the address in Settings, under Bark.`,
+  /** The host speaks another version of the protocol, or names none. */
+  otherProtocol: (host: HostLabel, protocol: number | null) =>
+    protocol !== null && protocol > HOST_PROTOCOL
+      ? `${subject(host)} is newer than this Bark extension. Update the extension in BuildDog.`
+      : `${subject(host)} needs an update before BuildDog can use it.`,
   needsPassword: (host: HostLabel) => `Enter the pairing password for ${object(host)} in Settings, under Bark.`,
   needsToken: (host: HostLabel) => `Enter the token for ${object(host)} in Settings, under Bark.`,
   tokenRejected: (host: HostLabel) => `${subject(host)} no longer takes the saved token. Pair again in Settings, under Bark.`,

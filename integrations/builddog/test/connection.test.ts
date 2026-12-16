@@ -37,7 +37,7 @@ test('with nothing on this computer, Automatic finds a host on the tailnet and r
   const bark = world({ loopback: [await closedPort()], tailnet: tailnet('mac-mini'), urls: { 'mac-mini': [remote.url] } })
 
   const answer = success(await bark.transcribe({ audio: audioOf(wavFile()) }))
-  assert.equal(answer.text, 'um hello there')
+  assert.equal(answer.text, 'Hello there.')
   assert.equal((await bark.stored('host') as { url: string }).url, remote.url)
 
   // The next dictation goes straight to the remembered host.
@@ -124,4 +124,57 @@ test('an address that the person typed is the only host that is asked', async ()
   assert.equal(missing.problem, `No Bark host answered at ${gone}. Check the address in Settings, under Bark.`)
 
   assert.match(failure(await bark.use('not a name')), /isn't a machine name/)
+})
+
+test('a protocol 1 host is refused with a sentence that says it needs an update', async () => {
+  // Found by Automatic on the tailnet, with no other host anywhere.
+  const old = await start({ name: 'mac-mini', protocol: 1 })
+  const bark = world({ loopback: [await closedPort()], tailnet: tailnet('mac-mini'), urls: { 'mac-mini': [old.url] } })
+  const view = success(await bark.read())
+  assert.equal(view.host, null)
+  assert.equal(view.problem, 'The Bark host on mac-mini needs an update before BuildDog can use it.')
+  assert.equal(
+    failure(await bark.transcribe({ audio: audioOf(wavFile()) })),
+    'The Bark host on mac-mini needs an update before BuildDog can use it.',
+  )
+  assert.equal(old.to('/v1/transcriptions').length, 0)
+  assert.equal(await bark.stored('host'), undefined, 'a host that needs an update is not remembered')
+
+  // Typed by hand, and one whose hello names no protocol at all.
+  const unversioned = await start({ protocol: null })
+  const typed = world({ loopback: [], tailnet: tailnet() })
+  assert.equal(
+    success(await typed.use(unversioned.url)).problem,
+    'Bark on this computer needs an update before BuildDog can use it.',
+  )
+  assert.equal(unversioned.to('/v1/transcriptions').length, 0)
+
+  // A host that is newer than the extension asks for the extension to be updated instead.
+  const newer = await start({ protocol: 3 })
+  assert.equal(
+    success(await typed.use(newer.url)).problem,
+    'Bark on this computer is newer than this Bark extension. Update the extension in BuildDog.',
+  )
+})
+
+test('Automatic passes over a host that needs an update when another host answers', async () => {
+  const here = await start({ name: 'Here', protocol: 1 })
+  const remote = await start({ name: 'mac-mini' })
+  const bark = world({ loopback: [here.port], tailnet: tailnet('mac-mini'), urls: { 'mac-mini': [remote.url] } })
+
+  success(await bark.transcribe({ audio: audioOf(wavFile()) }))
+  assert.equal(remote.to('/v1/transcriptions').length, 1)
+  assert.equal(here.to('/v1/transcriptions').length, 0)
+})
+
+test('a remembered host that now speaks another protocol says that it needs an update', async () => {
+  const remote = await start({ name: 'mac-mini' })
+  const bark = world({ loopback: [], tailnet: tailnet('mac-mini'), urls: { 'mac-mini': [remote.url] } })
+  success(await bark.transcribe({ audio: audioOf(wavFile()) }))
+
+  remote.options.protocol = 1
+  assert.equal(
+    failure(await bark.transcribe({ audio: audioOf(wavFile()) })),
+    'The Bark host on mac-mini needs an update before BuildDog can use it.',
+  )
 })

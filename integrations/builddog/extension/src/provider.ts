@@ -10,32 +10,37 @@ import type {
 
 import type { Connection } from './connection'
 import { explainPolish, explainTranscription, words } from './messages'
-import { POLISH_MAX_CHARS, polish, transcribe, vocabularyHints, type PolishRequest } from './protocol'
+import {
+  MAX_HINTS,
+  POLISH_MAX_CHARS,
+  dictionaryTerms,
+  polish,
+  transcribe,
+  type PolishRequest,
+  type TranscriptionOptions,
+} from './protocol'
 
 /** BuildDog waits 120 s for `transcribe`. Everything here ends a little before that. */
 const TRANSCRIBE_BUDGET_MS = 110_000
-/** The tidy after a transcription runs no model, so it is quick. */
-const TIDY_TIMEOUT_MS = 10_000
 /** BuildDog waits 30 s for `polish`. */
 const POLISH_TIMEOUT_MS = 28_000
 
 /**
- * Whether BuildDog may skip its own cleanup after the host has tidied the
- * text. It may not. The host's tidy takes out fillers and stutters and fixes
- * the capitals that the speech model gets wrong, but it does not turn spoken
- * code into code ("dash dash force" into `--force`), which BuildDog's cleanup
- * does. On text that the host has tidied, BuildDog's other rules find nothing
- * left to do.
+ * Whether BuildDog may skip its own cleanup after the host has cleaned the
+ * text. It may not. The host's cleanup is Bark's default style for prose,
+ * while BuildDog's cleanup is tuned for its chats and terminals. On text that
+ * the host has cleaned, BuildDog's rules find little left to do.
  */
-const HOST_TIDY_REPLACES_BUILDDOG_CLEANUP = false
+const HOST_CLEANUP_REPLACES_BUILDDOG_CLEANUP = false
 
-/** Where the text goes, for the host's cleanup and polish: BuildDog's chats and terminals are about code. */
+/** Where the text goes, for the host's polish: BuildDog's chats and terminals are about code. */
 const FORMAT = 'code'
 const APP_NAME = 'BuildDog'
 
 /**
- * The language for the engine. The host takes a plain language code such as
- * `en` or `de`, or `auto` to detect it, rather than a full BCP 47 tag.
+ * The language for the host. The host hands it to the speech model as it is,
+ * and the speech models take a plain language code such as `en` or `de`, or
+ * `auto` to detect it, rather than a full BCP 47 tag such as `de-CH`.
  */
 export function engineLanguage(tag: string | undefined): string {
   const primary = tag?.split('-')[0]?.toLowerCase()
@@ -61,35 +66,24 @@ export function createProvider(connection: Connection): Provider {
       connection.requireAccess(using)
       lastLanguage = language
 
-      let text: string
+      // The dictionary goes as `vocabulary`, which the host writes in where the
+      // text sounds like a term. Its first terms also go as `vocabularyHints`,
+      // which prime the speech model. The Swift host, which Bark's Mac apps
+      // run, primes it with the hints only, so without them it would not hear
+      // the terms.
+      const terms = dictionaryTerms(vocabulary)
+      const options: TranscriptionOptions = {
+        language: engineLanguage(language),
+        ...(terms.length > 0 ? { vocabulary: terms, vocabularyHints: terms.slice(0, MAX_HINTS) } : {}),
+      }
+      // The host cleans the text itself, so no `/v1/polish` call follows. The
+      // request leaves `polish` off: BuildDog asks for polish separately,
+      // through `polish` below, and only when the person turned it on.
       try {
-        text = await transcribe(using.url, using.token, audio.path, {
-          language: engineLanguage(language),
-          hints: vocabularyHints(vocabulary),
-          timeoutMs: remaining(),
-        })
+        const answer = await transcribe(using.url, using.token, audio.path, options, remaining())
+        return { text: answer.text, cleaned: HOST_CLEANUP_REPLACES_BUILDDOG_CLEANUP }
       } catch (error) {
         throw new Error(explainTranscription(error, using))
-      }
-
-      // Without the polish route, or with nothing to tidy, BuildDog's rules do it all.
-      const canTidy = using.hello.features.includes('polish') && text.trim() !== '' && text.length <= POLISH_MAX_CHARS
-      if (!canTidy) return { text, cleaned: false }
-      const request: PolishRequest = {
-        text,
-        ...(language ? { language } : {}),
-        ...(vocabulary && vocabulary.length > 0 ? { vocabulary } : {}),
-        format: FORMAT,
-        // `tone: "off"` runs the tidy and no model. The model is for `polish`,
-        // which BuildDog calls only when the person turned polishing on.
-        appContext: { appName: APP_NAME, tone: 'off' },
-      }
-      try {
-        const tidied = await polish(using.url, using.token, request, Math.min(TIDY_TIMEOUT_MS, remaining()))
-        return { text: tidied, cleaned: HOST_TIDY_REPLACES_BUILDDOG_CLEANUP }
-      } catch {
-        // The words were heard; a tidy that failed only leaves them as they came.
-        return { text, cleaned: false }
       }
     },
 

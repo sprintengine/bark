@@ -16,6 +16,12 @@
 // of bytes, so the broker can carry neither. The token guards a host that
 // keeps the same token in its own config file in the same person's account.
 // It never goes into a Settings value, a log line, or an answer to a window.
+//
+// A host must speak the protocol version that this extension speaks. Automatic
+// passes over a host that speaks another one while it looks for a host that
+// does, and when it finds none, it says which host needs an update. A host
+// that the person typed, or the one that was remembered, is never passed over:
+// the person is told that it needs an update.
 
 import { getModuleStorage, type MainHost } from '@builddog/extension-sdk'
 
@@ -31,7 +37,7 @@ import {
   type Found,
 } from './discovery'
 import { explainPairing, words, type HostLabel } from './messages'
-import { accepts, hello, pair, type Hello } from './protocol'
+import { accepts, hello, pair, speaksProtocol, type Hello } from './protocol'
 import type { ConnectionView } from './view'
 
 /** The extension's own key-value store. */
@@ -124,14 +130,15 @@ export class Connection {
     if (remembered && remembered.foundFor === address) {
       const timeout = remembered.local ? this.#env.probeTimeoutMs : this.#env.knownHostTimeoutMs
       const answer = await hello(remembered.url, timeout)
-      if (answer) return this.#using({ ...remembered, hello: answer })
-      // It went away. Under Automatic, a host on this computer may take its
-      // place, since the voice then stays here. No other machine may.
+      if (answer && speaksProtocol(answer)) return this.#using({ ...remembered, hello: answer })
+      // It went away, or it can't be used. Under Automatic, a host on this
+      // computer may take its place, since the voice then stays here. No other
+      // machine may.
       if (address === null) {
         const here = await this.#searchThisComputer()
-        if (here) return this.#remember(here, null)
+        if (here && speaksProtocol(here.hello)) return this.#remember(here, null)
       }
-      throw new Error(words.didNotAnswer(remembered))
+      throw new Error(answer ? words.otherProtocol(remembered, answer.protocol) : words.didNotAnswer(remembered))
     }
 
     if (address !== null) {
@@ -141,16 +148,19 @@ export class Connection {
     }
 
     const here = await firstAnswering(loopbackCandidates(this.#env.loopbackPorts()), this.#env.probeTimeoutMs)
-    if (here) return this.#remember(here, null)
+    if (here && speaksProtocol(here.hello)) return this.#remember(here, null)
     let status
     try {
       status = await this.#env.tailscaleStatus()
     } catch (error) {
+      if (here) return this.#remember(here, null)
       throw new Error(words.noTailnet(messageOf(error)))
     }
     const found = await firstAnswering(tailnetCandidates(status, this.#env.urlsFor), this.#env.probeTimeoutMs)
-    if (!found) throw new Error(words.nothingOnTailnet())
-    return this.#remember(found, null)
+    // `#remember` says that a host which speaks another protocol needs an update.
+    const best = found && speaksProtocol(found.hello) ? found : (here ?? found)
+    if (!best) throw new Error(words.nothingOnTailnet())
+    return this.#remember(best, null)
   }
 
   /** Throws the sentence that tells the person to pair, when the host needs a token that isn't saved. */
@@ -246,7 +256,10 @@ export class Connection {
     return { url: found.url, name: found.hello.name || found.machine, local: found.local, hello: found.hello, token }
   }
 
+  /** Remembers a host and answers it, or throws when it speaks another protocol. */
   async #remember(found: Found, foundFor: string | null): Promise<Using> {
+    if (!speaksProtocol(found.hello))
+      throw new Error(words.otherProtocol({ name: found.hello.name || found.machine, local: found.local }, found.hello.protocol))
     const using = await this.#using(found)
     const remembered: Remembered = { url: found.url, machine: found.machine, name: using.name, local: found.local, foundFor }
     await this.#store.set(HOST, remembered)
@@ -256,12 +269,12 @@ export class Connection {
   /** A host on this computer: on 127.0.0.1, or on this computer's own tailnet address. */
   async #searchThisComputer(): Promise<Found | null> {
     const here = await firstAnswering(loopbackCandidates(this.#env.loopbackPorts()), this.#env.probeTimeoutMs)
-    if (here) return here
+    if (here && speaksProtocol(here.hello)) return here
     try {
       const status = await this.#env.tailscaleStatus()
-      return await firstAnswering(selfCandidates(status, this.#env.urlsFor), this.#env.probeTimeoutMs)
+      return (await firstAnswering(selfCandidates(status, this.#env.urlsFor), this.#env.probeTimeoutMs)) ?? here
     } catch {
-      return null
+      return here
     }
   }
 

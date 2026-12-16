@@ -49,7 +49,7 @@ test('a host with only a token takes one that the person pastes, once the host a
   assert.equal(failure(await bark.pair('anything')), 'This host takes a token, not a password.')
   assert.equal(failure(await bark.token('not-it')), 'That token is wrong.')
   assert.equal(success(await bark.token('the-token')).needs, null)
-  assert.equal(success(await bark.transcribe({ audio: audioOf(wavFile()) })).text, 'um hello there')
+  assert.equal(success(await bark.transcribe({ audio: audioOf(wavFile()) })).text, 'Hello there.')
 })
 
 test('too many wrong passwords say how long to wait', async () => {
