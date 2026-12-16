@@ -58,7 +58,7 @@ struct RouterTests {
         #expect(await h.request("POST", "/v1/config", body: Array("nope".utf8)).status == 400)
         let ok = await h.request("POST", "/v1/config", body: Array(#"{"maxActiveStreams":8,"workerModels":["parakeet-ultra","parakeet-tdt-0.6b-v3"]}"#.utf8))
         #expect(ok.status == 200)
-        #expect(ok.body == #"{"maxActiveStreams":8,"maxRecordingSeconds":600,"useGpu":true,"model":"mixed","workerModels":["parakeet-ultra","parakeet-tdt-0.6b-v3"],"pairingEnabled":false}"#)
+        #expect(ok.body == #"{"maxActiveStreams":8,"maxRecordingSeconds":600,"useGpu":true,"model":"mixed","workerModels":["parakeet-ultra","parakeet-tdt-0.6b-v3"],"pairingEnabled":false,"voiceActivityDetection":true,"polishModel":null}"#)
         let saved = try #require(try HostConfigurationStore.load(url))
         #expect(saved.maxActiveStreams == 8 && saved.workerModels == ["parakeet-ultra", "parakeet-tdt-0.6b-v3"])
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
@@ -69,7 +69,7 @@ struct RouterTests {
         let h = Harness()
         await h.startWorkers()
         let events = FrameCollector(h.runtime.observe().frames)
-        let response = await h.request("POST", "/v1/transcriptions", headers: ["x-fairspoken-model": "whatever", "X-Forwarded-For": "100.64.0.7"],
+        let response = await h.request("POST", "/v1/transcriptions", headers: ["X-Forwarded-For": "100.64.0.7"],
                                        body: TestAudio.wav(seconds: 1.5))
         #expect(response.status == 200)
         let json = response.json
@@ -82,11 +82,8 @@ struct RouterTests {
         let queued = events.all[0].json
         #expect(queued["source"] as? String == "batch" && queued["audioSeconds"] as? Double == 1.5 && queued["client"] as? String == "100.64.0.7")
         #expect(events.all[4].json["state"] as? String == "idle")
-        #expect(await h.request("POST", "/v1/transcriptions", headers: ["x-fairspoken-backend": "nonsense"], body: TestAudio.wav(seconds: 0.2)).status == 400)
-        // The legacy x-multivoice-* headers are still read when the new one is absent.
-        #expect(await h.request("POST", "/v1/transcriptions", headers: ["x-multivoice-backend": "nonsense"], body: TestAudio.wav(seconds: 0.2)).status == 400)
-        #expect(await h.request("POST", "/v1/transcriptions", headers: ["x-fairspoken-backend": "whisper", "x-multivoice-backend": "nonsense"],
-                                body: TestAudio.wav(seconds: 0.2)).status == 200)
+        // The headers of protocol 1 are gone: they are ignored like any other header.
+        #expect(await h.request("POST", "/v1/transcriptions", headers: ["x-fairspoken-backend": "nonsense"], body: TestAudio.wav(seconds: 0.2)).status == 200)
         #expect(await h.request("POST", "/v1/transcriptions", body: TestAudio.wav(seconds: 0.2, bits: 8)).status == 400)
         #expect(await h.request("POST", "/v1/transcriptions", body: Array("garbage".utf8)).status == 400)
         _ = try await h.runtime.applyConfigUpdate(HostConfigUpdate(maxRecordingSeconds: 10))
@@ -199,8 +196,11 @@ struct RouterTests {
         #expect(empty?.status == 400)
         #expect(empty?.json["error"] as? String == "No audio samples were captured")
         // Unsupported sample rate.
-        let (badRate, _) = await streamRequest(h, frames: [[0, 0, 0, 0, 1, 0, 0, 0, 1, 0]])
+        let (badRate, _) = await streamRequest(h, frames: [TestFrames.audio(192_001, [1])])
         #expect(badRate?.status == 413)
+        // A frame that starts with 0 is a request frame, and this one is not JSON.
+        let (badFrame, _) = await streamRequest(h, frames: [[0, 0, 0, 0, 1, 0, 0, 0, 1, 0]])
+        #expect(badFrame?.status == 400)
         // Over the maximum length.
         _ = try h.runtime.applyConfigUpdate(HostConfigUpdate(maxRecordingSeconds: 10))
         let (long, _) = await streamRequest(h, frames: frames(seconds: 11, per: 16_000), pace: .zero)

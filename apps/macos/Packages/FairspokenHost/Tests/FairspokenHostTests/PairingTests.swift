@@ -19,7 +19,7 @@ struct PairingTests {
         let h = Harness(pairingPassword: Self.password, displayName: "Studio Mac")
         let hello = await h.request("GET", "/v1/hello", auth: false)
         #expect(hello.status == 200)
-        #expect(hello.body == #"{"service":"fairspoken-host","protocol":1,"name":"Studio Mac","serverVersion":"9.9.9-test","auth":"password"}"#)
+        #expect(hello.body == #"{"service":"fairspoken-host","protocol":2,"name":"Studio Mac","serverVersion":"9.9.9-test","auth":"password","features":["polish"]}"#)
         #expect(await Harness().request("GET", "/v1/hello", auth: false).json["auth"] as? String == "token")
         let open = await Harness(token: nil).request("GET", "/v1/hello", auth: false).json
         #expect(open["auth"] as? String == "none")

@@ -52,6 +52,9 @@ public protocol TranscriptPostProcessor: Sendable {
 public struct PostProcessContext: Sendable {
     public var appBundleID: String?
     public var vocabulary: [String]
+    /// Terms that keep their capitals where the text writes them but that the dictionary stage
+    /// does not write in: the speech model's hints and the vocabulary pack terms.
+    public var keptTerms: [String] = []
     /// The user's corrections, manual and learned.
     public var corrections: [TranscriptCorrection]
     /// The user's snippets: spoken triggers that expand into longer text.

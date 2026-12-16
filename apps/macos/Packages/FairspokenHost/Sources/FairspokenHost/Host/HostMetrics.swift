@@ -354,7 +354,7 @@ public final class HostMetrics: Sendable {
 
     /// The `/v1/stats` body. Call with the lock held (`locked`) when pairing with a subscription.
     static func snapshot(_ s: State, bindAddr: String, serverVersion: String, live: HostLiveSettings, models: [ModelInfo],
-                         pairingEnabled: Bool) -> HostJSON {
+                         pairingEnabled: Bool, pairingSource: String? = nil) -> HostJSON {
         let now = ContinuousClock.now
         let installed = Dictionary(uniqueKeysWithValues: models.map { ($0.descriptor.id, $0.installed) })
         let workers: [HostJSON] = s.workers.enumerated().map { index, w in
@@ -418,6 +418,10 @@ public final class HostMetrics: Sendable {
             ("maxRecordingSeconds", .int(live.maxRecordingSeconds)),
             ("useGpu", .bool(live.useGpu)),
             ("pairingEnabled", .bool(pairingEnabled)),
+            ("pairingPasswordSource", .optionalString(pairingEnabled ? pairingSource : nil)),
+            ("voiceActivityDetection", .bool(live.voiceActivityDetection)),
+            // This host has no polish models.
+            ("polishModel", .null),
             ("model", .string(live.modelSummary)),
             ("models", .array(modelList)),
             ("modelDownload", download),

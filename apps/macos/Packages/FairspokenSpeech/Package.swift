@@ -7,6 +7,8 @@
 //   FairspokenWhisper  Whisper through WhisperKit (Core ML), the model store under
 //                      Application Support, and the client's engine that runs either family.
 //                      The only code that touches WhisperKit; the server doesn't link it.
+//   FairspokenSpeechHost  The transcription host's speech engine (`FluidAudioBackend`), which
+//                      Bark Server's host and the host inside the Mac app both run.
 import PackageDescription
 
 let package = Package(
@@ -15,6 +17,7 @@ let package = Package(
     products: [
         .library(name: "FairspokenSpeech", targets: ["FairspokenSpeech"]),
         .library(name: "FairspokenWhisper", targets: ["FairspokenWhisper"]),
+        .library(name: "FairspokenSpeechHost", targets: ["FairspokenSpeechHost"]),
     ],
     dependencies: [
         // No traits: this leaves out FluidAudio's NeMo text normalisation, a prebuilt Rust
@@ -23,6 +26,7 @@ let package = Package(
         .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.17.5", traits: []),
         .package(url: "https://github.com/argmaxinc/WhisperKit.git", exact: "1.1.1"),
         .package(path: "../FairspokenCore"),
+        .package(path: "../FairspokenHost"),
     ],
     targets: [
         .target(name: "FairspokenSpeech", dependencies: [
@@ -33,6 +37,11 @@ let package = Package(
             "FairspokenSpeech",
             "FairspokenCore",
             .product(name: "WhisperKit", package: "WhisperKit"),
+        ]),
+        .target(name: "FairspokenSpeechHost", dependencies: [
+            "FairspokenSpeech",
+            "FairspokenCore",
+            .product(name: "FairspokenHost", package: "FairspokenHost"),
         ]),
         // Opt-in checks against real models (skipped unless FAIRSPOKEN_REAL_MODEL_LINK or
         // FAIRSPOKEN_REAL_WHISPER is set); not part of scripts/test.sh.

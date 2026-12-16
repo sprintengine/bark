@@ -177,7 +177,7 @@ public final class EventSubscription: Sendable {
     private let state = Mutex(State())
     private let timers = WaitTimers()
 
-    init(id: UInt64, hub: EventHub) {
+    init(id: UInt64, hub: EventHub?) {
         self.id = id
         self.hub = hub
     }

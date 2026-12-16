@@ -58,6 +58,30 @@ public enum LiveTranscript {
     }
 }
 
+/// How often text that is still being spoken is decoded again. The client's
+/// `LiveTranscriptionSession` and the host's live text (`GET /v1/transcriptions/live`) both
+/// follow it, so the Neural Engine is never busy with live text for more than about a fifth of
+/// its time.
+public struct LiveDecodeTiming: Sendable, Equatable {
+    /// Time between decodes. It is stretched to `dutyFactor` times the last decode when the
+    /// engine is slower, so the Neural Engine is never busy more than 1/dutyFactor of the time.
+    public var interval: Duration = .milliseconds(450)
+    public var dutyFactor = 5.0
+    /// New audio needed before decoding again.
+    public var minimumNewSeconds = 0.25
+    /// Audio needed before the first decode, because a fresh decoder needs a little context.
+    public var minimumSeconds = 0.5
+    /// The quiet stretch at the end of a decode after which more silence cannot change the text.
+    public var quietEndSeconds = 0.3
+
+    public init() {}
+
+    /// The wait before the next decode, given how long the last one took.
+    public func pause(after elapsed: Duration) -> Duration {
+        max(interval, elapsed * dutyFactor - elapsed)
+    }
+}
+
 /// Where to cut the live tail into a finished segment. Parakeet sees 15 s windows, so a
 /// segment is cut somewhere between 7 and 12 s, as Bark Server's `StreamSegmenter` does; the
 /// segment is decoded once and only the newer audio is decoded again as the user keeps speaking.

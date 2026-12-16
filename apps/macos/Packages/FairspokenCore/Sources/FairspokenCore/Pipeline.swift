@@ -34,7 +34,7 @@ public enum DictationPipeline {
     public static func process(_ raw: String, context: PostProcessContext) -> PostProcessResult {
         let input = PipelineInput(
             language: context.language, style: context.style, cleanup: context.cleanup,
-            vocabulary: context.vocabulary,
+            vocabulary: context.vocabulary, keptTerms: context.keptTerms,
             corrections: context.corrections.map {
                 PipelineCorrection(enabled: $0.enabled, from: $0.from, to: $0.to, caseSensitive: $0.caseSensitive,
                                    wholePhrase: $0.wholePhrase, models: $0.models)

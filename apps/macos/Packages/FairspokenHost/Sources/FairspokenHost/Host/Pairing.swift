@@ -110,11 +110,18 @@ public enum MachineName {
     public static let fallback = "Bark host"
 
     /// This Mac's name as Sharing settings show it ("Studio Mac"), else its Bonjour name, else
-    /// the host name. Read once per start: `/v1/hello` must stay cheap.
+    /// the host name. Read once per start: `/v1/hello` must stay cheap. The host name is read
+    /// only when the other two are missing, because `ProcessInfo.hostName` resolves the address
+    /// in DNS and can block for half a minute, which would hold up the start of an app's host.
     public static func current() -> String {
-        let host = ProcessInfo.processInfo.hostName
-        let candidates = [SCDynamicStoreCopyComputerName(nil, nil) as String?, SCDynamicStoreCopyLocalHostName(nil) as String?,
-                          host.hasSuffix(".local") ? String(host.dropLast(6)) : host]
-        return candidates.lazy.compactMap { $0.flatMap { HostConfiguration.cleanName($0) } }.first ?? fallback
+        let names: [() -> String?] = [
+            { SCDynamicStoreCopyComputerName(nil, nil) as String? },
+            { SCDynamicStoreCopyLocalHostName(nil) as String? },
+            {
+                let host = ProcessInfo.processInfo.hostName
+                return host.hasSuffix(".local") ? String(host.dropLast(6)) : host
+            },
+        ]
+        return names.lazy.compactMap { $0().flatMap { HostConfiguration.cleanName($0) } }.first ?? fallback
     }
 }

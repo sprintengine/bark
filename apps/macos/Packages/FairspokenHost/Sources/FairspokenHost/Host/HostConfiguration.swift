@@ -45,6 +45,9 @@ public struct HostConfiguration: Codable, Sendable, Equatable {
     /// (`ModelLink`). A model without one uses the standard download. `FAIRSPOKEN_MODEL_LINKS`
     /// sets links for a run, over these.
     public var modelLinks: [String: String] = [:]
+    /// The pairing password came from `FAIRSPOKEN_HOST_PAIRING_PASSWORD` for this run. It is not
+    /// saved, and `POST /v1/config` may not change the password while it is set.
+    public var pairingPasswordFromEnvironment = false
 
     public init() {}
 
@@ -286,6 +289,7 @@ public enum HostConfigurationStore {
                 throw .invalid("FAIRSPOKEN_HOST_PAIRING_PASSWORD must be \(HostConfiguration.pairingPasswordLength.lowerBound) to \(HostConfiguration.pairingPasswordLength.upperBound) characters")
             }
             config.pairingPassword = password
+            config.pairingPasswordFromEnvironment = true
         } else if HostConfiguration.pairingPasswordProblem(config.pairingPassword) != nil {
             throw .invalid("The host config's pairingPassword must be \(HostConfiguration.pairingPasswordLength.lowerBound) to \(HostConfiguration.pairingPasswordLength.upperBound) characters (fix or delete it)")
         }
@@ -354,18 +358,26 @@ public struct HostConfigUpdate: Sendable, Equatable {
     public var workerModels: [String]?
     /// nil leaves pairing as it is; `""` (or JSON `null`) turns it off.
     public var pairingPassword: String?
+    /// Turns the speech detection model on or off for the next jobs.
+    public var voiceActivityDetection: Bool?
+    /// `polishModel` was in the body. This host has no polish models, so only `null` is valid.
+    public var polishModelGiven = false
+    /// The polish model that the body named (nil for `null`).
+    public var polishModel: String?
 
     public init(maxActiveStreams: Int? = nil, maxRecordingSeconds: Int? = nil, useGpu: Bool? = nil, model: String? = nil, workerModels: [String]? = nil,
-                pairingPassword: String? = nil) {
+                pairingPassword: String? = nil, voiceActivityDetection: Bool? = nil) {
         self.maxActiveStreams = maxActiveStreams
         self.maxRecordingSeconds = maxRecordingSeconds
         self.useGpu = useGpu
         self.model = model
         self.workerModels = workerModels
         self.pairingPassword = pairingPassword
+        self.voiceActivityDetection = voiceActivityDetection
     }
 
-    static let fields = ["maxActiveStreams", "maxRecordingSeconds", "useGpu", "model", "workerModels", "pairingPassword"]
+    static let fields = ["maxActiveStreams", "maxRecordingSeconds", "useGpu", "model", "workerModels", "pairingPassword",
+                         "voiceActivityDetection", "polishModel"]
 
     /// Parses the JSON body with the Rust host's typing rules (`u32`, `u16`, `bool`, strings).
     public static func parse(_ body: [UInt8]) throws(ParseError) -> HostConfigUpdate {
@@ -377,7 +389,7 @@ public struct HostConfigUpdate: Sendable, Equatable {
             throw .invalid("Invalid config update: invalid type, expected struct HostConfigUpdate")
         }
         for key in dict.keys.sorted() where !fields.contains(key) {
-            throw .invalid("Invalid config update: unknown field `\(key)`, expected one of `maxActiveStreams`, `maxRecordingSeconds`, `useGpu`, `model`, `workerModels`, `pairingPassword`")
+            throw .invalid("Invalid config update: unknown field `\(key)`, expected one of \(fields.map { "`\($0)`" }.joined(separator: ", "))")
         }
         var update = HostConfigUpdate()
         func present(_ key: String) -> Any? {
@@ -420,6 +432,22 @@ public struct HostConfigUpdate: Sendable, Equatable {
                 throw .invalid("Invalid config update: pairingPassword must be a string or null")
             }
         }
+        if let v = present("voiceActivityDetection") {
+            guard JSONInput.isBool(v), let b = v as? Bool else {
+                throw .invalid("Invalid config update: voiceActivityDetection must be a boolean")
+            }
+            update.voiceActivityDetection = b
+        }
+        if let v = dict["polishModel"] {
+            update.polishModelGiven = true
+            if v is NSNull {
+                update.polishModel = nil
+            } else if let s = v as? String {
+                update.polishModel = s
+            } else {
+                throw .invalid("Invalid config update: polishModel must be a string or null")
+            }
+        }
         return update
     }
 
@@ -435,6 +463,8 @@ public struct HostLiveSettings: Sendable, Equatable {
     public var maxRecordingSeconds: Int
     public var useGpu: Bool
     public var workerModels: [String]
+    /// New jobs find speech with the voice activity model (`voiceActivityDetection`).
+    public var voiceActivityDetection = true
 
     public var modelSummary: String { HostConfiguration.modelSummary(workerModels) }
 
@@ -445,6 +475,9 @@ public struct HostLiveSettings: Sendable, Equatable {
         }
         if let v = update.maxRecordingSeconds, !HostConfiguration.maxRecordingSecondsRange.contains(v) {
             throw .invalid("maxRecordingSeconds must be between 10 and 600")
+        }
+        if update.polishModelGiven, update.polishModel != nil {
+            throw .invalid("This host has no polish models; polishModel must be null")
         }
         let count = workerModels.count
         var nextModels: [String]?
@@ -465,6 +498,7 @@ public struct HostLiveSettings: Sendable, Equatable {
         if let v = update.maxActiveStreams { next.maxActiveStreams = v }
         if let v = update.maxRecordingSeconds { next.maxRecordingSeconds = v }
         if let v = update.useGpu { next.useGpu = v }
+        if let v = update.voiceActivityDetection { next.voiceActivityDetection = v }
         if let m = nextModels { next.workerModels = m }
         return next
     }
@@ -478,6 +512,9 @@ public struct HostLiveSettings: Sendable, Equatable {
             ("model", .string(modelSummary)),
             ("workerModels", .array(workerModels.map { .string($0) })),
             ("pairingEnabled", .bool(pairingEnabled)),
+            ("voiceActivityDetection", .bool(voiceActivityDetection)),
+            // This host has no polish models.
+            ("polishModel", .null),
         ])
     }
 }

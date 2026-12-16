@@ -9,6 +9,9 @@ enum JobAudio: Sendable {
 }
 
 enum StreamInput: Sendable {
+    /// What the first request frame says, before any audio: the language the speech model
+    /// hears in, and the live text to publish, if the client asked for it.
+    case options(language: String, live: LiveStream?)
     case frame([Int16], sampleRate: Int)
     /// The upload failed part-way; the request handler already answered the client.
     case abort
@@ -37,11 +40,16 @@ final class StreamFeed: Sendable {
     var endedAt: ContinuousClock.Instant? { ended.withLock { $0 } }
 }
 
+/// What a worker hands back: the speech model's text and when each part of the job happened,
+/// for the answer's `timings`. The text steps run in the request handler.
 struct TranscriptionOutcome: Sendable {
-    var text: String
+    var rawText: String
     var backend: String
     var model: String
     var durationSeconds: Double
+    var queueWait: Duration = .zero
+    var startedAt: ContinuousClock.Instant = .now
+    var rawReadyAt: ContinuousClock.Instant = .now
 }
 
 /// One-shot result handed from a worker back to the waiting request.

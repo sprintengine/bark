@@ -78,6 +78,9 @@ public final class StubSpeechBackend: HostSpeechBackend, @unchecked Sendable {
     /// Refuses shorter audio the way FluidAudio does (0 accepts anything).
     public var minimumSamples = 0
     public private(set) var transcribeCalls: [(worker: Int, samples: Int)] = []
+    /// How many times a worker loaded a model.
+    public var prepareCalls: Int { lock.withLock { prepared } }
+    private var prepared = 0
     /// What every transcription returns instead of the length report, when set.
     public var cannedText: String?
     /// What `voiceActivity` returns (nil by default, as with no model installed).
@@ -104,7 +107,10 @@ public final class StubSpeechBackend: HostSpeechBackend, @unchecked Sendable {
     public func prepare(worker: Int, model: String, accelerated: Bool) async throws {
         guard isInstalled(model) else { throw HostBackendError.notInstalled(model) }
         if prepareDelay > .zero { try await Task.sleep(for: prepareDelay) }
-        lock.withLock { loaded[worker] = model }
+        lock.withLock {
+            loaded[worker] = model
+            prepared += 1
+        }
     }
 
     public func release(worker: Int) async { _ = lock.withLock { loaded.removeValue(forKey: worker) } }

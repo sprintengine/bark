@@ -23,9 +23,18 @@ public final class HostRuntime: Sendable {
     public let serverVersion: String
     public let pairingLimiter: PairingLimiter
     let queue: JobQueue
+    /// The live text of streams that asked for it (`GET /v1/transcriptions/live`).
+    public let liveText: LiveRegistry
+    /// How often a stream's unfinished tail is decoded again for its live text.
+    let liveTiming: LiveDecodeTiming
     private let live: Mutex<HostLiveSettings>
-    private let voiceActivityOn: Mutex<Bool>
     private let access: Mutex<HostCredentials>
+    /// Where the credentials belong. `saved`: the token and password are the config file's,
+    /// and changes are written back. Not saved (an app's host with sharing off): the token
+    /// lives in memory only, pairing stays off, and a pairing password that `POST /v1/config`
+    /// sets is saved for later without turning pairing on.
+    private let credentialPolicy: Mutex<(saved: Bool, passwordFromEnvironment: Bool)>
+    private let boundAddress: Mutex<String>
     private let name: Mutex<String>
     private let configURL: URL?
     private let nextJobID = Atomic<UInt64>(1)
@@ -37,9 +46,10 @@ public final class HostRuntime: Sendable {
     public var knownModels: Set<String> { Set(backend.catalog.map(\.id)) }
 
     public init(configuration: HostConfiguration, configURL: URL?, backend: any HostSpeechBackend, serverVersion: String,
-                pairingLimiter: PairingLimiter = PairingLimiter()) {
+                pairingLimiter: PairingLimiter = PairingLimiter(), credentialsSaved: Bool = true,
+                liveText: LiveRegistry = LiveRegistry(), liveTiming: LiveDecodeTiming = LiveDecodeTiming()) {
         var config = configuration.normalized(knownModels: Set(backend.catalog.map(\.id)))
-        if config.pairingEnabled && config.authToken == nil {
+        if credentialsSaved && config.pairingEnabled && config.authToken == nil {
             // Pairing hands out the token, so a password needs one: make it and keep it.
             config.token = HostConfiguration.generateToken()
             if let configURL {
@@ -54,13 +64,18 @@ public final class HostRuntime: Sendable {
         self.backend = backend
         self.serverVersion = serverVersion
         self.pairingLimiter = pairingLimiter
-        access = Mutex(HostCredentials(token: config.authToken, pairingPassword: config.pairingEnabled ? config.pairingPassword : nil))
+        access = Mutex(HostCredentials(token: config.authToken,
+                                       pairingPassword: credentialsSaved && config.pairingEnabled ? config.pairingPassword : nil))
+        credentialPolicy = Mutex((credentialsSaved, config.pairingPasswordFromEnvironment))
+        boundAddress = Mutex(config.bindAddr)
+        self.liveText = liveText
+        self.liveTiming = liveTiming
         name = Mutex(config.displayName.isEmpty ? MachineName.current() : config.displayName)
         metrics = HostMetrics(workerCount: config.workerCount, queueCapacity: config.queueCapacity)
         queue = JobQueue(capacity: config.queueCapacity)
-        voiceActivityOn = Mutex(config.voiceActivityDetection)
         live = Mutex(HostLiveSettings(maxActiveStreams: config.maxActiveStreams, maxRecordingSeconds: config.maxRecordingSeconds,
-                                      useGpu: config.useGpu, workerModels: config.workerModels))
+                                      useGpu: config.useGpu, workerModels: config.workerModels,
+                                      voiceActivityDetection: config.voiceActivityDetection))
         refreshModelSizes()
     }
 
@@ -70,6 +85,32 @@ public final class HostRuntime: Sendable {
     public var credentials: HostCredentials { access.withLock { $0 } }
     public var authToken: String? { credentials.token }
     public var pairingEnabled: Bool { credentials.pairingEnabled }
+
+    /// `/v1/stats` `pairingPasswordSource`: `env`, `saved`, or nil with pairing off.
+    public var pairingPasswordSource: String? {
+        guard pairingEnabled else { return nil }
+        return credentialPolicy.withLock { $0.passwordFromEnvironment } ? "env" : "saved"
+    }
+
+    /// Whether the token and pairing password are the config file's (see `credentialPolicy`).
+    public var credentialsSaved: Bool { credentialPolicy.withLock { $0.saved } }
+
+    /// Replaces the token and pairing password, and says where they belong. An app's host
+    /// does this when the person turns sharing on or off; the model stays loaded.
+    public func replaceCredentials(_ next: HostCredentials, saved: Bool) {
+        access.withLock { $0 = next }
+        credentialPolicy.withLock { $0 = (saved, false) }
+    }
+
+    /// `host:port` as `/v1/stats` reports it.
+    public var bindAddr: String { boundAddress.withLock { $0 } }
+
+    /// The address that the host answers on now (an app's host moves when sharing changes, and
+    /// a port of 0 becomes the one that the system chose).
+    public func setBindAddr(host: String, port: UInt16) {
+        let text = host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)"
+        boundAddress.withLock { $0 = text }
+    }
 
     /// The name `/v1/hello` and `/v1/pair` report.
     public var displayName: String { name.withLock { $0 } }
@@ -82,9 +123,9 @@ public final class HostRuntime: Sendable {
 
     /// Whether new jobs find speech with the voice activity model (`voiceActivityDetection`). A job already
     /// running keeps the choice it started with.
-    public var voiceActivityEnabled: Bool { voiceActivityOn.withLock { $0 } }
+    public var voiceActivityEnabled: Bool { liveSettings.voiceActivityDetection }
 
-    public func setVoiceActivityEnabled(_ on: Bool) { voiceActivityOn.withLock { $0 = on } }
+    public func setVoiceActivityEnabled(_ on: Bool) { live.withLock { $0.voiceActivityDetection = on } }
 
     /// A voice activity pass for one job, or nil when it is turned off or the model isn't ready,
     /// in which case the job is decoded whole and cut by loudness, as before.
@@ -126,6 +167,7 @@ public final class HostRuntime: Sendable {
         for t in tasks { await t.value }
         for i in 0..<configuration.workerCount { await backend.release(worker: i) }
         metrics.events.closeAll()
+        liveText.closeAll()
     }
 
     // MARK: Stats
@@ -149,10 +191,12 @@ public final class HostRuntime: Sendable {
     public func statsJSON() -> HostJSON {
         let live = liveSettings
         let pairing = pairingEnabled
+        let source = pairingPasswordSource
+        let bindAddr = bindAddr
         let models = modelInfos()
         return metrics.locked { s in
-            HostMetrics.snapshot(s, bindAddr: configuration.bindAddr, serverVersion: serverVersion, live: live, models: models,
-                                 pairingEnabled: pairing)
+            HostMetrics.snapshot(s, bindAddr: bindAddr, serverVersion: serverVersion, live: live, models: models,
+                                 pairingEnabled: pairing, pairingSource: source)
         }
     }
 
@@ -160,12 +204,14 @@ public final class HostRuntime: Sendable {
     public func subscribe() throws(EventHub.SubscribeError) -> (EventSubscription, HostJSON) {
         let live = liveSettings
         let pairing = pairingEnabled
+        let source = pairingPasswordSource
+        let bindAddr = bindAddr
         let models = modelInfos()
         let result = metrics.locked { s -> Result<(EventSubscription, HostJSON), EventHub.SubscribeError> in
             do {
                 let sub = try metrics.events.subscribe()
-                return .success((sub, HostMetrics.snapshot(s, bindAddr: configuration.bindAddr, serverVersion: serverVersion, live: live, models: models,
-                                 pairingEnabled: pairing)))
+                return .success((sub, HostMetrics.snapshot(s, bindAddr: bindAddr, serverVersion: serverVersion, live: live, models: models,
+                                 pairingEnabled: pairing, pairingSource: source)))
             } catch let error as EventHub.SubscribeError {
                 return .failure(error)
             } catch {
@@ -180,11 +226,13 @@ public final class HostRuntime: Sendable {
     public func observe() -> (snapshot: HostJSON, frames: AsyncStream<String>) {
         let live = liveSettings
         let pairing = pairingEnabled
+        let source = pairingPasswordSource
+        let bindAddr = bindAddr
         let models = modelInfos()
         return metrics.locked { s in
             let frames = metrics.events.observe()
-            return (HostMetrics.snapshot(s, bindAddr: configuration.bindAddr, serverVersion: serverVersion, live: live, models: models,
-                                 pairingEnabled: pairing), frames)
+            return (HostMetrics.snapshot(s, bindAddr: bindAddr, serverVersion: serverVersion, live: live, models: models,
+                                 pairingEnabled: pairing, pairingSource: source), frames)
         }
     }
 
@@ -195,6 +243,10 @@ public final class HostRuntime: Sendable {
     /// every request then needs.
     public func applyConfigUpdate(_ update: HostConfigUpdate) throws(ConfigUpdateError) -> HostLiveSettings {
         let known = knownModels
+        let policy = credentialPolicy.withLock { $0 }
+        if update.pairingPassword != nil && policy.passwordFromEnvironment {
+            throw .conflict("pairingPassword is set by FAIRSPOKEN_HOST_PAIRING_PASSWORD; change or unset that variable instead")
+        }
         // Checked before anything applies, like every other field.
         if let password = update.pairingPassword, let problem = HostConfiguration.pairingPasswordProblem(password) {
             throw .invalid(problem)
@@ -210,7 +262,7 @@ public final class HostRuntime: Sendable {
             throw .invalid(error.message)
         }
         var generatedToken: String?
-        if let password = update.pairingPassword {
+        if let password = update.pairingPassword, policy.saved {
             access.withLock { a in
                 a.pairingPassword = password.isEmpty ? nil : password
                 if a.pairingPassword != nil && a.token == nil {
@@ -222,11 +274,17 @@ public final class HostRuntime: Sendable {
         queue.wakeIdleWorkers()
         onLiveChange.withLock { $0 }?(next)
         if let configURL {
-            var persisted = (try? HostConfigurationStore.load(configURL)) ?? configuration
+            var persisted = (try? HostConfigurationStore.load(configURL)) ?? {
+                // An in-memory token never reaches the file.
+                var fresh = configuration
+                if !policy.saved { fresh.token = "" }
+                return fresh
+            }()
             persisted.maxActiveStreams = next.maxActiveStreams
             persisted.maxRecordingSeconds = next.maxRecordingSeconds
             persisted.useGpu = next.useGpu
             persisted.workerModels = next.workerModels
+            persisted.voiceActivityDetection = next.voiceActivityDetection
             if let password = update.pairingPassword { persisted.pairingPassword = password }
             if let generatedToken { persisted.token = generatedToken }
             do { try HostConfigurationStore.save(persisted, to: configURL) } catch {
@@ -238,6 +296,8 @@ public final class HostRuntime: Sendable {
 
     public enum ConfigUpdateError: Error, Equatable {
         case invalid(String)
+        /// The update conflicts with the environment, which would win again at the next start.
+        case conflict(String)
         case notSaved(String)
     }
 
@@ -392,7 +452,8 @@ public final class HostRuntime: Sendable {
         metrics.startJob(worker: index, queueWait: queueWait, needsLoad: needsLoad,
                          job: RunningJobInfo(id: job.id, model: model, source: job.source, client: job.client, audioSeconds: duration,
                                              startedAt: .now))
-        var started = ContinuousClock.now
+        let jobStarted = ContinuousClock.now
+        var started = jobStarted
         let result: Result<String, Error>
         do {
             if needsLoad {
@@ -417,7 +478,8 @@ public final class HostRuntime: Sendable {
         } catch {
             result = .failure(error)
         }
-        let processing = ContinuousClock.now - started
+        let rawReadyAt = ContinuousClock.now
+        let processing = rawReadyAt - started
 
         switch result {
         case .failure(let error) where error is StreamAborted:
@@ -426,7 +488,8 @@ public final class HostRuntime: Sendable {
         case .success(let text):
             metrics.completeJob(worker: index, durationSeconds: duration, backend: Self.backendID, model: model, source: job.source,
                                 client: job.client, queueWait: queueWait, processing: processing)
-            job.result.fulfil(.success(TranscriptionOutcome(text: text, backend: Self.backendID, model: model, durationSeconds: duration)))
+            job.result.fulfil(.success(TranscriptionOutcome(rawText: text, backend: Self.backendID, model: model, durationSeconds: duration,
+                                                            queueWait: queueWait, startedAt: jobStarted, rawReadyAt: rawReadyAt)))
         case .failure(let error):
             let message = error.localizedDescription
             if needsLoad && loaded != target {
@@ -497,13 +560,25 @@ public final class HostRuntime: Sendable {
     }
 
     /// Decodes a live stream in segments while the client speaks (see `StreamSegmenter`),
-    /// leaving only the tail for after the upload ends. With voice activity, segments are cut
+    /// leaving only the tail for after the upload ends. When the client asked for live text,
+    /// the tail that is not yet a segment is also decoded again about every 0.45 s, as
+    /// `LiveDecodeTiming` paces it, and each change is published as a `partial`: `committed` is
+    /// the text of the finished segments and `tentative` the text of the tail. With voice activity, segments are cut
     /// at pauses and trimmed to their speech, and once the model has heard speech a segment
     /// without any is skipped. A segment with sound in it from before the model has heard any
     /// speech waits until the end: it is dropped if the model hears speech later in the stream,
     /// and decoded if it never does.
-    private func transcribeStream(_ feed: StreamFeed, job: UInt64, worker: Int, language: String) async throws -> StreamedTranscript {
+    private func transcribeStream(_ feed: StreamFeed, job: UInt64, worker: Int, language requested: String) async throws -> StreamedTranscript {
         let segmenter = StreamSegmenter()
+        var language = requested
+        var live: LiveStream?
+        // The live text's pace: when the tail may be decoded again, how far it was decoded, and
+        // whether that decode ended in silence (more silence then cannot change the text).
+        let timing = liveTiming
+        var nextLiveDecode = ContinuousClock.now
+        var liveDecodedUpTo = 0
+        var liveEndedQuiet = false
+        var tentative = ""
         let analyzer = voiceActivityAnalyzer(job: job)
         var pending: [Int16] = []
         // Samples (at the stream's rate) already cut off into segments: where `pending` starts.
@@ -519,10 +594,55 @@ public final class HostRuntime: Sendable {
             if !clean.isEmpty { texts.append(clean) }
         }
         func position16k(_ position: Int) -> Int { Int(Double(position) * Double(VoiceActivity.sampleRate) / Double(max(1, rate))) }
+        /// Whether the stream's samples from `start` to `end` (at its rate) hold nothing that a
+        /// decode could turn into new words.
+        func quiet(_ start: Int, _ end: Int, activity: VoiceActivity?) -> Bool {
+            if let activity { return !activity.hasSpeech(in: position16k(start)..<position16k(end)) }
+            let lower = max(0, start - consumed)
+            let upper = max(lower, min(pending.count, end - consumed))
+            return LiveTranscript.isQuiet(pending[lower..<upper].map { Float($0) / 32_768 }[...])
+        }
+        /// Decodes the tail again and publishes the live text, when the pace allows it or a
+        /// segment was just cut off (its text moved from tentative to committed).
+        func updateLive(afterCut: Bool) async {
+            guard let live, !Task.isCancelled else { return }
+            let r = Double(max(1, rate))
+            let total = consumed + pending.count
+            let minimum = Int(timing.minimumSeconds * r)
+            let activity = analyzer?.result
+            let newAudioQuiet = quiet(max(liveDecodedUpTo, consumed), total, activity: activity)
+            if !afterCut {
+                guard ContinuousClock.now >= nextLiveDecode, total - liveDecodedUpTo >= Int(timing.minimumNewSeconds * r),
+                      pending.count >= minimum else { return }
+                if newAudioQuiet && liveEndedQuiet {
+                    nextLiveDecode = .now + timing.interval
+                    return
+                }
+            }
+            let started = ContinuousClock.now
+            if pending.count >= minimum {
+                do {
+                    let tail = Resampler.to16k(pending[...], sampleRate: rate)
+                    tentative = try await decodeKept(tail[...], worker: worker, language: language) ?? ""
+                } catch {
+                    // Live text is a preview: a failed decode keeps what is shown.
+                    if afterCut { tentative = "" }
+                }
+            } else {
+                tentative = ""
+            }
+            liveDecodedUpTo = total
+            liveEndedQuiet = quiet(max(consumed, total - Int(timing.quietEndSeconds * r)), total, activity: activity)
+            nextLiveDecode = .now + timing.pause(after: ContinuousClock.now - started)
+            live.publish(committed: LiveTranscript.join(texts), tentative: LiveTranscript.join([tentative]))
+        }
         for await input in feed.stream {
             switch input {
             case .abort:
                 throw StreamAborted()
+            case .options(let requestedLanguage, let stream):
+                language = requestedLanguage
+                live = stream
             case .frame(let samples, let sampleRate):
                 rate = sampleRate
                 total += samples.count
@@ -532,7 +652,9 @@ public final class HostRuntime: Sendable {
                     logFailure(analyzer, job: job)
                 }
                 let activity = analyzer?.result
+                var didCut = false
                 if let cut = segmenter.cutPoint(pending[...], sampleRate: rate, activity: activity, offset: consumed) {
+                    didCut = true
                     let segment = Resampler.to16k(pending[..<cut], sampleRate: rate)
                     let start = position16k(consumed)
                     pending.removeFirst(cut)
@@ -543,6 +665,7 @@ public final class HostRuntime: Sendable {
                     case .undecided: undecided.append((segment, texts.count))
                     }
                 }
+                await updateLive(afterCut: didCut)
             }
         }
         if Task.isCancelled { throw StreamAborted() }

@@ -15,17 +15,8 @@ import Synchronization
 /// The transcript `finish` returns is the same whole-recording pass `LocalBatchSession`
 /// makes, so the live text never costs accuracy.
 public final class LiveTranscriptionSession: TranscriptionSession, @unchecked Sendable {
-    public struct Timing: Sendable {
-        /// Time between decodes; stretched to `dutyFactor` × the last decode when the
-        /// engine is slower, so the Neural Engine is never busy more than 1/dutyFactor.
-        public var interval: Duration = .milliseconds(450)
-        public var dutyFactor = 5.0
-        /// New audio needed before decoding again.
-        public var minimumNewSeconds = 0.25
-        /// Audio needed before the first decode (a fresh decoder needs a little context).
-        public var minimumSeconds = 0.5
-        public init() {}
-    }
+    /// How often the tail is decoded again (`LiveDecodeTiming`, which the host's live text uses too).
+    public typealias Timing = LiveDecodeTiming
 
     /// What the live decoding cost, for logs and measurements.
     public struct Statistics: Sendable, Equatable {
@@ -116,7 +107,7 @@ public final class LiveTranscriptionSession: TranscriptionSession, @unchecked Se
         var shown = ""
         var endedQuiet = false
         var pause = timing.interval
-        let quietEnd = Int(0.3 * rate)
+        let quietEnd = Int(timing.quietEndSeconds * rate)
 
         while !Task.isCancelled {
             try? await Task.sleep(for: pause)
@@ -154,7 +145,7 @@ public final class LiveTranscriptionSession: TranscriptionSession, @unchecked Se
             endedQuiet = activity.map { !$0.hasSpeech(in: max(0, count - quietEnd)..<count) }
                 ?? LiveTranscript.isQuiet(tail.suffix(quietEnd))
             let elapsed = ContinuousClock.now - started
-            pause = max(timing.interval, elapsed * timing.dutyFactor - elapsed)
+            pause = timing.pause(after: elapsed)
 
             let text = LiveTranscript.join(segments + [tailText])
             guard text != shown, !text.isEmpty else { continue }

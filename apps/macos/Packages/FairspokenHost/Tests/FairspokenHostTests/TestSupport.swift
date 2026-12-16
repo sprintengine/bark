@@ -122,6 +122,26 @@ enum TestAudio {
     static func chunked(_ bytes: [UInt8]) -> [UInt8] { HTTPStatus.chunk(bytes) }
 }
 
+/// The frames of a transcription body.
+enum TestFrames {
+    static func le32(_ v: Int) -> [UInt8] { (0..<4).map { UInt8(truncatingIfNeeded: v >> (8 * $0)) } }
+
+    static func audio(_ rate: UInt32, _ samples: [Int16]) -> [UInt8] {
+        var out = le32(Int(rate)) + le32(samples.count)
+        for s in samples { withUnsafeBytes(of: s.littleEndian) { out += $0 } }
+        return out
+    }
+
+    static func request(_ json: String) -> [UInt8] {
+        let bytes = Array(json.utf8)
+        return le32(0) + le32(bytes.count) + bytes
+    }
+
+    static func request(_ object: [String: Any]) -> [UInt8] {
+        request(String(decoding: try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self))
+    }
+}
+
 /// A value a handler sets and the test reads once the connection is done.
 final class Box<Value>: @unchecked Sendable {
     private let lock = NSLock()
@@ -149,10 +169,12 @@ struct Harness {
 
     init(token: String? = "secret", workers: Int = 1, queue: Int = 4, maxStreams: Int = 4, transcribeDelay: Duration = .milliseconds(20),
          heartbeat: Duration = .seconds(15), configURL: URL? = nil, pairingPassword: String = "", displayName: String = "",
-         pairingLimiter: PairingLimiter = PairingLimiter()) {
+         pairingLimiter: PairingLimiter = PairingLimiter(), pairingFromEnvironment: Bool = false,
+         liveRetention: Duration = LiveRegistry.defaultRetention, liveTiming: LiveDecodeTiming = LiveDecodeTiming()) {
         var config = HostConfiguration()
         config.token = token ?? ""
         config.pairingPassword = pairingPassword
+        config.pairingPasswordFromEnvironment = pairingFromEnvironment
         config.displayName = displayName
         config.workerCount = workers
         config.workerModels = Array(repeating: HostConfiguration.defaultModel, count: workers)
@@ -160,7 +182,7 @@ struct Harness {
         config.maxActiveStreams = maxStreams
         backend = StubSpeechBackend(transcribeDelay: transcribeDelay)
         runtime = HostRuntime(configuration: config, configURL: configURL, backend: backend, serverVersion: "9.9.9-test",
-                              pairingLimiter: pairingLimiter)
+                              pairingLimiter: pairingLimiter, liveText: LiveRegistry(retention: liveRetention), liveTiming: liveTiming)
         router = HostRouter(runtime: runtime, dashboardHTML: Array("<html>dashboard</html>".utf8), heartbeat: heartbeat)
     }
 

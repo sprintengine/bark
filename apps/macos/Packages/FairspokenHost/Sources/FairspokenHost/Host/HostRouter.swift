@@ -13,6 +13,8 @@ public final class HostRouter: Sendable {
     static let unknownClient = "unknown"
     static let maxBatchHeaderBytes = 64 * 1024
     static let maxBatchBytesPerSecond = 192_000 * 2
+    /// The protocol version that `/v1/hello` reports (PROTOCOL.md).
+    public static let protocolVersion = 2
 
     public init(runtime: HostRuntime, dashboardHTML: [UInt8], heartbeat: Duration = .seconds(15)) {
         self.runtime = runtime
@@ -64,6 +66,10 @@ public final class HostRouter: Sendable {
             await batch(request)
         case ("POST", "/v1/transcriptions/stream"):
             await stream(request)
+        case ("GET", "/v1/transcriptions/live"):
+            await liveText(request)
+        case ("POST", "/v1/polish"):
+            await polish(request)
         default:
             await request.respondJSON(404, .object([("error", .string("not_found"))]))
         }
@@ -122,6 +128,13 @@ public final class HostRouter: Sendable {
             return
         }
         defer { subscription.cancel() }
+        await serveEvents(request, first: [SSE.frame(event: "snapshot", data: snapshot.serialized)], subscription: subscription)
+    }
+
+    /// Writes a Server-Sent Events answer: the `first` frames, then the subscription's frames
+    /// as they come, with a `: ping` heartbeat while it is idle, until the subscription closes
+    /// or the client goes away. `/v1/events` and `/v1/transcriptions/live` both answer with it.
+    private func serveEvents(_ request: HTTPServerRequest, first: [String], subscription: EventSubscription) async {
         let chunked = !request.head.isHTTP10
         var headers: [(String, String)] = [
             ("Content-Type", "text/event-stream"), ("Cache-Control", "no-cache"), ("Connection", "close"), ("X-Accel-Buffering", "no"),
@@ -139,7 +152,7 @@ public final class HostRouter: Sendable {
         defer { watcher.cancel() }
         do {
             try await request.startStreaming(status: 200, headers: headers)
-            try await write(SSE.frame(event: "snapshot", data: snapshot.serialized))
+            for frame in first { try await write(frame) }
             loop: while true {
                 switch await subscription.next(timeout: heartbeat) {
                 case .frame(let frame): try await write(frame)
@@ -147,6 +160,8 @@ public final class HostRouter: Sendable {
                 case .closed: break loop
                 }
             }
+            // The last chunk, so that a client sees the answer end cleanly.
+            if chunked { try await request.writeRaw(Array("0\r\n\r\n".utf8)) }
         } catch {
             // A write failed: the client went away. Dropping the subscription frees its slot.
         }
@@ -157,9 +172,14 @@ public final class HostRouter: Sendable {
     /// Who this is, for a client scanning the tailnet. Nothing else: no models, clients or stats.
     private func hello(_ request: HTTPServerRequest) async {
         await request.respondJSON(200, .object([
-            ("service", .string("fairspoken-host")), ("protocol", .int(1)), ("name", .string(runtime.displayName)),
+            ("service", .string("fairspoken-host")), ("protocol", .int(Self.protocolVersion)), ("name", .string(runtime.displayName)),
             ("serverVersion", .string(runtime.serverVersion)), ("auth", .string(runtime.credentials.authMode)),
+            ("features", .array([.string("polish")])),
         ]))
+    }
+
+    struct RequestError: Error {
+        var message: String
     }
 
     struct PairRequest: Equatable {
@@ -237,6 +257,7 @@ public final class HostRouter: Sendable {
         } catch {
             switch error {
             case .invalid(let m): await request.respondError(400, m)
+            case .conflict(let m): await request.respondError(409, m)
             case .notSaved(let m): await request.respondError(500, m)
             }
         }
@@ -273,48 +294,36 @@ public final class HostRouter: Sendable {
 
     // MARK: Transcription
 
-    struct RequestSettings {
-        var language: String
-    }
-
-    struct RequestError: Error {
-        var message: String
-    }
-
-    /// The `x-fairspoken-*` headers. The served model is host configuration, so
-    /// `x-fairspoken-model` is accepted and ignored.
-    func settings(_ head: HTTPRequestHead) -> Result<RequestSettings, RequestError> {
-        let backend = Self.protocolHeader(head, "backend") ?? HostRuntime.backendID
-        guard backend == "parakeet" || backend == "whisper" else {
-            return .failure(RequestError(message: "Unsupported transcription backend: \(backend)"))
-        }
-        return .success(RequestSettings(language: Self.protocolHeader(head, "language") ?? "en"))
-    }
-
-    /// `x-fairspoken-<name>`; the legacy `x-multivoice-<name>` is still accepted.
-    static func protocolHeader(_ head: HTTPRequestHead, _ name: String) -> String? {
-        head.header("x-fairspoken-" + name) ?? head.header("x-multivoice-" + name)
-    }
-
-    private func respond(_ request: HTTPServerRequest, _ outcome: TranscriptionOutcome) async {
-        await request.respondJSON(200, .object([
-            ("text", .string(outcome.text)), ("durationSeconds", .double(outcome.durationSeconds)),
-            ("backend", .string(outcome.backend)), ("model", .string(outcome.model)),
-            ("serverVersion", .string(runtime.serverVersion)),
-        ]))
-    }
-
-    private func respond(_ request: HTTPServerRequest, _ error: HostRuntime.RuntimeError) async {
+    private func status(of error: HostRuntime.RuntimeError) -> RequestProblem {
         switch error {
-        case .queueFull(let m): await request.respondError(429, m)
-        case .workerFailed(let m): await request.respondError(500, m)
+        case .queueFull(let m): RequestProblem(429, m)
+        case .workerFailed(let m): RequestProblem(500, m)
         }
     }
 
+    /// The answer of both transcription routes: the text steps on the speech model's text, and
+    /// the timings. `uploadEnded` is when the body was read in full.
+    func answer(_ outcome: TranscriptionOutcome, options: TranscriptionOptions, uploadEnded: ContinuousClock.Instant,
+                streamed: Bool) -> HostJSON {
+        let cleanupStarted = ContinuousClock.now
+        let result = HostTextPipeline.run(raw: outcome.rawText, options: options, model: outcome.model)
+        let done = ContinuousClock.now
+        // For a stream the speech model was busy while the client spoke; what counts is the wait
+        // after the client stopped.
+        let transcribeFrom = streamed ? max(uploadEnded, outcome.startedAt) : outcome.startedAt
+        let timings = HostTextPipeline.Timings(
+            queueMs: HostMetrics.ms(outcome.queueWait), transcribeMs: HostMetrics.ms(outcome.rawReadyAt - transcribeFrom),
+            cleanupMs: HostMetrics.ms(done - cleanupStarted), totalMs: HostMetrics.ms(done - uploadEnded))
+        return HostTextPipeline.answer(result, timings: timings, durationSeconds: outcome.durationSeconds, backend: outcome.backend,
+                                       model: outcome.model, serverVersion: runtime.serverVersion)
+    }
+
+    /// `POST /v1/transcriptions`: an optional request frame, then a WAV file.
     private func batch(_ request: HTTPServerRequest) async {
         let client = Self.clientAddress(peer: request.peerAddress, head: request.head)
         runtime.metrics.clientRequest(client)
         let limit = Self.maxBatchHeaderBytes + Self.maxBatchBytesPerSecond * runtime.liveSettings.maxRecordingSeconds
+            + 8 + TranscriptionOptions.maxFrameBytes
         let body: [UInt8]
         do { body = try await request.readBody(limit: limit) } catch {
             runtime.metrics.rejectJob(client: client)
@@ -323,15 +332,15 @@ public final class HostRouter: Sendable {
                 : "Failed to read transcription request body: \(error.localizedDescription)")
             return
         }
-        let settings: RequestSettings
-        switch self.settings(request.head) {
-        case .success(let s): settings = s
-        case .failure(let e):
-            await request.respondError(400, e.message)
+        let uploadEnded = ContinuousClock.now
+        let options: TranscriptionOptions
+        let wav: ArraySlice<UInt8>
+        do { (options, wav) = try RequestFrameSplitter.split(body) } catch {
+            await request.respondError(error.status, error.message)
             return
         }
         let recording: HostRecording
-        do { recording = try WAVDecoder.decode(body) } catch {
+        do { recording = try WAVDecoder.decode(Array(wav)) } catch {
             await request.respondError(400, error.message)
             return
         }
@@ -340,38 +349,38 @@ public final class HostRouter: Sendable {
             await request.respondError(413, message)
             return
         }
-        switch runtime.enqueue(.recording(recording), language: settings.language, source: "batch", client: client,
+        switch runtime.enqueue(.recording(recording), language: options.language, source: "batch", client: client,
                                audioSeconds: recording.durationSeconds) {
         case .failure(let error):
-            await respond(request, error)
+            let problem = status(of: error)
+            await request.respondError(problem.status, problem.message)
         case .success(let result):
             switch await result.wait() {
-            case .success(let outcome): await respond(request, outcome)
-            case .failure(let error): await respond(request, error)
+            case .success(let outcome):
+                await request.respondJSON(200, answer(outcome, options: options, uploadEnded: uploadEnded, streamed: false))
+            case .failure(let error):
+                let problem = status(of: error)
+                await request.respondError(problem.status, problem.message)
             }
         }
     }
 
+    /// `POST /v1/transcriptions/stream`: request frames and audio frames while the client speaks.
     private func stream(_ request: HTTPServerRequest) async {
         let client = Self.clientAddress(peer: request.peerAddress, head: request.head)
         runtime.metrics.clientRequest(client)
-        let settings: RequestSettings
-        switch self.settings(request.head) {
-        case .success(let s): settings = s
-        case .failure(let e):
-            await request.respondError(400, e.message)
-            return
-        }
         guard let streamID = runtime.metrics.tryBeginStream(client: client, maxActiveStreams: runtime.liveSettings.maxActiveStreams) else {
             await request.respondError(429, "Server is at active stream capacity")
             return
         }
-        // Queue the job before reading the body so a worker decodes while the client speaks.
+        // Queue the job before reading the body so a worker decodes while the client speaks. The
+        // worker learns the language and the live id from the first frame, through the feed.
         let feed = StreamFeed()
         let result: JobResult
-        switch runtime.enqueue(.stream(feed), language: settings.language, source: "stream", client: client, audioSeconds: 0) {
+        switch runtime.enqueue(.stream(feed), language: TranscriptionOptions().language, source: "stream", client: client, audioSeconds: 0) {
         case .failure(let error):
-            await respond(request, error)
+            let problem = status(of: error)
+            await request.respondError(problem.status, problem.message)
             runtime.metrics.finishStream(streamID, audioSeconds: 0)
             return
         case .success(let r):
@@ -380,51 +389,116 @@ public final class HostRouter: Sendable {
 
         let maxSeconds = runtime.liveSettings.maxRecordingSeconds
         var reader = StreamFrameReader()
+        var frames = RequestFrames()
+        var live: LiveStream?
+        var begun = false
         var samples = 0
         var rate: Int?
-        var failure: String?
+        var failure: RequestProblem?
         reading: do {
             while let chunk = try await request.readBodyChunk() {
                 reader.feed(chunk)
-                while let frame = try reader.next() {
-                    if frame.samples.isEmpty { continue }
-                    if let r = rate, r != frame.sampleRate {
-                        failure = "Remote stream sample rate changed during recording"
-                        break reading
+                while let item = try reader.next() {
+                    switch item {
+                    case .request(let json):
+                        do { try frames.add(json, firstOfBody: !begun) } catch {
+                            failure = error
+                            break reading
+                        }
+                        guard !begun else { continue }
+                        begun = true
+                        if let id = frames.options.liveID {
+                            do { live = try runtime.liveText.claim(id) } catch {
+                                failure = RequestProblem(409, "Another stream is using this liveId")
+                                break reading
+                            }
+                        }
+                        feed.send(.options(language: frames.options.language, live: live))
+                    case .audio(let frame):
+                        if !begun {
+                            begun = true
+                            feed.send(.options(language: frames.options.language, live: nil))
+                        }
+                        if frame.samples.isEmpty { continue }
+                        if let r = rate, r != frame.sampleRate {
+                            failure = RequestProblem(413, "Remote stream sample rate changed during recording")
+                            break reading
+                        }
+                        rate = frame.sampleRate
+                        samples += frame.samples.count
+                        if samples > frame.sampleRate * maxSeconds {
+                            failure = RequestProblem(413, "Recording exceeds host maximum of \(maxSeconds) seconds")
+                            break reading
+                        }
+                        feed.send(.frame(frame.samples, sampleRate: frame.sampleRate))
                     }
-                    rate = frame.sampleRate
-                    samples += frame.samples.count
-                    if samples > frame.sampleRate * maxSeconds {
-                        failure = "Recording exceeds host maximum of \(maxSeconds) seconds"
-                        break reading
-                    }
-                    feed.send(.frame(frame.samples, sampleRate: frame.sampleRate))
                 }
             }
             try reader.finish()
-            if samples == 0 || rate == nil { failure = "No audio samples were captured" }
+            if samples == 0 || rate == nil { failure = RequestProblem(400, "No audio samples were captured") }
         } catch let error as StreamFrameReader.ReadError {
-            failure = error == .truncated ? "Remote stream ended mid-frame" : error.message
+            failure = RequestProblem(error.status, error.message)
         } catch {
-            failure = "Failed to read remote stream: \(error.localizedDescription)"
+            failure = RequestProblem(400, "Failed to read remote stream: \(error.localizedDescription)")
         }
 
         if let failure {
             feed.send(.abort)
             feed.finish()
             runtime.metrics.rejectJob(client: client)
-            await request.respondError(failure == "No audio samples were captured" ? 400 : 413, failure)
+            live?.fail(status: failure.status, message: failure.message)
+            await request.respondError(failure.status, failure.message)
             runtime.metrics.finishStream(streamID, audioSeconds: 0)
             return
         }
         let audioSeconds = Double(samples) / Double(rate ?? 16_000)
+        let uploadEnded = ContinuousClock.now
         // The stream's end is published before the worker can finish, so `stream_finished`
         // always precedes the job's terminal event.
         runtime.metrics.finishStream(streamID, audioSeconds: audioSeconds)
         feed.finish()
         switch await result.wait() {
-        case .success(let outcome): await respond(request, outcome)
-        case .failure(let error): await respond(request, error)
+        case .success(let outcome):
+            let body = answer(outcome, options: frames.options, uploadEnded: uploadEnded, streamed: true)
+            live?.finish(body)
+            await request.respondJSON(200, body)
+        case .failure(let error):
+            let problem = status(of: error)
+            live?.fail(status: problem.status, message: problem.message)
+            await request.respondError(problem.status, problem.message)
+        }
+    }
+
+    /// `GET /v1/transcriptions/live?id=<liveId>`: the text of a stream as it is heard.
+    private func liveText(_ request: HTTPServerRequest) async {
+        guard let id = request.head.queryParameter("id"), TranscriptionOptions.isValidLiveID(id) else {
+            await request.respondError(400, "id must be a liveId: 16 to 64 letters, digits, hyphens or underscores")
+            return
+        }
+        let token: UInt64
+        let subscription: EventSubscription
+        do { (token, subscription) = try runtime.liveText.watch(id) } catch {
+            await request.respondError(503, "Too many live text readers for this stream (limit \(LiveRegistry.maxWatchers))")
+            return
+        }
+        defer { runtime.liveText.unwatch(id, token: token) }
+        await serveEvents(request, first: [], subscription: subscription)
+    }
+
+    // MARK: Polish
+
+    /// `POST /v1/polish`. This host has no polish model, so the answer is the tidied text.
+    private func polish(_ request: HTTPServerRequest) async {
+        let body: [UInt8]
+        do { body = try await request.readBody(limit: PolishRoute.maxBodyBytes) } catch {
+            await request.respondError(413, "Polish request body is larger than 256 KB")
+            return
+        }
+        do {
+            let parsed = try PolishRoute.parse(body)
+            await request.respondJSON(200, PolishRoute.answer(parsed))
+        } catch {
+            await request.respondError(error.status, error.message)
         }
     }
 }
