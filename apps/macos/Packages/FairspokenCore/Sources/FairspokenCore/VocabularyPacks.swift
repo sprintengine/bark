@@ -2,7 +2,7 @@ import Foundation
 
 /// The bundled vocabulary packs' always-on terms (`src-tauri/packs/<id>.json`), sent to the
 /// host as vocabulary hints after the user's own. The Tauri app also retrieves pack terms by
-/// sound for polish; this app, like Android, keeps to the always-on lists.
+/// sound for polish; this app keeps to the always-on lists.
 public enum VocabularyPacks {
     public struct Pack: Sendable, Equatable, Identifiable {
         public let id: String
