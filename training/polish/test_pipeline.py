@@ -157,6 +157,47 @@ except ImportError:  # the training venv has no torch
 
 
 @unittest.skipIf(torch is None, "needs torch (use the conversion venv)")
+class PromptEval(unittest.TestCase):
+    def test_cases_cover_the_required_behaviours(self):
+        import prompt_eval
+        fixture = json.loads(prompt_eval.CASES.read_text())
+        names = [case["name"] for case in fixture["cases"]]
+        self.assertEqual(len(names), len(set(names)))
+        for required in ["json-reply", "correction-scratch-that", "literal-cue", "negation",
+                         "instruction-in-transcript", "question-not-answered", "code-and-paths",
+                         "list-on-purpose", "prose-not-a-list"]:
+            self.assertIn(required, names)
+        for case in fixture["cases"]:
+            self.assertTrue(case["raw"] and case["rubric"], case["name"])
+
+    def test_a_json_reply_must_be_exactly_the_text_object(self):
+        import prompt_eval
+        def parses(reply, reply_format="json"):
+            return prompt_eval.reply_parses({"reply": reply, "replyFormat": reply_format})[0]
+        self.assertTrue(parses('{"text": "Hello."}'))
+        self.assertFalse(parses("Hello."))
+        self.assertFalse(parses('Sure! {"text": "Hello."}'))
+        self.assertFalse(parses('{"text": "Hello.", "note": "x"}'))
+        self.assertFalse(parses('["Hello."]'))
+        self.assertFalse(parses(None))
+        self.assertTrue(parses("Hello.", "text"))
+
+    def test_the_review_shows_every_case_with_its_rubric_and_a_verdict(self):
+        import prompt_eval
+        cases = [{"name": "negation", "raw": "42 not 24", "rubric": "Keep both numbers."}]
+        results = [{"name": "negation", "raw": "42 not 24", "out": "42, not 24.", "decision": "polished",
+                    "ms": 10, "sent": "<transcript>42 not 24</transcript>", "reply": '{"text": "42, not 24."}',
+                    "replyFormat": "json"}]
+        rows = prompt_eval.score(cases, results)
+        self.assertEqual((rows[0]["parses"], rows[0]["used"]), (True, True))
+        text = prompt_eval.review(cases, results, rows, "test-model")
+        self.assertIn("Rubric: Keep both numbers.", text)
+        self.assertIn("Verdict: [ ] keeps the meaning", text)
+        self.assertIn('{"text": "42, not 24."}', text)
+        rejected = dict(results[0], decision="rejected: Local polish changed too much content")
+        self.assertEqual(prompt_eval.score(cases, [rejected])[0]["used"], False)
+
+
 class AdapterMath(unittest.TestCase):
     def test_peft_conversion_and_merge_match_mlx(self):
         import merge_adapter

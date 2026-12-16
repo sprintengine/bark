@@ -1840,11 +1840,15 @@ mod tests {
 
     // Run explicitly with FAIRSPOKEN_POLISH_MODEL_DIR and FAIRSPOKEN_POLISH_MODEL
     // as above, FAIRSPOKEN_POLISH_BENCH_CASES naming a file written by
-    // `scripts/polish-bench.py --export-cases=<file>` and
-    // FAIRSPOKEN_POLISH_BENCH_RESULTS naming where to write what each dictation
-    // would insert, for `polish-bench.py --score=<file>`. Unlike the bench
+    // `scripts/polish-bench.py --export-cases=<file>` (or the cases of
+    // `training/polish/prompt_eval.py`) and FAIRSPOKEN_POLISH_BENCH_RESULTS
+    // naming where to write what each dictation would insert, for
+    // `polish-bench.py --score=<file>` and `prompt_eval.py`. Unlike the bench
     // itself this is the whole local path: tidy, the model's own prompt and
-    // the output guards, with the raw text kept whenever a guard rejects.
+    // reply format, and the output checks, with the raw text kept whenever a
+    // check rejects. Each result also holds the text that the model was given
+    // (`sent`), its reply exactly as it came back (`reply`) and the shape that
+    // the reply was asked for (`replyFormat`, "json" or "text").
     #[test]
     #[ignore = "requires an installed local runtime and model"]
     fn benchmark_cases_through_the_app_path() {
@@ -1887,18 +1891,50 @@ mod tests {
                     .polish_tones
                     .insert(row.id().to_string(), tone.to_string());
             }
+            // A trace keeps the model's reply as it came back.
+            let trace = crate::note_debug::Trace::new(true).expect("tests trace");
+            let span = trace.span("bench", raw, Some(&target));
             let started = Instant::now();
-            let result =
-                service.polish(raw, &settings, Some(&target), None, &AtomicBool::new(false));
+            let result = service.polish_traced(
+                raw,
+                &settings,
+                Some(&target),
+                None,
+                &AtomicBool::new(false),
+                Some(&span),
+            );
             let ms = started.elapsed().as_millis() as u64;
+            let events = trace.finish(raw, raw, raw, raw).events;
+            let reply = events
+                .iter()
+                .find(|event| event.kind == "polish-response")
+                .map(|event| event.data["value"]["choices"][0]["message"]["content"].clone());
+            let request = events
+                .iter()
+                .find(|event| event.kind == "polish-request")
+                .map(|event| &event.data["value"]["body"]);
+            let sent = request.and_then(|body| {
+                body["messages"]
+                    .as_array()
+                    .and_then(|messages| messages.last())
+                    .map(|message| message["content"].clone())
+            });
+            let reply_format = request.map(|body| {
+                if body.get("response_format").is_some() {
+                    "json"
+                } else {
+                    "text"
+                }
+            });
             let (decision, out) = match &result {
                 PolishDecision::Polished(outcome) => ("polished".to_string(), outcome.text.clone()),
-                PolishDecision::Rejected(reason) | PolishDecision::Failed(reason) => {
+                PolishDecision::Rejected(reason) => {
                     (format!("rejected: {reason}"), raw.to_string())
                 }
+                PolishDecision::Failed(reason) => (format!("failed: {reason}"), raw.to_string()),
                 other => (format!("{other:?}"), raw.to_string()),
             };
-            results.push(serde_json::json!({"name":case["name"], "raw":raw, "out":out, "decision":decision, "ms":ms}));
+            results.push(serde_json::json!({"name":case["name"], "raw":raw, "out":out, "decision":decision, "ms":ms, "sent":sent, "reply":reply, "replyFormat":reply_format}));
         }
         service.unload();
         fs::write(
