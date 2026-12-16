@@ -19,8 +19,8 @@ const MAX_CLIENT_NAME_CHARS: usize = 64;
 const MAX_HOST_NAME_CHARS: usize = 64;
 const FALLBACK_HOST_NAME: &str = "Bark host";
 const HELLO_SERVICE: &str = "fairspoken-host";
-/// Bumps only on incompatible discovery or pairing changes.
-const HELLO_PROTOCOL: u32 = 1;
+/// The protocol version (PROTOCOL.md, `GET /v1/hello`).
+const HELLO_PROTOCOL: u32 = crate::host_protocol::PROTOCOL_VERSION;
 
 const RATE_WINDOW: Duration = Duration::from_secs(10 * 60);
 const MAX_FAILURES_PER_ADDRESS: usize = 5;
@@ -593,7 +593,7 @@ mod tests {
             serde_json::to_value(Hello::new("Studio Mac", "0.4.0", AuthMode::Password)).unwrap();
         assert_eq!(
             hello,
-            serde_json::json!({"service": "fairspoken-host", "protocol": 1,
+            serde_json::json!({"service": "fairspoken-host", "protocol": 2,
                 "name": "Studio Mac", "serverVersion": "0.4.0", "auth": "password",
                 "features": ["polish"]})
         );

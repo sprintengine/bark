@@ -1,4 +1,4 @@
-use crate::settings::{Settings, TranscriptionLocation};
+use crate::host_protocol::TranscriptionAnswer;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -14,18 +14,6 @@ pub struct SpeedTestCapture {
     pub transcribe_ms: u32,
     pub engine: String,
     pub model: String,
-    pub preview_mode: CapturePreviewMode,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum CapturePreviewMode {
-    Chunked,
-    FinalOnly,
-    // Part of the public capture contract for backends whose preview support
-    // cannot be known from local settings alone.
-    #[allow(dead_code)]
-    Unknown,
 }
 
 /// One completed speed test, persisted so the intro can show a personal best
@@ -62,34 +50,20 @@ pub struct SpeedTestService {
     path: PathBuf,
 }
 
+/// The capture's result from the server's answer: the speech model's own
+/// text, because the test measures what was heard, and the engine and model
+/// that the server ran.
 pub fn build_capture_result(
-    transcript: String,
+    answer: &TranscriptionAnswer,
     recording_seconds: f32,
     transcribe_ms: u32,
-    settings: &Settings,
 ) -> SpeedTestCapture {
     SpeedTestCapture {
-        transcript,
+        transcript: answer.raw_text.clone(),
         recording_seconds,
         transcribe_ms,
-        engine: if settings.model.is_whisper() {
-            "whisper".to_string()
-        } else {
-            "parakeet".to_string()
-        },
-        model: settings.model.model_id().to_string(),
-        preview_mode: capture_preview_mode(settings.transcription_location),
-    }
-}
-
-pub fn capture_preview_mode(location: TranscriptionLocation) -> CapturePreviewMode {
-    match location {
-        TranscriptionLocation::Local => CapturePreviewMode::Chunked,
-        // Remote targets (self-hosted or Bark Cloud) return one final
-        // transcript at stream end; there are no live partial previews.
-        TranscriptionLocation::RemoteHost | TranscriptionLocation::Cloud => {
-            CapturePreviewMode::FinalOnly
-        }
+        engine: answer.backend.clone(),
+        model: answer.model.clone(),
     }
 }
 
@@ -191,35 +165,21 @@ mod tests {
     }
 
     #[test]
-    fn preview_mode_reports_real_backend_behavior() {
-        assert_eq!(
-            capture_preview_mode(TranscriptionLocation::Local),
-            CapturePreviewMode::Chunked
-        );
-        assert_eq!(
-            capture_preview_mode(TranscriptionLocation::RemoteHost),
-            CapturePreviewMode::FinalOnly
-        );
-        assert_eq!(
-            serde_json::to_string(&CapturePreviewMode::Unknown).expect("serialize"),
-            "\"unknown\""
-        );
-    }
-
-    #[test]
     fn capture_result_builder_only_projects_measurement_metadata() {
-        let settings = Settings {
-            transcription_location: TranscriptionLocation::Local,
-            ..Settings::default()
+        let answer = TranscriptionAnswer {
+            text: "Hello world.".to_string(),
+            raw_text: "hello world".to_string(),
+            backend: "parakeet".to_string(),
+            model: "parakeet-tdt-0.6b-v3".to_string(),
+            ..TranscriptionAnswer::default()
         };
 
-        let capture = build_capture_result("hello world".to_string(), 1.25, 42, &settings);
+        let capture = build_capture_result(&answer, 1.25, 42);
 
         assert_eq!(capture.transcript, "hello world");
         assert_eq!(capture.recording_seconds, 1.25);
         assert_eq!(capture.transcribe_ms, 42);
         assert_eq!(capture.engine, "parakeet");
         assert_eq!(capture.model, "parakeet-tdt-0.6b-v3");
-        assert_eq!(capture.preview_mode, CapturePreviewMode::Chunked);
     }
 }

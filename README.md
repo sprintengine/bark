@@ -18,10 +18,11 @@ Bark transcribes **on your machine** by default with NVIDIA's Parakeet
 TDT model: no account, no network, and no audio ever leaves your computer. On
 Apple Silicon a typical dictation is transcribed in a few hundred milliseconds.
 
-If you'd rather not spend local CPU/RAM, or want the extra features below,
-there is an optional hosted service, **Bark Cloud**, that you can sign in
-to and pay for with credits. It is off by default and the app is fully usable
-without it.
+The app does this through a small transcription server that it runs inside
+itself, on this computer only. The app records, shows the words as you speak
+and inserts the text; the server turns the audio into text. If you would rather
+not spend this computer's CPU and memory, you can choose a Bark Server on
+another machine on your tailnet instead.
 
 ## Features
 
@@ -36,11 +37,13 @@ without it.
 - **Dictionary and snippets**: custom corrections and trigger phrases
   ("my email" → your address), applied after transcription.
 - **History and notes**: recent transcripts, copy-again, and a notes view.
-- **Remote host**: run the bundled `transcription-host` on another machine
-  (e.g. a Mac mini) and stream audio to it over your own network.
-- **Bark Cloud (optional, paid)**: hosted transcription, AI polish
-  (filler-word and self-correction cleanup with one-click "Undo AI edit"), and
-  app-aware tone. Polish and context awareness are off unless you turn them on.
+- **AI polish**: a small local model removes fillers and false starts, with
+  a tone for each kind of app and one-click "Undo AI edit". Polish and context
+  awareness are off unless you turn them on.
+- **Bark Server**: run the bundled `transcription-host` on another machine
+  (for example a Mac mini) and stream audio to it over your own tailnet. If it
+  does not answer, the dictation is transcribed on this computer instead, and
+  the pill says so.
 
 <p align="center">
   <picture>
@@ -123,11 +126,32 @@ Useful environment variables:
 | Variable | Purpose |
 | --- | --- |
 | `FAIRSPOKEN_MODEL_DIR` | Override the model cache directory |
-| `FAIRSPOKEN_SETTINGS_PATH` | Override the settings file location |
-| `FAIRSPOKEN_CLOUD_URL` | Bark Cloud endpoint. Set at compile time to offer the Cloud location and cloud polish (a runtime value overrides it); builds without it offer only local and self-hosted transcription |
+| `FAIRSPOKEN_SETTINGS_PATH` | Override the settings file location. The config file of the app's own server then sits next to it, as `<name>-server.json`, so that a development run has its own server token |
 
 Variables from before the rename (`MULTIVOICE_*`, `MULTIVOICE_TAURI_*`) are
 still accepted when the `FAIRSPOKEN_*` name is unset.
+
+## The server on this computer
+
+The app starts its own transcription server when it opens and stops it when it
+quits. It listens on `127.0.0.1` only, so no other machine can reach it, and it
+shares the app's models, so nothing is downloaded or loaded twice. Every
+dictation, the speed test and the voice accuracy test stream their audio to it
+with the same protocol that a Bark Server speaks
+([`src-tauri/src/host/PROTOCOL.md`](src-tauri/src/host/PROTOCOL.md)). Your
+dictionary, corrections, snippets, style and tone travel with each dictation,
+so the server keeps none of them.
+
+Settings → Bark Server → **This computer** shows its address and token. With
+**Share with other apps on this computer** on (the default), the server keeps
+port `48173` and a saved token, so that other apps on this computer can use it
+too, and you can give it a pairing password for them. If another server already
+has that port, it takes a free one. With sharing off, it takes a free port and
+a new token each time the app starts, and pairing is off.
+
+The speech model, GPU use, speech detection and the polish model that you
+choose in Settings and Models are applied to this server. A Bark Server on
+another machine keeps its own.
 
 ## Remote transcription host
 
@@ -176,9 +200,13 @@ FAIRSPOKEN_HOST_POLISH_MODEL=qwen3.5-2b
 The host installs the model and its runtime at startup if they are missing,
 and keeps the model loaded.
 
-In the app's settings, set **Transcription location** to **Remote host** and
-enter the host URL and token. The client streams mono PCM while you record and
-the host returns the final transcript.
+In the app's settings, set **Transcribe on** to **Bark Server**, then choose
+the host on the Bark Server page, or enter its URL and token there. The app
+streams 16 kHz mono PCM while you record, shows the host's live text, and
+inserts the text that the host returns. When the host does not answer, the
+dictation is transcribed on this computer instead and the pill says
+"Transcribed on this computer". Audio never goes the other way: a dictation
+on this computer is never sent to another machine.
 
 Open `http://<host>:48173/?token=<token>` for the live dashboard: connected
 clients, the queue, workers and every model the host can serve, with requests
@@ -215,10 +243,10 @@ transcription-host --clear-pairing-password
 ```
 
 The dashboard's **Pairing** card sets or clears it too. A host without a
-token generates one when you set a password. On each client, choose **My
-host**, click **Find hosts on my tailnet** (or add the machine by name),
-pick the host and enter the password; the app saves the URL and token and
-tests the connection. Five wrong passwords from one address lock it out for
+token generates one when you set a password. On each client, open the Bark
+Server page, find the host on your tailnet (or add the machine by name),
+pick it and enter the password. The app saves the URL and token and tests
+the connection. Five wrong passwords from one address lock it out for
 10 minutes. `FAIRSPOKEN_HOST_NAME` sets the name clients see (default: the
 machine's name).
 
@@ -279,14 +307,15 @@ takes effect the next time the host starts.
 
 ## Privacy
 
-- **Local mode** (the default): audio and text stay on your computer.
-- **Remote host**: audio goes only to the host you configure.
-- **Bark Cloud**: audio (for cloud transcription) and transcript text
-  (for AI polish) are sent to the Bark Cloud service for processing and
-  are not stored.
+- **This computer** (the default): audio and text stay on your computer. The
+  app's server listens on `127.0.0.1` only.
+- **Bark Server**: audio, your dictionary and the text near your cursor go
+  only to the host that you choose. If it fails, the dictation is transcribed
+  on this computer.
 - **Context awareness** (off by default) reads text near your cursor through
-  the macOS Accessibility API, locally, to improve casing and vocabulary.
-  Password fields are never read.
+  the macOS Accessibility API to improve casing, spacing and vocabulary. It is
+  sent with the dictation to the server that transcribes it. Password fields
+  are never read.
 
 ## Contributing
 

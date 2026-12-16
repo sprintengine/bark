@@ -140,7 +140,7 @@
                 <span class="composer-spacer"></span>
                 <button class="engine-chip" id="engineChip" type="button" data-route="models" data-tip="Where dictation runs">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5.5" width="16" height="10.5" rx="1.5"/><path d="M2 19h20" stroke-linecap="round"/></svg>
-                  <span class="engine-name" id="engineName">Parakeet v3</span><span class="engine-where" id="engineWhere">This PC</span>
+                  <span class="engine-name" id="engineName">Parakeet v3</span><span class="engine-where" id="engineWhere">This computer</span>
                   <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
                 </button>
                 <button class="round-btn" id="composerSave" type="button" aria-label="Save as a note" data-tip="Save as a note (Ctrl+Enter)" hidden>
@@ -219,9 +219,9 @@
             <div id="modelSearchListbox" class="ds-popover model-search-popover" role="listbox" aria-label="Model search results" hidden></div>
             <p id="modelFeedback" class="model-feedback" role="status" aria-live="polite"></p>
             <div class="model-summary" id="modelSummary">
-              <span id="dictationProvider"></span>
-              <span id="polishProvider"></span>
-              <span class="model-summary-actions" id="polishProviderActions"></span>
+              <span id="dictationSummary"></span>
+              <span id="polishSummary"></span>
+              <span class="model-summary-actions" id="polishSummaryActions"></span>
             </div>
             <div class="card model-table" id="modelTable" role="table" aria-label="Models">
               <div class="model-table-head" role="row" id="modelSort">
@@ -500,28 +500,15 @@
     <h2>Where Bark listens</h2>
     <div class="settings-card">
       <div class="row">
-        <div class="row-text"><div class="row-label" id="locationLabel">Transcribe on</div></div>
+        <div class="row-text">
+          <div class="row-label" id="locationLabel">Transcribe on</div>
+          <div class="row-help" id="locationHelp" hidden><button class="link" type="button" id="locationHost" data-settings-target="server">Choose a server</button></div>
+        </div>
         <div class="row-control">
           <div class="seg" id="locationSeg" role="group" aria-labelledby="locationLabel">
-            <button type="button" data-value="local" aria-pressed="true">This PC</button>
+            <button type="button" data-value="local" aria-pressed="true">This computer</button>
             <button type="button" data-value="remote-host" aria-pressed="false">Bark Server</button>
-            <button type="button" data-value="cloud" aria-pressed="false">Cloud</button>
           </div>
-        </div>
-      </div>
-      <div id="cloudPanel" aria-live="polite" hidden>
-        <div class="row">
-          <div class="row-text">
-            <label class="row-label" for="cloudAuthToken">Token</label>
-            <div class="row-help">Bark sends your audio to Bark Cloud to transcribe it.</div>
-          </div>
-          <div class="row-control">
-            <input id="cloudAuthToken" class="setting-input mono w-lg" type="password" autocomplete="off" />
-          </div>
-        </div>
-        <div class="row">
-          <div class="row-text"><div class="row-help status-text" id="cloudStatus">Allowance: shown after first dictation</div></div>
-          <div class="row-control"><button class="btn" id="cloudTest" type="button">Test</button></div>
         </div>
       </div>
     </div>
@@ -571,7 +558,10 @@
     <h2>Cleanup</h2>
     <div class="settings-card">
       <div class="row">
-        <div class="row-text"><label class="row-label" for="postProcess">Apply your dictionary</label></div>
+        <div class="row-text">
+          <label class="row-label" for="postProcess">Clean up the text</label>
+          <div class="row-help">Off, Bark types exactly the words that it heard.</div>
+        </div>
         <div class="row-control"><input id="postProcess" class="switch" type="checkbox" role="switch" /></div>
       </div>
       <div class="row">
@@ -581,27 +571,12 @@
         </div>
         <div class="row-control"><input id="polishEnabled" class="switch" type="checkbox" role="switch" /></div>
       </div>
-      <div class="row">
-        <div class="row-text"><label class="row-label" for="polishProviderSelect">Polish runs on</label></div>
-        <div class="row-control">
-          <select id="polishProviderSelect" class="setting-select w-md"><option value="local">This PC</option><option value="cloud">Bark Cloud</option></select>
-        </div>
-      </div>
       <div class="row" id="polishLocalModelRow">
         <div class="row-text">
           <div class="row-label">Polish model</div>
           <div class="row-help"><span class="model-identity" id="polishModelIdentity"><span id="selectedPolishModel">Qwen3.5 0.8B</span></span></div>
         </div>
         <div class="row-control"><button class="btn" type="button" data-route="models">Manage</button></div>
-      </div>
-      <div id="polishCloudPanel" data-polish-cloud hidden>
-        <div class="row">
-          <div class="row-text">
-            <label class="row-label" for="polishCloudAuthToken">Cloud token</label>
-            <div class="row-help">This is the same token you use for Bark Cloud dictation.</div>
-          </div>
-          <div class="row-control"><input id="polishCloudAuthToken" class="setting-input mono w-lg" type="password" autocomplete="off" /></div>
-        </div>
       </div>
       <div class="row" id="contextAwarenessRow">
         <div class="row-text">
@@ -616,27 +591,15 @@
   <details class="settings-section settings-disclosure">
     <summary><h2>Advanced</h2></summary>
     <div class="settings-card">
-      <div class="row" id="superModeRow">
+      <div class="row" id="superModeRow" hidden>
         <div class="row-text">
           <label class="row-label" for="superModeSelect">Super mode</label>
-          <div class="row-help" id="superModeHelp">Runs a second speech model to catch the words in your dictionary. It uses more memory and battery. Auto turns it on only when your computer is plugged in.</div>
+          <div class="row-help">Your Bark Server runs a second speech model to catch the words in your dictionary, if it has one.</div>
         </div>
         <div class="row-control">
           <select id="superModeSelect" class="setting-select w-sm">
             <option value="off">Off</option>
-            <option value="auto">Auto</option>
             <option value="on">On</option>
-          </select>
-        </div>
-      </div>
-      <div class="row" id="superModeModelRow">
-        <div class="row-text"><label class="row-label" for="superModeModelSelect">Super mode model</label></div>
-        <div class="row-control">
-          <select id="superModeModelSelect" class="setting-select w-md">
-            <option value="tiny">Whisper Tiny · 0.2 GB</option>
-            <option value="base">Whisper Base · 0.3 GB</option>
-            <option value="small">Whisper Small · 0.8 GB</option>
-            <option value="large-v3-turbo">Whisper Large v3 Turbo · 2 GB</option>
           </select>
         </div>
       </div>
@@ -644,7 +607,7 @@
         <div class="row-text"><label class="row-label" for="useGpu">GPU acceleration</label></div>
         <div class="row-control"><input id="useGpu" class="switch" type="checkbox" role="switch" /></div>
       </div>
-      <div class="row">
+      <div class="row" id="voiceActivityDetectionRow">
         <div class="row-text">
           <label class="row-label" for="voiceActivityDetection">Speech detection</label>
           <div class="row-help">Uses a small model to tell your voice from background noise. Off, Bark goes by volume alone.</div>
@@ -765,7 +728,7 @@
       <div class="row">
         <div class="row-text">
           <label class="row-label" for="formatAiDetection">Detect the format for unknown apps</label>
-          <div class="row-help" id="formatAiDetectionHelp"></div>
+          <div class="row-help">The polish model on this computer picks the format for each new app or site, so nothing is sent anywhere.</div>
         </div>
         <div class="row-control"><input id="formatAiDetection" class="switch" type="checkbox" role="switch" /></div>
       </div>
@@ -785,8 +748,44 @@
 
 <!-- ── Bark Server ── -->
 <section class="settings-page" data-settings-page="server" id="settings-server" aria-label="Bark Server" hidden>
-  <div id="remoteHostPanel" class="host-panel" aria-live="polite">
-    <section class="settings-section">
+  <div class="host-panel">
+    <section class="settings-section" id="localServerSection">
+      <h2>This computer</h2>
+      <div class="settings-card">
+        <div class="row">
+          <div class="row-text">
+            <label class="row-label" for="shareServer">Share with other apps on this computer</label>
+            <div class="row-help">They can dictate through Bark with the token or the pairing password.</div>
+          </div>
+          <div class="row-control"><input id="shareServer" class="switch" type="checkbox" role="switch" /></div>
+        </div>
+        <div id="localServerDetails" hidden>
+          <div class="row">
+            <div class="row-text"><div class="row-label">Address</div></div>
+            <div class="row-control"><span class="mono" id="localServerUrl"></span></div>
+          </div>
+          <div class="row">
+            <div class="row-text"><label class="row-label" for="localServerToken">Token</label></div>
+            <div class="row-control">
+              <input id="localServerToken" class="setting-input mono w-md" type="password" readonly />
+              <button class="btn" id="localServerTokenCopy" type="button">Copy</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-text">
+              <label class="row-label" for="localServerPassword">Pairing password</label>
+              <div class="row-help" id="localServerPairingStatus" role="status"></div>
+            </div>
+            <div class="row-control">
+              <input id="localServerPassword" class="setting-input w-md" type="password" autocomplete="new-password" placeholder="6 characters or more" />
+              <button class="btn" id="localServerPairingOff" type="button">Turn Off</button>
+              <button class="btn" id="localServerPairingSet" type="button">Set</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section class="settings-section" aria-live="polite">
       <h2>Your server</h2>
       <div class="settings-card">
         <div class="row host-status">
@@ -914,7 +913,7 @@
   </section>
   <section class="settings-section">
     <h2>Privacy</h2>
-    <div class="settings-card"><p class="card-text">Audio stays in memory and is never saved, unless you turn on Save recordings to improve models. Your dictations, notes and settings stay on this computer. With Bark Server, audio goes to that server only; with Bark Cloud, to Bark Cloud.</p></div>
+    <div class="settings-card"><p class="card-text">Audio stays in memory and is never saved, unless you turn on Save recordings to improve models. Your dictations, notes and settings stay on this computer. When you choose a Bark Server on your tailnet, your audio goes to that server and nowhere else.</p></div>
   </section>
 </section>
 

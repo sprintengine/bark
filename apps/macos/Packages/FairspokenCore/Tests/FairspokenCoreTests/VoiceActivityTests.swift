@@ -170,19 +170,6 @@ struct VoiceActivityTests {
         #expect(PhantomChunk.voicedMs(Self.audio(0.3, 0.003)[...]) == 0)
     }
 
-    @Test func liveTextIgnoresAChunkThatIsAPhantom() async throws {
-        let texts = Mutex<[String]>([])
-        var timing = LiveTranscriptionSession.Timing()
-        timing.interval = .milliseconds(20)
-        let session = LiveTranscriptionSession(engine: StubSpeechEngine(text: "Uh."), options: .init(), timing: timing) { text in
-            texts.withLock { $0.append(text) }
-        }
-        session.append([Float](repeating: 0.1, count: 16_000))
-        try await Task.sleep(for: .milliseconds(300))
-        session.cancel()
-        #expect(texts.withLock { $0 }.isEmpty)
-    }
-
     // MARK: Trimming
 
     @Test func trimmingKeepsThePads() {

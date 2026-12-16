@@ -219,7 +219,7 @@ function renderPermissions(): void {
       : "Bark asks only for what dictation needs. You can change this in your system's privacy settings at any time."),
     group([
       permissionCard("microphone", "mic", "red", "Microphone", remote
-        ? "Hears you only while you dictate. Audio goes only to your network device."
+        ? "Hears you only while you dictate. Audio goes only to your Bark Server."
         : `Hears you only while you dictate. Audio stays ${onThisComputer()}.`, true),
       mac ? permissionCard("accessibility", "cursor", "blue", "Accessibility", "Types your words into the app you're using. Without it, dictations are copied for you to paste.", false) : null,
       mac && settings?.fnPushToTalk ? permissionCard("inputMonitoring", "keyboard", "gray", "Input Monitoring", "Lets you hold fn to dictate.", false) : null,

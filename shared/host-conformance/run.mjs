@@ -18,6 +18,8 @@ import events from './checks/events.mjs';
 import clients from './checks/clients.mjs';
 import batch from './checks/batch.mjs';
 import stream from './checks/stream.mjs';
+import request from './checks/request.mjs';
+import live from './checks/live.mjs';
 import capacity from './checks/capacity.mjs';
 import superMode from './checks/super-mode.mjs';
 import download from './checks/download.mjs';
@@ -56,6 +58,8 @@ const CHECKS = [
   ...clients,
   ...batch,
   ...stream,
+  ...request,
+  ...live,
   eventsStreamOrder,
   eventsBatch,
   ...capacity,
@@ -110,7 +114,7 @@ async function main() {
     return 0;
   }
   if (args.list) {
-    for (const c of CHECKS) console.log(`${c.name.padEnd(34)} ${c.description}`);
+    for (const c of CHECKS) console.log(`${c.name.padEnd(36)} ${c.description}`);
     return 0;
   }
   if (!args.url) {

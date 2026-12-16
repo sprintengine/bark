@@ -1,17 +1,18 @@
 // HTTP helpers for talking to a transcription host: plain requests, the
-// chunked PCM stream upload, the Server-Sent Events reader and a raw socket
-// reader for exchanges node:http hides (HTTP/1.0, Expect, keep-alive).
+// chunked stream upload, the Server-Sent Events reader (for /v1/events and
+// live text) and a raw socket reader for exchanges that node:http hides
+// (HTTP/1.0, Expect, keep-alive).
 
 import http from 'node:http';
 import net from 'node:net';
+import { REQUEST_CONTENT_TYPE, encodeRequestFrame } from './request.mjs';
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export const STREAM_CONTENT_TYPE = 'application/vnd.fairspoken.pcm-stream';
-
-/** Every SSE connection this process holds open (see `openSubscriberCount`). */
+/** Every SSE connection that this process holds open, events and live text alike. */
 const openSubscribers = new Set();
-export const openSubscriberCount = () => openSubscribers.size;
+/** The open `/v1/events` subscribers, which count against the host's limit of 16. */
+export const openSubscriberCount = () => [...openSubscribers].filter((s) => s.kind === 'events').length;
 /** Stream uploads and raw connections still open, for `closeOpenConnections`. */
 const openUploads = new Set();
 const openRaw = new Set();
@@ -140,22 +141,29 @@ export class Host {
     return this.request('POST', path, { ...opts, body });
   }
 
-  /** Starts a chunked upload to `/v1/transcriptions/stream`. */
-  openStream({ headers = {}, auth = 'bearer', path = '/v1/transcriptions/stream', timeoutMs } = {}) {
+  /**
+   * Starts a chunked upload to `/v1/transcriptions/stream`. With `request`,
+   * the body starts with that request frame.
+   */
+  openStream({ request, headers = {}, auth = 'bearer', path = '/v1/transcriptions/stream', timeoutMs } = {}) {
     this.refuseIfAborted();
-    return new StreamUpload(this, { headers, auth, path, timeoutMs });
+    const upload = new StreamUpload(this, { headers, auth, path, timeoutMs });
+    if (request !== undefined) upload.write(encodeRequestFrame(request));
+    return upload;
   }
 
-  /** Opens `/v1/events`. Resolves once the response head arrives. */
+  /** Opens `/v1/events` (or another SSE `path`). Resolves once the response head arrives. */
   subscribe({ auth = 'bearer', headers = {}, path = '/v1/events' } = {}) {
     if (this.aborted) return Promise.reject(this.aborted);
     const resolved = this.resolve(path, auth, headers);
+    const label = path.split('?')[0];
+    const kind = label === '/v1/events' ? 'events' : 'other';
     return new Promise((resolve, reject) => {
       const req = http.request(
         { host: this.hostname, port: this.port, method: 'GET', path: resolved.path, headers: resolved.headers, agent: false },
-        (res) => resolve(new Subscriber(req, res)),
+        (res) => resolve(new Subscriber(req, res, kind)),
       );
-      const timer = setTimeout(() => req.destroy(new Error('GET /v1/events: no response head within 10 s')), 10000);
+      const timer = setTimeout(() => req.destroy(new Error(`GET ${label}: no response head within 10 s`)), 10000);
       req.on('response', () => clearTimeout(timer));
       req.on('error', (err) => {
         clearTimeout(timer);
@@ -163,6 +171,15 @@ export class Host {
       });
       req.end();
     });
+  }
+
+  /**
+   * Opens `GET /v1/transcriptions/live?id=<liveId>`, the live text of a
+   * stream. Resolves once the response head arrives, with a Subscriber whose
+   * events are `partial`, `final` and `error`.
+   */
+  subscribeLive(liveId, { auth = 'bearer', headers = {} } = {}) {
+    return this.subscribe({ auth, headers, path: `/v1/transcriptions/live?id=${encodeURIComponent(liveId)}` });
   }
 
   /** A raw TCP connection with a buffered reader. */
@@ -184,7 +201,7 @@ export class Host {
  */
 export class StreamUpload {
   constructor(host, { headers, auth, path, timeoutMs = 120000 }) {
-    const resolved = host.resolve(path, auth, { 'Content-Type': STREAM_CONTENT_TYPE, ...headers });
+    const resolved = host.resolve(path, auth, { 'Content-Type': REQUEST_CONTENT_TYPE, ...headers });
     this.path = path;
     this.timeoutMs = timeoutMs;
     this.timer = null;
@@ -280,11 +297,13 @@ export class StreamUpload {
 }
 
 /**
- * A connected `/v1/events` response. Keeps every frame (raw text and parsed)
- * so checks can assert on order and format.
+ * A connected Server-Sent Events response (`/v1/events` or live text). Keeps
+ * every frame (raw text and parsed) so checks can assert on order and format.
+ * `kind` is `events` for `/v1/events` and `other` for anything else.
  */
 export class Subscriber {
-  constructor(req, res) {
+  constructor(req, res, kind = 'events') {
+    this.kind = kind;
     this.req = req;
     this.res = res;
     this.status = res.statusCode;
@@ -295,6 +314,7 @@ export class Subscriber {
     this.buffer = '';
     this.body = '';
     this.ended = false;
+    this.endedAt = null;
     this.waiters = new Set();
     this.isStream = this.status === 200;
     if (this.isStream) openSubscribers.add(this);
@@ -313,6 +333,7 @@ export class Subscriber {
       }
     });
     const finish = () => {
+      if (this.endedAt === null) this.endedAt = performance.now();
       this.ended = true;
       openSubscribers.delete(this);
       this.notify();
@@ -414,6 +435,28 @@ export class Subscriber {
 
   snapshot(timeoutMs = 10000) {
     return this.waitFor((e) => e.type === 'snapshot', timeoutMs, 0, 'snapshot frame');
+  }
+
+  /** Waits until the host ends the response. Resolves true when it did within `timeoutMs`. */
+  waitForEnd(timeoutMs) {
+    if (this.ended) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const waiter = () => {
+        if (this.ended) {
+          cleanup();
+          resolve(true);
+        }
+      };
+      const timer = setTimeout(() => {
+        cleanup();
+        resolve(false);
+      }, timeoutMs);
+      const cleanup = () => {
+        clearTimeout(timer);
+        this.waiters.delete(waiter);
+      };
+      this.waiters.add(waiter);
+    });
   }
 
   close() {

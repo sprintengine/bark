@@ -2,7 +2,8 @@
 
 import { Host, sleep } from './http.mjs';
 import { check, describe, fail, poll, skip } from './assert.mjs';
-import { framesFor, makeSpeech } from './audio.mjs';
+import { makeSpeech } from './audio.mjs';
+import { REQUEST_CONTENT_TYPE, batchBody, streamChunks } from './request.mjs';
 
 export class Context {
   constructor({ url, token, pairingPassword, slow, transcriptCheck }) {
@@ -16,11 +17,13 @@ export class Context {
     this.notes = [];
     this.cleanupFailures = [];
     this.shared = {};
-    this.transcripts = []; // every transcript the host returned, for the leak audit
+    this.transcripts = []; // every text the host returned (answers and live text), for the leak audit
     this.originalConfig = null;
     this.configDirty = false;
     this.originalPairingPassword = undefined;
     this.pairingDirty = false;
+    this.originalPolishModel = undefined;
+    this.polishModelDirty = false;
     this.nextTag = 1;
     this._speech = null;
   }
@@ -70,7 +73,11 @@ export class Context {
       maxRecordingSeconds: s.maxRecordingSeconds,
       useGpu: s.useGpu,
       workerModels: s.workers.map((w) => w.assignedModel),
+      voiceActivityDetection: s.voiceActivityDetection,
     };
+    // Posted back only when the run changed it: an environment variable may
+    // set it, and then any polishModel answers 409.
+    this.originalPolishModel = s.polishModel;
     // A password the environment sets is not the run's to restore (edits answer 409).
     this.originalPairingPassword =
       s.pairingPasswordSource === 'env' ? undefined
@@ -83,7 +90,11 @@ export class Context {
   async postConfig(body, opts) {
     this.configDirty = true;
     if (body && typeof body === 'object' && 'pairingPassword' in body) this.pairingDirty = true;
-    return this.host.post('/v1/config', body, opts);
+    const res = await this.host.post('/v1/config', body, opts);
+    // Only a change that the host took needs undoing: a refused polishModel
+    // (400, or 409 while the environment sets it) changed nothing.
+    if (res.status === 200 && body && typeof body === 'object' && 'polishModel' in body) this.polishModelDirty = true;
+    return res;
   }
 
   async setConfig(body) {
@@ -97,10 +108,12 @@ export class Context {
     if (!this.configDirty || !this.originalConfig) return null;
     const body = { ...this.originalConfig };
     if (this.pairingDirty && this.originalPairingPassword !== undefined) body.pairingPassword = this.originalPairingPassword;
+    if (this.polishModelDirty && this.originalPolishModel !== undefined) body.polishModel = this.originalPolishModel;
     const res = await this.restoreHost.post('/v1/config', body);
     if (res.status === 200) {
       this.configDirty = false;
       if ('pairingPassword' in body) this.pairingDirty = false;
+      if ('polishModel' in body) this.polishModelDirty = false;
     }
     return res;
   }
@@ -183,27 +196,58 @@ export class Context {
     }
   }
 
+  /** Remembers every text of a transcription answer, so the audit can look for it in the event feed. */
+  recordAnswer(res) {
+    const body = res && res.status === 200 ? res.json : null;
+    if (!body || typeof body !== 'object') return;
+    for (const key of ['text', 'rawText', 'cleanedText', 'polishedText', 'html']) {
+      if (typeof body[key] === 'string') this.transcripts.push(body[key]);
+    }
+  }
+
+  /** Remembers the texts of live-text events (`partial` and `final`). */
+  recordLive(sub) {
+    for (const e of sub.events) {
+      if (e.type === 'partial' && e.data) this.transcripts.push(String(e.data.committed ?? ''), String(e.data.tentative ?? ''), `${e.data.committed ?? ''}${e.data.tentative ?? ''}`);
+      if (e.type === 'cleaned' && e.data) this.transcripts.push(String(e.data.text ?? ''));
+      if (e.type === 'final') this.recordAnswer({ status: 200, json: e.data });
+    }
+  }
+
   /**
    * Streams `samples` as frames of `frameMs`, `intervalMs` apart, then ends
-   * the body. Returns the response plus the release-to-text latency.
+   * the body. `request` is the request frame at the start, `between` the
+   * request frames between audio frames (`[{afterFrame, request}]`) and
+   * `after` the ones after the last audio frame (see `streamChunks`).
+   * Returns the response plus the release-to-text latency.
    */
-  async streamAudio(samples, sampleRate, { headers = {}, frameMs = 100, intervalMs = 25, zeroFrames = false } = {}) {
+  async streamAudio(samples, sampleRate, { request, between = [], after = [], headers = {}, frameMs = 100, intervalMs = 25, zeroFrames = false } = {}) {
     const upload = this.host.openStream({ headers });
-    await upload.writeAll(framesFor(samples, sampleRate, { frameMs, zeroFrames }), intervalMs);
+    await upload.writeAll(streamChunks(samples, sampleRate, { request, between, after, frameMs, zeroFrames }), intervalMs);
     const res = await upload.end();
-    if (res.status === 200 && res.json && typeof res.json.text === 'string') this.transcripts.push(res.json.text);
+    this.recordAnswer(res);
     return { ...res, latencyMs: res.endedAt !== null ? res.doneAt - res.endedAt : null };
   }
 
-  async batch(wav, headers = {}) {
-    const res = await this.host.post('/v1/transcriptions', wav, { headers: { 'Content-Type': 'audio/wav', ...headers }, timeoutMs: 120000 });
-    if (res.status === 200 && res.json && typeof res.json.text === 'string') this.transcripts.push(res.json.text);
+  /**
+   * POST /v1/transcriptions with the WAV, after a request frame when
+   * `request` is given (an array puts several frames in front).
+   */
+  async batch(wav, { request, headers = {} } = {}) {
+    const contentType = request === undefined ? 'audio/wav' : REQUEST_CONTENT_TYPE;
+    const res = await this.host.post('/v1/transcriptions', batchBody(wav, request), { headers: { 'Content-Type': contentType, ...headers }, timeoutMs: 120000 });
+    this.recordAnswer(res);
     return res;
   }
 
   /** A speech stream sent faster than real time, for checks that only need a stream to succeed. */
-  async shortStream(headers = {}) {
-    return this.streamAudio(this.speech.samples, this.speech.sampleRate, { headers, intervalMs: 0 });
+  async shortStream({ request, headers = {} } = {}) {
+    return this.streamAudio(this.speech.samples, this.speech.sampleRate, { request, headers, intervalMs: 0 });
+  }
+
+  /** True when the content of a transcript may be checked: real speech and no --no-transcript-check. */
+  get contentChecks() {
+    return this.speech.real && this.transcriptCheck;
   }
 }
 

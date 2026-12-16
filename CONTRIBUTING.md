@@ -60,8 +60,9 @@ Guidelines:
   but write each commit as a Conventional Commit too so that the history
   reads well.
 - Add or update tests for behavior changes in the Rust backend.
-- Local transcription must keep working with no network and no account. Cloud
-  features are optional and must stay off by default.
+- Transcription on this computer must keep working with no network and no
+  account. Audio goes to another machine only when the person chooses a Bark
+  Server, and a dictation on this computer never falls back to one.
 - New dependencies need a license compatible with MIT (CI enforces the allow
   list in `deny.toml`).
 

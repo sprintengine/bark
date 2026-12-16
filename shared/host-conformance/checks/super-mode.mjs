@@ -1,13 +1,24 @@
-// Super mode (PROTOCOL.md "Super mode (optional)"): x-fairspoken-super-mode,
-// the response's superMode/secondaryModel and /v1/stats superMode. Every
-// check skips on a host without super mode (no stats.superMode), and the
-// transcription ones skip unless the host has a Parakeet and a Whisper
-// engine loaded.
+// Super mode (PROTOCOL.md "Super mode (optional)"): "superMode": true in the
+// request frame, the answer's superMode and secondaryModel, and /v1/stats
+// superMode. Every check skips on a host without super mode (no
+// stats.superMode), and the transcription ones skip unless the host has a
+// Parakeet and a Whisper engine loaded.
 
 import { check, eq, poll, skip } from '../lib/assert.mjs';
 import { framesFor, tone, wav16, wordHitRate } from '../lib/audio.mjs';
+import { validateAnswer } from '../lib/schema.mjs';
 
-const ASK = { 'x-fairspoken-super-mode': '1' };
+// Super mode merges only where Whisper spells a vocabulary hint, so a request
+// without one has nothing for Whisper to check and is shed.
+const ASK = { superMode: true, vocabularyHints: ['Brown'] };
+
+/** A 200 answer whose fields fit a request that asked for super mode (or not). */
+function expectAnswer(res, request, label) {
+  check(res.status === 200, `${label}: expected 200, got ${res.status} ${res.text ?? ''}`);
+  const problems = validateAnswer(res.json, request, label);
+  check(problems.length === 0, () => problems.join('; '));
+  return res.json;
+}
 
 async function superStats(ctx) {
   const s = await ctx.stats();
@@ -31,7 +42,7 @@ function speechWav(ctx) {
 
 function checkSpeech(ctx, body, label) {
   if (ctx.speech.real && ctx.transcriptCheck) {
-    const rate = wordHitRate(body.text, ctx.speech.words);
+    const rate = wordHitRate(body.rawText, ctx.speech.words);
     check(rate >= 0.6, `${label}: transcript ${JSON.stringify(body.text)} has only ${Math.round(rate * 100)}% of the expected words`);
   }
 }
@@ -53,13 +64,15 @@ export default [
   },
   {
     name: 'super-mode.not-asked',
-    description: 'a request without x-fairspoken-super-mode gets no superMode or secondaryModel field',
+    description: 'a request without superMode, or with "superMode": false, gets no superMode or secondaryModel field',
     async run(ctx) {
       await superStats(ctx);
       await ctx.requireModel();
-      const res = await ctx.batch(speechWav(ctx));
-      check(res.status === 200, `batch: expected 200, got ${res.status}`);
-      check(!('superMode' in res.json) && !('secondaryModel' in res.json), `unexpected super mode fields: ${JSON.stringify(res.json)}`);
+      for (const request of [undefined, { superMode: false }]) {
+        const label = `batch ${request ? 'with "superMode": false' : 'without a request frame'}`;
+        const body = expectAnswer(await ctx.batch(speechWav(ctx), { request }), request, label);
+        check(!('superMode' in body) && !('secondaryModel' in body), `${label}: unexpected super mode fields: ${JSON.stringify(body)}`);
+      }
     },
   },
   {
@@ -69,11 +82,10 @@ export default [
       const s = await superStats(ctx);
       if (s.superMode.available && s.superMode.policy === 'allow') skip('the host has both engines; see super-mode.used');
       await ctx.requireModel();
-      const res = await ctx.batch(speechWav(ctx), ASK);
-      check(res.status === 200, `batch asking for super mode: expected 200, got ${res.status}`);
+      const body = expectAnswer(await ctx.batch(speechWav(ctx), { request: ASK }), ASK, 'batch asking for super mode');
       const expected = s.superMode.policy === 'off' ? 'off' : 'unavailable';
-      eq(res.json.superMode, expected, 'superMode');
-      check(!('secondaryModel' in res.json), 'secondaryModel should be absent unless used');
+      eq(body.superMode, expected, 'superMode');
+      check(!('secondaryModel' in body), 'secondaryModel should be absent unless used');
       if (expected === 'unavailable') {
         const after = await ctx.stats();
         check(after.superMode.unavailable === s.superMode.unavailable + 1, `superMode.unavailable went ${s.superMode.unavailable} → ${after.superMode.unavailable}`);
@@ -86,16 +98,16 @@ export default [
     async run(ctx) {
       const before = await requireBothEngines(ctx);
       const served = ctx.servedModels(before);
-      const stream = await ctx.streamAudio(ctx.speech.samples, ctx.speech.sampleRate, { headers: ASK, intervalMs: 25 });
-      check(stream.status === 200, `stream: expected 200, got ${stream.status} ${stream.text ?? ''}`);
+      const stream = await ctx.streamAudio(ctx.speech.samples, ctx.speech.sampleRate, { request: ASK, intervalMs: 25 });
+      expectAnswer(stream, ASK, 'stream asking for super mode');
       eq(stream.json.superMode, 'used', 'stream superMode');
       check(served.includes(stream.json.secondaryModel), `secondaryModel ${JSON.stringify(stream.json.secondaryModel)} is not a served model (${served.join(', ')})`);
       check(stream.json.backend === 'parakeet' && stream.json.model !== stream.json.secondaryModel, `with super mode used, backend/model should name the Parakeet side: ${JSON.stringify(stream.json)}`);
       checkSpeech(ctx, stream.json, 'stream');
       ctx.note(`super mode release-to-text ${stream.latencyMs} ms`);
       await ctx.waitForIdle();
-      const batch = await ctx.batch(speechWav(ctx), ASK);
-      check(batch.status === 200, `batch: expected 200, got ${batch.status}`);
+      const batch = await ctx.batch(speechWav(ctx), { request: ASK });
+      expectAnswer(batch, ASK, 'batch asking for super mode');
       eq(batch.json.superMode, 'used', 'batch superMode');
       eq(batch.json.backend, 'parakeet', 'batch backend with super mode used');
       checkSpeech(ctx, batch.json, 'batch');
@@ -118,8 +130,8 @@ export default [
       try {
         held.write(framesFor(tone(0.1), 16000)[0]);
         await poll(async () => (await ctx.stats()).runningJobs === 1, 15000, 'the held stream to occupy a worker');
-        const res = await ctx.batch(speechWav(ctx), ASK);
-        check(res.status === 200, `batch while a worker is busy: expected 200, got ${res.status}`);
+        const res = await ctx.batch(speechWav(ctx), { request: ASK });
+        expectAnswer(res, ASK, 'batch asking for super mode while a worker is busy');
         eq(res.json.superMode, 'shed', 'superMode');
         check(!('secondaryModel' in res.json), 'secondaryModel should be absent when shed');
         checkSpeech(ctx, res.json, 'shed batch');

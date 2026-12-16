@@ -71,10 +71,10 @@ impl SuperModeStatus {
     }
 }
 
-/// What a remote host reported about super mode, for history. A host only
+/// What the server reported about super mode, for history. A server only
 /// reports it when asked, and only reports the status.
 pub fn outcome_from_response(
-    response: &crate::remote_transcription::RemoteTranscriptionResponse,
+    response: &crate::host_protocol::TranscriptionAnswer,
 ) -> Option<SuperModeOutcome> {
     let status = SuperModeStatus::parse(response.super_mode.as_deref()?)?;
     Some(SuperModeOutcome::new(

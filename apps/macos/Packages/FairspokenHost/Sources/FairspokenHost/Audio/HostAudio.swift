@@ -127,29 +127,44 @@ private final class OneShotBuffer: @unchecked Sendable {
     func take() -> AVAudioPCMBuffer? { defer { buffer = nil }; return buffer }
 }
 
-/// Incremental reader for `/v1/transcriptions/stream` frames
-/// (`[u32 LE sample_rate][u32 LE n][n × i16 LE]`), mirroring `read_stream_frame`.
+/// Incremental reader for `/v1/transcriptions/stream` bodies: audio frames
+/// (`[u32 LE sample_rate][u32 LE n][n × i16 LE]`, mirroring `read_stream_frame`) and request
+/// frames (`[u32 LE 0][u32 LE byte_count][byte_count bytes of JSON]`). An audio frame never
+/// starts with 0, because that is its sample rate.
 public struct StreamFrameReader: Sendable {
     /// The client-side codec's limits, so both ends of the stream agree.
     public static let maxSampleRate = Int(StreamFrameCodec.maxSampleRate)
     public static let maxSamplesPerFrame = StreamFrameCodec.maxSamplesPerFrame
+    public static let maxRequestFrameBytes = TranscriptionOptions.maxFrameBytes
 
     public struct Frame: Equatable, Sendable {
         public var sampleRate: Int
         public var samples: [Int16]
     }
 
+    public enum Item: Equatable, Sendable {
+        case audio(Frame)
+        /// The JSON of a request frame.
+        case request([UInt8])
+    }
+
     public enum ReadError: Error, Equatable {
         case unsupportedSampleRate
         case frameTooLarge
+        case requestFrameTooLarge
         case truncated
         public var message: String {
             switch self {
             case .unsupportedSampleRate: "Remote stream frame has an unsupported sample rate"
             case .frameTooLarge: "Remote stream frame is too large"
-            case .truncated: "Failed to read remote stream frame: failed to fill whole buffer"
+            case .requestFrameTooLarge: "The request frame is larger than \(StreamFrameReader.maxRequestFrameBytes) bytes"
+            case .truncated: "Remote stream ended mid-frame"
             }
         }
+
+        /// The status that the stream answers with: 413 for every malformed frame, as the Rust
+        /// host answers.
+        public var status: Int { 413 }
     }
 
     private var buffer = ByteBuffer()
@@ -158,16 +173,22 @@ public struct StreamFrameReader: Sendable {
     public mutating func feed(_ bytes: [UInt8]) { buffer.append(bytes) }
 
     /// The next complete frame, or nil if more bytes are needed.
-    public mutating func next() throws(ReadError) -> Frame? {
+    public mutating func next() throws(ReadError) -> Item? {
         let headerSize = StreamFrameCodec.headerSize
         guard buffer.readableCount >= headerSize else { return nil }
         let head = Array(buffer.readable.prefix(headerSize))
         let rate = Int(UInt32(head[0]) | UInt32(head[1]) << 8 | UInt32(head[2]) << 16 | UInt32(head[3]) << 24)
         let count = Int(UInt32(head[4]) | UInt32(head[5]) << 8 | UInt32(head[6]) << 16 | UInt32(head[7]) << 24)
-        guard rate != 0, rate <= Self.maxSampleRate else { throw .unsupportedSampleRate }
+        if rate == 0 {
+            guard count <= Self.maxRequestFrameBytes else { throw .requestFrameTooLarge }
+            guard buffer.readableCount >= headerSize + count else { return nil }
+            buffer.skip(headerSize)
+            return .request(buffer.read(count))
+        }
+        guard rate <= Self.maxSampleRate else { throw .unsupportedSampleRate }
         if count == 0 {
             buffer.skip(headerSize)
-            return Frame(sampleRate: rate, samples: [])
+            return .audio(Frame(sampleRate: rate, samples: []))
         }
         guard count <= Self.maxSamplesPerFrame else { throw .frameTooLarge }
         guard buffer.readableCount >= headerSize + count * 2 else { return nil }
@@ -177,7 +198,7 @@ public struct StreamFrameReader: Sendable {
         for i in 0..<count {
             samples[i] = Int16(bitPattern: UInt16(bytes[2 * i]) | UInt16(bytes[2 * i + 1]) << 8)
         }
-        return Frame(sampleRate: rate, samples: samples)
+        return .audio(Frame(sampleRate: rate, samples: samples))
     }
 
     /// At end of body: leftover bytes mean the stream ended mid-frame.

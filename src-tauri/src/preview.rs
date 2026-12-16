@@ -43,10 +43,8 @@ mod tests {
     use super::*;
     fn preview(text: &str) -> TranscriptPreview {
         TranscriptPreview {
-            index: 0,
             text: text.into(),
             sealed_len: 0,
-            final_preview: false,
         }
     }
     #[test]

@@ -19,6 +19,7 @@ public final class TranscriptionHost: Sendable {
             await router.handle(request)
         }
         try await listener.start()
+        runtime.setBindAddr(host: runtime.configuration.bindAddress, port: listener.boundPort)
         let loopback = await startLoopbackCompanion(for: runtime.configuration.bindAddress, port: listener.boundPort,
                                                     limits: limits) { request in
             await router.handle(request)

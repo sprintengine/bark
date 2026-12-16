@@ -1,6 +1,6 @@
 //! Super mode on the host, with load shedding.
 //!
-//! A dictation that asks for it (`x-fairspoken-super-mode: 1`) runs on two
+//! A dictation that asks for it (`"superMode": true`) runs on two
 //! workers at once: the worker that takes the job borrows an idle worker
 //! serving the other engine, and the pair runs the same ensemble as the
 //! desktop app (`crate::super_mode`). The host decides once, when the
@@ -9,14 +9,13 @@
 //! is empty and free workers number at least twice the dictations that want
 //! super mode right now. Everything else is shed, never queued.
 
-use super::{protocol_header, HostMetrics, HostRuntime};
+use super::{HostMetrics, HostRuntime};
 use crate::models::SttModel;
 use crate::settings::{Settings, SuperModeSetting};
 use crate::super_mode::{SuperModeEngines, SuperModeOutcome, SuperModeStatus};
 use crate::transcription::ChunkTranscriber;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
-use tiny_http::Request;
 
 /// How often a lent worker checks whether it is back.
 pub(super) const LENT_POLL: std::time::Duration = std::time::Duration::from_millis(50);
@@ -198,18 +197,15 @@ impl HostMetrics {
 }
 
 impl HostRuntime {
-    /// Reads `x-fairspoken-super-mode` and decides for the whole dictation.
-    /// A granted dictation carries the grant to its worker in
-    /// `settings.super_mode`.
+    /// Decides for the whole dictation whether a request that asked for super
+    /// mode (`superMode` in its first request frame) gets it. A granted
+    /// dictation carries the grant to its worker in `settings.super_mode`.
     pub(super) fn request_super_mode(
         &self,
-        request: &Request,
+        requested: bool,
         settings: &mut Settings,
     ) -> SuperModeRequest {
         settings.super_mode = SuperModeSetting::Off;
-        let requested = protocol_header(request, "super-mode")
-            .and_then(super::config::parse_bool)
-            .unwrap_or(false);
         if !requested {
             return SuperModeRequest::NotRequested;
         }

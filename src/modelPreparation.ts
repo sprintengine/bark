@@ -7,7 +7,7 @@ import type { ModelPrepareProgressEvent, ModelStatus, SttModel } from "./setting
 
 // Settings → Transcription: the local model's download state under the Model
 // row — checking the cache, preparing (download, unpack, validate) and the
-// one Prepare / Retry action. Remote and cloud transcription skip all of it.
+// one Prepare or Retry action. A Bark Server on the tailnet skips all of it.
 
 const modelSelect = required<HTMLSelectElement>("modelSelect");
 const modelDownload = required<HTMLElement>("modelDownload");

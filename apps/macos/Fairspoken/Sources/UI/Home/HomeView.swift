@@ -399,9 +399,6 @@ private struct ModelSection: View {
                     detail: nil) {
                     Text(Format.bytes(model.models.shownBytes(info))).font(.mono(12)).foregroundStyle(Crystal.ink3)
                 }
-                if case .downloading(let f) = state {
-                    ProgressView(value: f).tint(Crystal.primary).padding(.horizontal, 16).padding(.bottom, 12)
-                }
                 if !s.remoteUrl.isEmpty {
                     SoftDivider()
                     row(title: "Bark Server", badge: Badge(serverBadge, style: serverStyle),

@@ -234,7 +234,7 @@ function corrector(item: history.Dictation): { box: HTMLElement; focus: () => vo
   if (!item.isNote) {
     engine.innerHTML = icon(item.details?.location === "remote-host" ? "server" : "laptop", 1.6);
     engine.append(el("span", "engine-where", item.details?.location === "remote-host" ? "Bark Server"
-      : item.details?.model ? speechModelShortName(item.details.model) : "This PC"));
+      : item.details?.model ? speechModelShortName(item.details.model) : "This computer"));
   }
   const save = el("button", "round-btn");
   save.type = "button";

@@ -22,8 +22,21 @@ pub(super) struct HostRuntime {
     pub(super) batch_admissions: Slots,
     pub(super) public_handlers: Slots,
     pub(super) authenticated_handlers: Slots,
-    /// The polish model, when the operator configured one.
-    pub(super) polish: Option<Arc<HostPolish>>,
+    /// The polish model in the live configuration (none, until one is set).
+    pub(super) polish: Arc<HostPolish>,
+    /// The streams whose text is sent as it is heard.
+    pub(super) live_streams: Arc<LiveRegistry>,
+}
+
+/// How the host's polish model is set up when the runtime starts.
+pub(super) struct PolishSetup {
+    /// The llama.cpp runtime manager: the host's own, or the one of the app
+    /// that embeds the host, so that the two share one runtime.
+    pub(super) models: Arc<crate::local_models::LocalModels>,
+    pub(super) links: std::collections::BTreeMap<String, crate::model_link::ModelLink>,
+    /// `FAIRSPOKEN_HOST_POLISH_MODEL` chose the model.
+    pub(super) from_env: bool,
+    pub(super) model: Option<&'static str>,
 }
 
 pub(super) struct TranscriptionJob {
@@ -34,6 +47,9 @@ pub(super) struct TranscriptionJob {
     pub(super) client: Option<String>,
     pub(super) result_tx: mpsc::Sender<Result<TranscriptionOutcome, String>>,
     pub(super) accepted_at: Instant,
+    /// A stream's text as it is heard, for its live text and the polish
+    /// passes that run while the person speaks.
+    pub(super) preview_tx: Option<crate::transcription::TranscriptionPreviewSender>,
 }
 
 /// Audio for a job: a complete recording (batch uploads), or frames still
@@ -61,6 +77,11 @@ pub(super) struct TranscriptionOutcome {
     pub(super) model: String,
     /// Set for a job granted super mode.
     pub(super) super_mode: Option<crate::super_mode::SuperModeOutcome>,
+    /// How long the job waited for a worker.
+    pub(super) queue_ms: u64,
+    /// From the end of the upload (a stream) or the start of the job (a
+    /// complete recording) until the text was ready.
+    pub(super) transcribe_ms: u64,
 }
 
 #[derive(Debug)]
@@ -91,11 +112,18 @@ impl HostRuntime {
         config: HostRuntimeConfig,
         metrics: Arc<Mutex<HostMetrics>>,
         config_path: PathBuf,
-        polish: Option<Arc<HostPolish>>,
+        polish: PolishSetup,
     ) -> Result<Self, String> {
         let (job_tx, job_rx) = mpsc::sync_channel::<TranscriptionJob>(config.queue_capacity);
         let job_rx = Arc::new(Mutex::new(job_rx));
         let live = Arc::new(HostLiveConfig::new(&config));
+        live.set_polish_model(polish.model);
+        let polish = Arc::new(HostPolish::new(
+            polish.models,
+            Arc::clone(&live),
+            polish.links,
+            polish.from_env,
+        ));
 
         for worker_index in 0..config.worker_count {
             let worker_rx = Arc::clone(&job_rx);
@@ -128,6 +156,7 @@ impl HostRuntime {
             public_handlers: Slots::new(MAX_PUBLIC_HANDLERS),
             authenticated_handlers: Slots::new(MAX_AUTHENTICATED_HANDLERS),
             polish,
+            live_streams: Arc::new(LiveRegistry::default()),
         })
     }
 
@@ -203,6 +232,7 @@ impl HostRuntime {
             source,
             client,
             duration_seconds,
+            None,
         )?;
         self.await_result(result_rx)
     }
@@ -214,6 +244,7 @@ impl HostRuntime {
         source: &'static str,
         client: Option<String>,
         duration_seconds: f32,
+        preview_tx: Option<crate::transcription::TranscriptionPreviewSender>,
     ) -> Result<Receiver<Result<TranscriptionOutcome, String>>, HostRuntimeError> {
         // GPU use is an operator decision for the whole host, not a
         // per-request client choice.
@@ -228,6 +259,7 @@ impl HostRuntime {
             client: client.clone(),
             result_tx,
             accepted_at: Instant::now(),
+            preview_tx,
         };
 
         if let Ok(mut metrics) = self.metrics.lock() {
@@ -467,6 +499,7 @@ pub(super) fn run_host_worker(
                 &models,
                 &settings,
                 frames,
+                job.preview_tx,
                 on_model_ready,
             )
             .map(|streamed| {
@@ -530,6 +563,8 @@ pub(super) fn run_host_worker(
             backend,
             model,
             super_mode: super_end.map(|end| end.outcome),
+            queue_ms: queue_wait.as_millis() as u64,
+            transcribe_ms: processing_time.as_millis() as u64,
         });
         if job.result_tx.send(outcome).is_err() {
             eprintln!(
@@ -592,10 +627,11 @@ pub(super) fn transcribe_stream(
     models: &ModelService,
     settings: &Settings,
     frames: Receiver<StreamInput>,
+    preview_tx: Option<crate::transcription::TranscriptionPreviewSender>,
     on_model_ready: impl FnOnce(),
 ) -> Result<StreamedTranscript, String> {
     let mut sink = transcription
-        .start_session_traced(settings, models, None, None)?
+        .start_session_traced(settings, models, preview_tx, None)?
         .audio_tx;
     on_model_ready();
     let mut recording = Recording {
@@ -685,6 +721,8 @@ mod tests {
             backend: "whisper".to_string(),
             model: "base".to_string(),
             super_mode: None,
+            queue_ms: 0,
+            transcribe_ms: 0,
         }
     }
 
@@ -821,6 +859,8 @@ mod tests {
                 backend: "whisper".to_string(),
                 model: "large-v3-turbo".to_string(),
                 super_mode: None,
+                queue_ms: 0,
+                transcribe_ms: 0,
             }))
             .expect("send result");
 

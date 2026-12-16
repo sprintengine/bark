@@ -1,6 +1,7 @@
 import AppKit
 import FairspokenHost
 import FairspokenSpeech
+import FairspokenSpeechHost
 import Foundation
 import FairspokenCore
 import Observation
@@ -207,6 +208,10 @@ final class ServerController {
         configuration.maxRecordingSeconds = s.maxRecordingSeconds
         configuration.useGpu = s.useGpu
         configuration.workerModels = s.workerModels
+        if configuration.voiceActivityDetection != s.voiceActivityDetection {
+            configuration.voiceActivityDetection = s.voiceActivityDetection
+            if s.voiceActivityDetection { SileroVAD.shared.prepareInBackground() }
+        }
         // `POST /v1/config` may also have set the pairing password (and with it a new token).
         if let credentials = runtime?.credentials {
             configuration.pairingPassword = credentials.pairingPassword ?? ""
@@ -249,9 +254,11 @@ final class ServerController {
         }
         if let runtime {
             do {
+                // A password from FAIRSPOKEN_HOST_PAIRING_PASSWORD cannot be changed here.
+                let password = runtime.pairingPasswordSource == "env" ? nil : next.pairingPassword
                 _ = try runtime.applyConfigUpdate(HostConfigUpdate(maxActiveStreams: next.maxActiveStreams, maxRecordingSeconds: next.maxRecordingSeconds,
                                                                    useGpu: next.useGpu, workerModels: next.workerModels,
-                                                                   pairingPassword: next.pairingPassword))
+                                                                   pairingPassword: password, voiceActivityDetection: next.voiceActivityDetection))
             } catch {
                 return .failed("\(error)")
             }

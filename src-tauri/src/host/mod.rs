@@ -1,8 +1,10 @@
 mod catalog;
 mod cli;
 mod config;
+pub mod embedded;
 mod events;
 mod http;
+mod live;
 mod metrics;
 mod pairing;
 mod polish;
@@ -10,14 +12,16 @@ mod routes;
 mod super_mode;
 #[cfg(test)]
 mod test_support;
+mod text;
 mod update;
 mod worker;
 
 use crate::audio::{AudioFrame, Recording};
-use crate::models::{ModelService, SttModel};
-use crate::remote_transcription::{
-    decode_wav, read_stream_frame, RemoteHealth, RemoteTranscriptionResponse, BACKEND_ID,
+use crate::host_protocol::{
+    decode_wav, read_body_frame, split_request_frame, BodyFrame, Health, ProtocolError,
+    TranscriptionOptions, BACKEND_ID, MAX_REQUEST_FRAMES,
 };
+use crate::models::{ModelService, SttModel};
 use crate::settings::Settings;
 use crate::transcription::TranscriptionService;
 use catalog::{ModelInventory, ModelSnapshot};
@@ -31,6 +35,7 @@ use config::{parse_bool, parse_worker_models, PersistedHostConfig};
 use events::{
     sse_frame, EventHub, FrameWriter, HostEvent, HostEventKind, SseWriter, HEARTBEAT_INTERVAL,
 };
+use live::{spawn_live_text, LiveHandle, LiveRegistry};
 use pairing::{
     attempt_pairing, resolve_host_name, Hello, HostAuth, PairOutcome, PairRequest, PairingLimiter,
     HOST_NAME_ENV, PAIRING_PASSWORD_ENV,
@@ -51,6 +56,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use text::StreamText;
 use tiny_http::{HTTPVersion, Header, Method, Request, Response, Server, StatusCode};
 use update::{UpdateSettingsRequest, Updater, UpdaterOptions, RESTARTED_ENV};
 // http, routes, worker and metrics were split out of this module: each
@@ -159,13 +165,26 @@ pub fn run_transcription_host() -> Result<(), String> {
     for (model, resolved) in &model_links {
         println!("{model} installs from {} ({})", resolved.link, resolved.origin);
     }
-    let polish = polish_model.map(|model| {
-        let link = model_links.remove(model).map(|resolved| resolved.link);
-        println!("Polish model {model}: preparing it for POST /v1/polish");
-        HostPolish::start(model, link)
-    });
-    // Links for the other polish models have nothing to install here.
+    if let Some(model) = polish_model {
+        println!("Polish model {model}: preparing it for transcriptions and POST /v1/polish");
+    }
+    // Links for polish models go to the polish model, which may be switched
+    // to any of them later; the rest are speech models.
+    let polish_links = model_links
+        .iter()
+        .filter(|(model, _)| crate::local_models::spec(model).is_ok())
+        .map(|(model, resolved)| (model.clone(), resolved.link.clone()))
+        .collect();
     model_links.retain(|model, _| crate::local_models::spec(model).is_err());
+    let polish = PolishSetup {
+        models: Arc::new(crate::local_models::LocalModels::new(
+            crate::models::default_model_dir().join("polish"),
+        )),
+        links: polish_links,
+        from_env: crate::app_dirs::env_var(POLISH_MODEL_ENV)
+            .is_some_and(|value| !value.trim().is_empty()),
+        model: polish_model,
+    };
     let models = ModelService::default().with_links(
         model_links
             .into_iter()
@@ -188,6 +207,8 @@ pub fn run_transcription_host() -> Result<(), String> {
     if let Some(on) = saved_voice_activity_detection {
         runtime.live.set_voice_activity_detection(on);
     }
+    runtime.polish.serve_in_this_process();
+    runtime.polish.prepare_current();
     if generated_token {
         // Pairing hands out the token, so it must survive a restart.
         persist_live_config(&runtime.config_path, &runtime.live)
@@ -248,13 +269,15 @@ pub fn run_transcription_host() -> Result<(), String> {
                 let metrics = Arc::clone(&metrics);
                 let updater = Arc::clone(&updater);
                 let bind_addr = addr.clone();
-                thread::spawn(move || serve(&loopback, &runtime, &metrics, &updater, &bind_addr));
+                thread::spawn(move || {
+                    serve(&loopback, &runtime, &metrics, Some(&updater), &bind_addr)
+                });
             }
             Err(err) => eprintln!("Not also listening on {loopback_addr}: {err}"),
         }
     }
 
-    serve(&server, &runtime, &metrics, &updater, &addr);
+    serve(&server, &runtime, &metrics, Some(&updater), &addr);
 
     Ok(())
 }
@@ -334,6 +357,8 @@ mod tests {
                 model: None,
                 worker_models: None,
                 pairing_password: None,
+                voice_activity_detection: None,
+                polish_model: None,
             },
             &live,
         )
@@ -351,6 +376,8 @@ mod tests {
                 model: None,
                 worker_models: None,
                 pairing_password: None,
+                voice_activity_detection: None,
+                polish_model: None,
             },
             &live,
         )
@@ -368,6 +395,8 @@ mod tests {
                 model: None,
                 worker_models: None,
                 pairing_password: None,
+                voice_activity_detection: None,
+                polish_model: None,
             },
             &live,
         )
@@ -387,6 +416,8 @@ mod tests {
             worker_models: worker_models
                 .map(|models| models.into_iter().map(str::to_string).collect()),
             pairing_password: None,
+            voice_activity_detection: None,
+            polish_model: None,
         }
     }
 
@@ -509,6 +540,8 @@ mod tests {
                 model: None,
                 worker_models: Some(vec!["parakeet".to_string(), "parakeet".to_string()]),
                 pairing_password: None,
+                voice_activity_detection: None,
+                polish_model: None,
             },
             &live,
         )
@@ -537,6 +570,57 @@ mod tests {
     }
 
     #[test]
+    fn config_update_sets_speech_detection_and_the_polish_model_and_saves_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("host-config.json");
+        let live = HostLiveConfig::new(&test_config());
+        let update = |body: &str| {
+            let update: super::HostConfigUpdate =
+                serde_json::from_str(body).map_err(|err| err.to_string())?;
+            super::apply_config_update(&update, &live)
+        };
+
+        let applied =
+            update(r#"{"voiceActivityDetection":false,"polishModel":"qwen3.5-0.8b"}"#).unwrap();
+        assert!(applied.polish_model_changed);
+        assert!(!live.voice_activity_detection());
+        assert_eq!(live.polish_model(), Some("qwen3.5-0.8b"));
+        super::persist_live_config(&path, &live).unwrap();
+        let saved = super::load_persisted_config(&path).unwrap().unwrap();
+        assert!(!saved.voice_activity_detection);
+        assert_eq!(saved.polish_model.as_deref(), Some("qwen3.5-0.8b"));
+
+        // The same model again changes nothing to prepare.
+        assert!(
+            !update(r#"{"polishModel":"qwen3.5-0.8b"}"#)
+                .unwrap()
+                .polish_model_changed
+        );
+        // An unknown id is refused before anything applies.
+        let err =
+            update(r#"{"voiceActivityDetection":true,"polishModel":"no-such-model"}"#).unwrap_err();
+        assert!(err.contains("polishModel"), "{err}");
+        assert!(!live.voice_activity_detection());
+        assert_eq!(live.polish_model(), Some("qwen3.5-0.8b"));
+        // A wrong type is refused by the parser.
+        assert!(update(r#"{"polishModel":7}"#).is_err());
+
+        // null turns the model off, and the file says so.
+        assert!(
+            update(r#"{"polishModel":null}"#)
+                .unwrap()
+                .polish_model_changed
+        );
+        assert_eq!(live.polish_model(), None);
+        super::persist_live_config(&path, &live).unwrap();
+        let saved = super::load_persisted_config(&path).unwrap().unwrap();
+        assert!(
+            saved.polish_model.as_deref().is_none_or(|id| id == "off"),
+            "{saved:?}"
+        );
+    }
+
+    #[test]
     fn config_update_sets_and_clears_the_pairing_password() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("host-config.json");
@@ -545,7 +629,7 @@ mod tests {
         let update = |body: &str| -> Result<(), String> {
             let update: super::HostConfigUpdate =
                 serde_json::from_str(body).map_err(|err| err.to_string())?;
-            super::apply_config_update(&update, &live)
+            super::apply_config_update(&update, &live).map(|_| ())
         };
 
         // Too short: rejected with nothing applied, and the error doesn't echo it.

@@ -1,18 +1,22 @@
-import FairspokenSpeech
-import FairspokenWhisper
 import AVFoundation
 import AppKit
-import Foundation
 import FairspokenCore
+import FairspokenHost
+import FairspokenSpeech
+import FairspokenWhisper
+import Foundation
+import Synchronization
 
-/// Headless end-to-end check of the real pipeline without the microphone or TCC:
+/// Headless end-to-end check of a dictation without the microphone or its permission:
 ///
 ///   Contents/MacOS/Fairspoken --selftest <file.wav> [--model parakeet-ultra | large-v3-turbo | …] [--host URL --token T]
 ///
-/// 1. Loads the model on the Neural Engine (timing), transcribes the file through the same
-///    `LocalBatchSession` + post-processor the hotkey path uses.
-/// 2. With `--host`: streams the file through `RemoteStreamSession` (framed PCM16, chunked,
-///    paced at 4× real time) while subscribed to `/v1/events`, and reports both.
+/// 1. Starts the server that the app runs inside itself, privately and with its own settings in
+///    a temporary folder, and waits for its model to load.
+/// 2. Streams the file to it as a dictation does (`HostStreamSession`, paced at twice real time)
+///    while reading its live text, and checks that live text arrived before the answer. Then
+///    sends the whole file again as a kept dictation is sent (`POST /v1/transcriptions`).
+/// 3. With `--host`: streams the file to that host too, with its live text and `/v1/events`.
 ///
 ///   Contents/MacOS/Fairspoken --discover [name | name:port [--password P]]
 ///
@@ -164,60 +168,150 @@ enum SelfTest {
         await describe("after")
     }
 
-    private static func run(file: URL, model: String, host: String?, token: String) async {
+    private static func run(file: URL, model requested: String, host: String?, token: String) async {
         guard let samples = try? load16k(file) else { say("FAIL: cannot read \(file.path)"); return }
         let seconds = Double(samples.count) / 16_000
         say(String(format: "audio: %@ (%.2f s)", file.lastPathComponent, seconds))
         let gate = RecordingGate.evaluate(AudioStats(samples: samples, sampleRate: 16_000))
         say("gate: \(gate)")
+        let model = SpeechModelCatalog.resolve(requested).id
 
-        // Local, Neural Engine, on the engine the model needs (FluidAudio or WhisperKit).
-        let engine = LocalSpeechRouter()
-        let t0 = ContinuousClock.now
-        do {
-            try await engine.load(model) { stage in
-                if case .downloading(let f) = stage, Int(f * 100) % 10 == 0 { print("download \(Int(f * 100))%") }
+        // This Mac's server, as the app starts it, with its settings in a temporary folder.
+        if !SpeechModels.isInstalled(model) {
+            say("downloading \(model)…")
+            do {
+                try await SpeechModels.download(model) { stage in
+                    if case .downloading(let f) = stage, Int(f * 100) % 10 == 0 { print("download \(Int(f * 100))%") }
+                }
+            } catch {
+                say("FAIL download: \(error.localizedDescription)")
+                return
             }
-            let loadMs = (ContinuousClock.now - t0) / .milliseconds(1)
-            say(String(format: "local: loaded + warmed %@ in %.0f ms", model, loadMs))
-            for run in 1...3 {
-                let session = LocalBatchSession(engine: engine, options: .init())
-                let t = ContinuousClock.now
-                let out = try await session.finish(allSamples: samples)
-                let text = await BasicPostProcessor().process(out.text, context: .init(appBundleID: nil, vocabulary: ["X-ray", "Parakeet"]))
-                let ms = (ContinuousClock.now - t) / .milliseconds(1)
-                say(String(format: "local run %d: %.0f ms (model %d ms, %.0f× real time): %@", run, ms, out.modelMs, seconds * 1000 / max(1, ms), text))
-            }
-        } catch {
-            say("FAIL local: \(error.localizedDescription)")
         }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("bark-selftest-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let configURL = folder.appendingPathComponent("host-config.json")
+        var config = HostConfiguration()
+        config.workerCount = 1
+        config.workerModels = [model]
+        config.queueCapacity = 4
+        let embedded: EmbeddedHost
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try HostConfigurationStore.save(config, to: configURL)
+            embedded = try await EmbeddedHost.start(configURL: configURL, sharing: false, backend: ThisMacSpeech.backend(),
+                                                    serverVersion: AppInfo.version)
+        } catch {
+            say("FAIL server: \(error.localizedDescription)")
+            return
+        }
+        say("server: listening at \(embedded.baseURL.absoluteString) (private, with its own token)")
+        let t0 = ContinuousClock.now
+        guard await waitForModel(model, on: embedded.runtime, limit: .seconds(600)) else {
+            await embedded.stop()
+            return
+        }
+        say(String(format: "server: %@ loaded in %.0f ms", model, (ContinuousClock.now - t0) / .milliseconds(1)))
+        let thisMac = TranscriptionServer(baseURL: embedded.baseURL, token: embedded.token, placement: .neuralEngine)
+        for run in 1...2 {
+            await dictate(samples, to: thisMac, label: "this Mac, run \(run)")
+        }
+        do {
+            let wav = WAVFile.encode(PCM.int16(from: samples), sampleRate: 16_000)
+            let t = ContinuousClock.now
+            let out = try await RemoteBatchClient(server: thisMac, request: request(liveID: nil)).transcribe(wav: wav, timeout: .seconds(60))
+            say(String(format: "this Mac, whole file again: %.0f ms (model %d ms): %@", (ContinuousClock.now - t) / .milliseconds(1),
+                       out.answer.timings.transcribeMs, out.text))
+        } catch {
+            say("FAIL whole file: \(error.localizedDescription)")
+        }
+        await embedded.stop()
 
-        // Remote host, streamed, with the SSE feed watched alongside.
+        // A host on the network, with the events that it sends while it works.
         guard let host else { return }
         do {
             let base = try RemoteURLPolicy.validateBaseURL(host)
-            let health = try await RemoteHostClient.health(baseURL: host, token: token)
-            say("remote: health ok=\(health.ok) backend=\(health.backend) version=\(health.serverVersion ?? "?")")
-            let events = Task.detached { await watchEvents(base: base, token: token, seconds: 3 + seconds / 4 + 6) }
+            let health = try await HostHealthClient.health(baseURL: host, token: token)
+            say("host: health ok=\(health.ok) backend=\(health.backend) version=\(health.serverVersion ?? "?")")
+            let events = Task.detached { await watchEvents(base: base, token: token, seconds: 3 + seconds / 2 + 10) }
             try? await Task.sleep(for: .milliseconds(400))
-            let session = RemoteStreamSession(base: base, token: token)
-            let chunk = 1_600
-            var i = 0
-            let t = ContinuousClock.now
-            while i < samples.count {
-                session.append(Array(samples[i..<min(i + chunk, samples.count)]))
-                i += chunk
-                try? await Task.sleep(for: .milliseconds(25)) // 100 ms of audio every 25 ms = 4× real time
-            }
-            let released = ContinuousClock.now
-            let out = try await session.finish(allSamples: samples)
-            say(String(format: "remote: streamed in %.0f ms, release → text %.0f ms, model=%@: %@",
-                       (released - t) / .milliseconds(1), (ContinuousClock.now - released) / .milliseconds(1), out.model, out.text))
+            await dictate(samples, to: TranscriptionServer(baseURL: base, token: token, placement: .remoteHost), label: "host")
             let seen = await events.value
             say("events: " + seen.joined(separator: ", "))
         } catch {
-            say("FAIL remote: \(error.localizedDescription)")
+            say("FAIL host: \(error.localizedDescription)")
         }
+    }
+
+    /// The request that a dictation into TextEdit sends, with two vocabulary terms.
+    private static func request(liveID: String?) -> TranscriptionRequest {
+        var settings = AppSettings()
+        settings.vocabularyHints = ["X-ray", "Parakeet"]
+        let destination = DictationDestination(bundleID: "com.apple.TextEdit", appName: "TextEdit")
+        return TranscriptionRequest.dictation(settings: settings, resolution: StyleRules().resolve(destination),
+                                              destination: destination, liveID: liveID)
+    }
+
+    /// Streams `samples` to `server` at twice real time as a dictation does, reading its live
+    /// text, and reports the live text and the answer.
+    private static func dictate(_ samples: [Float], to server: TranscriptionServer, label: String) async {
+        let liveID = TranscriptionRequest.newLiveID()
+        let partials = Seen()
+        let live = Task.detached {
+            await LiveTextReader.read(server: server, liveID: liveID) { event in
+                if let text = event.text { partials.add(text) }
+            }
+        }
+        let session = HostStreamSession(server: server, request: request(liveID: liveID), timeoutSeconds: 60)
+        let chunk = 1_600
+        var i = 0
+        let t = ContinuousClock.now
+        while i < samples.count {
+            session.append(Array(samples[i..<min(i + chunk, samples.count)]))
+            i += chunk
+            // 100 ms of audio every 50 ms: twice real time.
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        let released = ContinuousClock.now
+        let heardBeforeRelease = partials.all.count
+        do {
+            let out = try await session.finish(final: nil)
+            let answered = ContinuousClock.now
+            // The live text's last events may still be on their way.
+            try? await Task.sleep(for: .milliseconds(300))
+            live.cancel()
+            let seen = partials.all
+            say(String(format: "%@: streamed in %.0f ms, release to text %.0f ms (model %d ms, cleanup %d ms), %@ %@",
+                       label, (released - t) / .milliseconds(1), (answered - released) / .milliseconds(1),
+                       out.answer.timings.transcribeMs, out.answer.timings.cleanupMs, out.backend, out.model))
+            say("\(label): heard \"\(out.answer.rawText)\"")
+            say("\(label): text \"\(out.text)\"")
+            if seen.isEmpty {
+                say("FAIL \(label): no live text arrived")
+            } else {
+                say("\(label): live text: \(seen.count) updates, \(heardBeforeRelease) before release, last \"\(seen.last ?? "")\"")
+            }
+        } catch {
+            live.cancel()
+            say("FAIL \(label): \(error.localizedDescription)")
+        }
+    }
+
+    /// Waits until a worker has `model` loaded, saying why if it can't.
+    private static func waitForModel(_ model: String, on runtime: HostRuntime, limit: Duration) async -> Bool {
+        let deadline = ContinuousClock.now + limit
+        while ContinuousClock.now < deadline {
+            if let stats = try? JSONDecoder().decode(HostStats.self, from: Data(runtime.statsJSON().serialized.utf8)) {
+                if stats.workers.contains(where: { $0.loadedModel == model && $0.state == "idle" }) { return true }
+                if let failed = stats.workers.first(where: { $0.state == "model-unavailable" && $0.lastError != nil }) {
+                    say("FAIL server: \(failed.lastError ?? "")")
+                    return false
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        say("FAIL server: the model didn't load in time")
+        return false
     }
 
     nonisolated private static func watchEvents(base: URL, token: String, seconds: Double) async -> [String] {
@@ -246,7 +340,7 @@ enum SelfTest {
         return seen
     }
 
-    private static func load16k(_ url: URL) throws -> [Float] {
+    static func load16k(_ url: URL) throws -> [Float] {
         let file = try AVAudioFile(forReading: url)
         let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
         let input = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
@@ -263,16 +357,16 @@ enum SelfTest {
     }
 }
 
+/// The live text that arrived, in order.
+nonisolated private final class Seen: Sendable {
+    private let items = Mutex<[String]>([])
+    func add(_ text: String) { items.withLock { $0.append(text) } }
+    var all: [String] { items.withLock { $0 } }
+}
+
 /// Converter input handed over once (the converter calls back synchronously).
 nonisolated private final class OneShot: @unchecked Sendable {
     private var buffer: AVAudioPCMBuffer?
     init(_ buffer: AVAudioPCMBuffer) { self.buffer = buffer }
     func take() -> AVAudioPCMBuffer? { defer { buffer = nil }; return buffer }
-}
-
-private extension RemoteStreamSession {
-    convenience init(base: URL, token: String) {
-        self.init(baseURL: base, options: .init(token: token, model: SpeechModelCatalog.defaultModelID, language: "en",
-                                                vocabularyHints: ["X-ray"]), timeoutSeconds: 30)
-    }
 }

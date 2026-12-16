@@ -5,7 +5,7 @@ import SwiftUI
 
 // MARK: - Transcription
 
-/// Where Bark listens, the model, and cleanup.
+/// Which server transcribes, this Mac's server and its model, and cleanup.
 enum TranscriptionSettings {
     typealias Row = SettingsCatalog.Row
     typealias Section = SettingsCatalog.Section
@@ -27,10 +27,30 @@ enum TranscriptionSettings {
             listens.append(Row(id: "server", searchText: "Bark Server host test reachable address",
                                view: ServerSummaryRow()))
         }
+        // The server's own settings are for this Mac's server only. A host on the network keeps
+        // the ones that it was given.
+        guard !remote else {
+            return [Section("Where Bark listens", rows: listens)] + cleanupSections(model)
+        }
+        listens.append(Row("Share with other apps on this Mac",
+                           detail: "Other apps on this Mac can transcribe with Bark's server, with its token or a pairing password.",
+                           keywords: "share server sharing other apps token pairing password port loopback") {
+            SettingSwitch(label: "Share with other apps on this Mac",
+                          isOn: Binding(get: { model.settings.settings.shareThisMacServer }, set: { model.setSharing($0) }))
+        })
+        if s.shareThisMacServer {
+            listens.append(Row(id: "this-mac-server", searchText: "This Mac server address port token copy share",
+                               view: ThisMacServerRow()))
+            listens.append(Row(id: "pairing-password", searchText: "Pairing password share other apps pair",
+                               view: PairingPasswordRow()))
+        } else if case .failed = model.server.state {
+            listens.append(Row(id: "this-mac-server", searchText: "This Mac server", view: ThisMacServerRow()))
+        }
         listens.append(Row("Detect speech",
                            detail: "A small model finds where you speak, so silence and background noise aren't transcribed.",
                            keywords: "voice activity detection vad silero silence noise trim nothing heard") {
-            SettingSwitch(label: "Detect speech", isOn: model.setting(\.voiceActivityDetection))
+            SettingSwitch(label: "Detect speech", isOn: Binding(get: { model.settings.settings.voiceActivityDetection },
+                                                                set: { model.setVoiceActivityDetection($0) }))
         })
         var sections = [
             Section("Where Bark listens", rows: listens),
@@ -132,6 +152,65 @@ private struct ServerSummaryRow: View {
         }
         // Configured but not in use: nothing else asks it, so ask once here (answers are kept 20 s).
         .onAppear { status.refresh() }
+    }
+}
+
+/// This Mac's server: its address, and its token to copy. Or why it isn't running.
+private struct ThisMacServerRow: View {
+    @Environment(AppModel.self) private var model
+    @State private var copied = false
+
+    var body: some View {
+        let server = model.server
+        switch server.state {
+        case .starting:
+            SettingsRow("Starting this Mac's server…")
+        case .failed(let message):
+            SettingsRow("This Mac's server isn't running", detail: message)
+        case .running:
+            SettingsRow(server.address?.absoluteString ?? "", mono: true) {
+                Button(copied ? "Copied" : "Copy Token") {
+                    TextInserter.copy(server.token ?? "", html: nil)
+                    copied = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(2))
+                        copied = false
+                    }
+                }
+                .cardButton()
+                .disabled(server.token?.isEmpty ?? true)
+            }
+        }
+    }
+}
+
+/// The password that other apps on this Mac can pair with, instead of copying the token.
+private struct PairingPasswordRow: View {
+    @Environment(AppModel.self) private var model
+    @State private var password = ""
+
+    var body: some View {
+        let server = model.server
+        let detail = server.settingError
+            ?? (server.hasPairingPassword ? "Other apps can pair with the password that you set."
+                : "Set one so that other apps can pair without the token.")
+        SettingsRow("Pairing password", detail: detail) {
+            SettingsTextField("Pairing password", text: $password, prompt: server.hasPairingPassword ? "New password" : "6 characters or more",
+                              secure: true, onSubmit: save)
+                .frame(width: 200)
+            Button("Set", action: save).cardButton().disabled(!canSave)
+            if server.hasPairingPassword {
+                Button("Remove") { server.setPairingPassword(nil) }.cardButton()
+            }
+        }
+    }
+
+    private var canSave: Bool { (6...128).contains(password.count) }
+
+    private func save() {
+        guard canSave else { return }
+        model.server.setPairingPassword(password)
+        if model.server.settingError == nil { password = "" }
     }
 }
 

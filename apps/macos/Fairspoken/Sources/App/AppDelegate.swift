@@ -41,6 +41,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         #endif
         model.startServices()
+        #if DEBUG
+        if let i = AppInfo.arguments.firstIndex(of: "--dictate-file"), i + 1 < AppInfo.arguments.count {
+            DictateFile.run(model: model, file: URL(fileURLWithPath: AppInfo.arguments[i + 1]))
+            return
+        }
+        #endif
         if model.needsOnboarding {
             windows.showOnboarding()
         } else if AppInfo.isDemo || AppInfo.arguments.contains("--show-dashboard") {

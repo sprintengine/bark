@@ -8,6 +8,8 @@ import { check, describe, eq, excerpt, expectError, fail, skip } from '../lib/as
 import { validateEvent } from '../lib/schema.mjs';
 
 const HELLO_KEYS = ['service', 'protocol', 'name', 'serverVersion', 'auth'];
+// The protocol version that this suite checks.
+const PROTOCOL_VERSION = 2;
 // Optional: the routes a host serves beyond the core protocol.
 const HELLO_OPTIONAL_KEYS = ['features'];
 const AUTH_MODES = ['none', 'password', 'token'];
@@ -80,7 +82,7 @@ function expectNotRevealed(answers, password, label) {
 export default [
   {
     name: 'hello.shape',
-    description: 'GET /v1/hello answers without a token (and with a wrong one) with exactly {service, protocol, name, serverVersion, auth} and an optional features list',
+    description: 'GET /v1/hello answers without a token (and with a wrong one) with exactly {service, protocol: 2, name, serverVersion, auth} and an optional features list',
     async run(ctx) {
       const h = await hello(ctx);
       eq(Object.keys(h).filter((k) => !HELLO_OPTIONAL_KEYS.includes(k)).sort(), [...HELLO_KEYS].sort(), 'hello fields');
@@ -91,7 +93,7 @@ export default [
         );
       }
       eq(h.service, 'fairspoken-host', 'service');
-      check(Number.isInteger(h.protocol) && h.protocol >= 1, `protocol should be a positive integer, got ${JSON.stringify(h.protocol)}`);
+      eq(h.protocol, PROTOCOL_VERSION, 'protocol');
       check(typeof h.name === 'string' && h.name.trim().length > 0, `name should be a non-empty string, got ${JSON.stringify(h.name)}`);
       check(AUTH_MODES.includes(h.auth), `auth should be one of ${AUTH_MODES.join('/')}, got ${JSON.stringify(h.auth)}`);
       const health = (await ctx.host.get('/v1/health')).json;

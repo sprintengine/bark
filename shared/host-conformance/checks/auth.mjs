@@ -1,6 +1,7 @@
 // Token authentication (PROTOCOL.md "Authentication").
 
 import { check, describe, eq, expectError } from '../lib/assert.mjs';
+import { newLiveId } from '../lib/request.mjs';
 
 const UNAUTHORIZED = { error: 'unauthorized' };
 
@@ -15,12 +16,18 @@ const ROUTES = [
   ['GET', '/v1/update'],
   ['POST', '/v1/transcriptions'],
   ['POST', '/v1/transcriptions/stream'],
+  ['GET', '/v1/transcriptions/live'],
   ['GET', '/v1/does-not-exist'],
 ];
 
+/** Routes that answer 200 with an event stream, which `call` closes at once. */
+const SSE_ROUTES = ['/v1/events', '/v1/transcriptions/live'];
+
 async function call(ctx, method, path, auth) {
-  if (path === '/v1/events') {
-    const sub = await ctx.host.subscribe({ auth });
+  if (SSE_ROUTES.includes(path)) {
+    // Live text needs an id; a fresh one each time stays under the limit of four GETs per id.
+    const full = path === '/v1/transcriptions/live' ? `${path}?id=${newLiveId()}` : path;
+    const sub = await ctx.host.subscribe({ auth, path: full });
     if (sub.status === 200) {
       sub.close();
       return { status: 200, text: '(event stream)', json: undefined };
@@ -94,10 +101,10 @@ export default [
   },
   {
     name: 'auth.query-token-get',
-    description: '?token= authenticates GET /v1/health, /v1/stats and /v1/events',
+    description: '?token= authenticates GET /v1/health, /v1/stats, /v1/events and /v1/transcriptions/live',
     async run(ctx) {
       ctx.requireToken();
-      for (const path of ['/v1/health', '/v1/stats', '/v1/events']) {
+      for (const path of ['/v1/health', '/v1/stats', '/v1/events', '/v1/transcriptions/live']) {
         const res = await call(ctx, 'GET', path, 'query');
         check(res.status === 200, `GET ${path}?token=<token>: expected 200, got ${describe(res)}`);
       }

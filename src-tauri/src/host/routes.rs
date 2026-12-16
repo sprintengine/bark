@@ -9,7 +9,7 @@ pub(super) fn handle_request(
     request: Request,
     runtime: Arc<HostRuntime>,
     metrics: Arc<Mutex<HostMetrics>>,
-    updater: &Arc<Updater>,
+    updater: Option<&Arc<Updater>>,
     bind_addr: &str,
 ) -> Result<(), String> {
     let path = request_path(request.url());
@@ -49,7 +49,7 @@ pub(super) fn handle_request(
 
     match (request.method(), path) {
         (&Method::Get, "/v1/health") => {
-            let health = RemoteHealth {
+            let health = Health {
                 ok: true,
                 mode: "standalone-host".to_string(),
                 backend: BACKEND_ID.to_string(),
@@ -76,20 +76,27 @@ pub(super) fn handle_request(
         (&Method::Post, "/v1/config") => handle_config_update(request, runtime),
         (&Method::Post, "/v1/models/download") => handle_model_download(request, runtime),
         (&Method::Post, "/v1/polish") => handle_polish(request, &runtime),
-        (&Method::Get, "/v1/update") => respond_update_status(request, StatusCode(200), updater),
-        (&Method::Post, "/v1/update/check") => match updater.begin_check(false) {
-            Ok(()) => respond_update_status(request, StatusCode(202), updater),
-            Err(message) => respond_error(request, StatusCode(409), &message),
+        (&Method::Get, "/v1/transcriptions/live") => spawn_live_text(request, &runtime),
+        (&Method::Get, "/v1/update")
+        | (
+            &Method::Post,
+            "/v1/update/check"
+            | "/v1/update/install"
+            | "/v1/update/restart"
+            | "/v1/update/settings",
+        ) => match updater {
+            Some(updater) => {
+                let path = path.to_string();
+                handle_update(request, &path, updater)
+            }
+            // A host that is updated some other way (one that an app runs in
+            // its own process) has no self-updater.
+            None => respond_json(
+                request,
+                StatusCode(404),
+                r#"{"error":"not_found"}"#.to_string(),
+            ),
         },
-        (&Method::Post, "/v1/update/install") => match updater.begin_install(false) {
-            Ok(()) => respond_update_status(request, StatusCode(202), updater),
-            Err(message) => respond_error(request, StatusCode(409), &message),
-        },
-        (&Method::Post, "/v1/update/restart") => match updater.begin_restart() {
-            Ok(()) => respond_update_status(request, StatusCode(202), updater),
-            Err(message) => respond_error(request, StatusCode(409), &message),
-        },
-        (&Method::Post, "/v1/update/settings") => handle_update_settings(request, updater),
         (&Method::Post, "/v1/transcriptions") => {
             spawn_transcription_request(request, runtime, TranscriptionRequestKind::Batch)
         }
@@ -101,6 +108,21 @@ pub(super) fn handle_request(
             StatusCode(404),
             r#"{"error":"not_found"}"#.to_string(),
         ),
+    }
+}
+
+/// The self-updater's routes.
+fn handle_update(request: Request, path: &str, updater: &Arc<Updater>) -> Result<(), String> {
+    let started = match path {
+        "/v1/update" => return respond_update_status(request, StatusCode(200), updater),
+        "/v1/update/settings" => return handle_update_settings(request, updater),
+        "/v1/update/check" => updater.begin_check(false),
+        "/v1/update/install" => updater.begin_install(false),
+        _ => updater.begin_restart(),
+    };
+    match started {
+        Ok(()) => respond_update_status(request, StatusCode(202), updater),
+        Err(message) => respond_error(request, StatusCode(409), &message),
     }
 }
 
@@ -214,26 +236,29 @@ pub(super) fn handle_batch_transcription(
             return respond_error(request, StatusCode(413), &err);
         }
     };
-    let mut settings = match settings_from_headers(&request) {
-        Ok(settings) => settings,
-        Err(err) => return respond_error(request, StatusCode(400), &err),
+    let upload_end = Instant::now();
+    let (options, wav) = match split_request_frame(&body) {
+        Ok((options, wav)) => (options.unwrap_or_default(), wav),
+        Err(err) => return respond_error(request, StatusCode(err.status), &err.message),
     };
-    if let Err((status, err)) = check_wav_header(&body, runtime.max_recording_seconds()) {
+    if let Err((status, err)) = check_wav_header(wav, runtime.max_recording_seconds()) {
         if status == StatusCode(413) {
             runtime.record_rejection(client.as_deref());
         }
         return respond_error(request, status, &err);
     }
-    let recording = match decode_wav(&body) {
+    let recording = match decode_wav(wav) {
         Ok(recording) => recording,
         Err(err) => return respond_error(request, StatusCode(400), &err),
     };
+    drop(body);
     let duration_seconds = recording.stats().duration_seconds;
     if let Err(err) = runtime.validate_recording_duration(duration_seconds) {
         runtime.record_rejection(client.as_deref());
         return respond_error(request, StatusCode(413), &err);
     }
-    let super_request = runtime.request_super_mode(&request, &mut settings);
+    let mut settings = text::speech_settings(&options);
+    let super_request = runtime.request_super_mode(options.super_mode(), &mut settings);
     let outcome = match runtime.transcribe(recording, settings, "batch", client) {
         Ok(outcome) => outcome,
         Err(HostRuntimeError::QueueFull(message)) => {
@@ -244,13 +269,54 @@ pub(super) fn handle_batch_transcription(
             return respond_error(request, StatusCode(500), &message)
         }
     };
-    let response = transcription_response(outcome, duration_seconds, super_request);
+    let answer = text::answer(
+        outcome,
+        &options,
+        &runtime.polish,
+        None,
+        duration_seconds,
+        super_request,
+        upload_end,
+    );
     respond_json(
         request,
         StatusCode(200),
-        serde_json::to_string(&response)
+        serde_json::to_string(&answer)
             .map_err(|err| format!("Failed to serialize transcription response: {err}"))?,
     )
+}
+
+/// Queues the job of a stream whose body failed before its first frame, so
+/// that the job's events end it: no input at all reads as a recording with
+/// no audio, and `Abort` as an upload that broke off.
+fn queue_failed_stream(runtime: &HostRuntime, client: Option<String>, input: Option<StreamInput>) {
+    let (frame_tx, frame_rx) = mpsc::channel::<StreamInput>();
+    if let Some(input) = input {
+        let _ = frame_tx.send(input);
+    }
+    drop(frame_tx);
+    // A full queue already ended the job with its own failure event.
+    let _ = runtime.enqueue(
+        JobAudio::Stream(frame_rx),
+        Settings::default(),
+        "stream",
+        client,
+        0.0,
+        None,
+    );
+}
+
+/// Answers a stream's request with an error, and its live text too.
+fn refuse_stream(
+    request: Request,
+    live: Option<&LiveHandle>,
+    status: u16,
+    message: &str,
+) -> Result<(), String> {
+    if let Some(live) = live {
+        live.fail(status, message);
+    }
+    respond_error(request, StatusCode(status), message)
 }
 
 pub(super) fn handle_stream_transcription(
@@ -259,18 +325,56 @@ pub(super) fn handle_stream_transcription(
 ) -> Result<(), String> {
     let client = client_ip(&request);
     runtime.record_client_request(client.as_deref());
-    let mut settings = match settings_from_headers(&request) {
-        Ok(settings) => settings,
-        Err(err) => return respond_error(request, StatusCode(400), &err),
-    };
+    // Admission comes first, before any of the body is read, so that a
+    // client over the stream limit learns it at once.
     let mut stream_guard = match runtime.try_begin_stream(client.clone()) {
         Ok(guard) => guard,
         Err(message) => return respond_error(request, StatusCode(429), &message),
     };
-    // Decided once per dictation, before any audio arrives.
-    let super_request = runtime.request_super_mode(&request, &mut settings);
-    // Queue the job before reading the body so a worker starts decoding while
-    // the client is still speaking.
+    // The first frame decides what only it may set: the language, the hints,
+    // super mode and the live text's id. The speech model starts after it.
+    let first = read_body_frame(&mut request.as_reader());
+    let (options, first_audio) = match first {
+        Ok(Some(BodyFrame::Request(options))) => (*options, None),
+        Ok(Some(BodyFrame::Audio(frame))) => (TranscriptionOptions::default(), Some(frame)),
+        Ok(None) => {
+            // Every stream that opens has a job, as the events document, so
+            // an empty one ends as a failed job with nothing to transcribe.
+            queue_failed_stream(&runtime, client.clone(), None);
+            return respond_error(request, StatusCode(400), NO_AUDIO);
+        }
+        Err(err) => {
+            queue_failed_stream(&runtime, client.clone(), Some(StreamInput::Abort));
+            runtime.record_rejection(client.as_deref());
+            return respond_error(request, StatusCode(err.status), &err.message);
+        }
+    };
+    let live = match options.live_id() {
+        Some(id) => match runtime.live_streams.claim(id) {
+            Ok(live) => Some(live),
+            Err(refused) => {
+                queue_failed_stream(&runtime, client.clone(), Some(StreamInput::Abort));
+                let (status, message) = match refused {
+                    live::ClaimError::InUse => (409, "Another stream is using this liveId"),
+                    live::ClaimError::Full => (503, "Too many live streams; try again shortly"),
+                };
+                return respond_error(request, StatusCode(status), message);
+            }
+        },
+        None => None,
+    };
+    let live_ref = live.as_deref();
+    let mut settings = text::speech_settings(&options);
+    // Decided once per dictation, before its audio is read.
+    let super_request = runtime.request_super_mode(options.super_mode(), &mut settings);
+    let shared = Arc::new(Mutex::new(options));
+    let stream_text = StreamText::start(
+        Arc::clone(&shared),
+        Arc::clone(&runtime.polish),
+        live.clone(),
+    );
+    // Queue the job before reading the rest of the body, so that a worker
+    // decodes while the client is still speaking.
     let (frame_tx, frame_rx) = mpsc::channel::<StreamInput>();
     let result_rx = match runtime.enqueue(
         JobAudio::Stream(frame_rx),
@@ -278,31 +382,43 @@ pub(super) fn handle_stream_transcription(
         "stream",
         client.clone(),
         0.0,
+        Some(stream_text.preview_sender()),
     ) {
         Ok(result_rx) => result_rx,
-        Err(HostRuntimeError::QueueFull(message)) => {
-            runtime.cancel_super_grant(super_request);
-            return respond_error(request, StatusCode(429), &message);
-        }
-        Err(HostRuntimeError::WorkerFailed(message)) => {
-            return respond_error(request, StatusCode(500), &message)
+        Err(err) => {
+            stream_text.stop();
+            let (status, message) = match err {
+                HostRuntimeError::QueueFull(message) => {
+                    runtime.cancel_super_grant(super_request);
+                    (429, message)
+                }
+                HostRuntimeError::WorkerFailed(message) => (500, message),
+            };
+            return refuse_stream(request, live_ref, status, &message);
         }
     };
-    let received = forward_stream_frames(
+    let received = receive_stream(
         &mut request.as_reader(),
         runtime.max_recording_seconds(),
-        |frame| {
-            // A worker that already failed has dropped its receiver; keep
-            // draining the body so the client still gets the worker's error.
-            let _ = frame_tx.send(StreamInput::Frame(frame));
+        first_audio,
+        |input| match input {
+            StreamUpload::Audio(frame) => {
+                // A worker that already failed has dropped its receiver; keep
+                // draining the body so the client still gets the worker's
+                // error.
+                let _ = frame_tx.send(StreamInput::Frame(frame));
+            }
+            StreamUpload::Options(later) => lock_unpoisoned(&shared).merge_later(*later),
         },
     );
+    let upload_end = Instant::now();
     let duration_seconds = match received {
         Ok(received) => received.duration_seconds(),
         Err(err) => {
             let _ = frame_tx.send(StreamInput::Abort);
+            stream_text.stop();
             runtime.record_rejection(client.as_deref());
-            return respond_error(request, stream_recording_error_status(&err), &err);
+            return refuse_stream(request, live_ref, err.status, &err.message);
         }
     };
     drop(frame_tx);
@@ -311,21 +427,31 @@ pub(super) fn handle_stream_transcription(
 
     let outcome = match runtime.await_result(result_rx) {
         Ok(outcome) => outcome,
-        Err(HostRuntimeError::QueueFull(message)) => {
-            return respond_error(request, StatusCode(429), &message)
-        }
-        Err(HostRuntimeError::WorkerFailed(message)) => {
-            return respond_error(request, StatusCode(500), &message)
+        Err(err) => {
+            stream_text.stop();
+            let (status, message) = match err {
+                HostRuntimeError::QueueFull(message) => (429, message),
+                HostRuntimeError::WorkerFailed(message) => (500, message),
+            };
+            return refuse_stream(request, live_ref, status, &message);
         }
     };
-    let response = transcription_response(outcome, duration_seconds, super_request);
-    respond_json(
-        request,
-        StatusCode(200),
-        serde_json::to_string(&response).map_err(|err| {
-            format!("Failed to serialize streaming transcription response: {err}")
-        })?,
-    )
+    let options = stream_text.options();
+    let answer = text::answer(
+        outcome,
+        &options,
+        &runtime.polish,
+        Some(&stream_text),
+        duration_seconds,
+        super_request,
+        upload_end,
+    );
+    let body = serde_json::to_string(&answer)
+        .map_err(|err| format!("Failed to serialize streaming transcription response: {err}"))?;
+    if let Some(live) = live_ref {
+        live.finish(&answer);
+    }
+    respond_json(request, StatusCode(200), body)
 }
 
 pub(super) const MAX_CONFIG_BODY_BYTES: u64 = 4 * 1024;
@@ -359,8 +485,26 @@ pub(super) fn handle_config_update(
             &format!("The pairing password is set by {PAIRING_PASSWORD_ENV} on the server; change or unset it there"),
         );
     }
-    if let Err(message) = apply_config_update(&update, &runtime.live) {
-        return respond_error(request, StatusCode(400), &message);
+    if update.pairing_password.is_some() && !runtime.live.sharing() {
+        return respond_error(
+            request,
+            StatusCode(409),
+            "Pairing is off while the app does not share its host; turn sharing on first",
+        );
+    }
+    if update.polish_model.is_some() && runtime.polish.set_by_env() {
+        return respond_error(
+            request,
+            StatusCode(409),
+            &format!("The polish model is set by {POLISH_MODEL_ENV} on the server; change or unset it there"),
+        );
+    }
+    let applied = match apply_config_update(&update, &runtime.live) {
+        Ok(applied) => applied,
+        Err(message) => return respond_error(request, StatusCode(400), &message),
+    };
+    if applied.polish_model_changed {
+        runtime.polish.prepare_current();
     }
     // The dashboard is the durable configuration surface: a successful edit
     // must survive a restart, so a failed write is an explicit error rather
@@ -385,6 +529,8 @@ pub(super) fn handle_config_update(
             .map(|model| model.model_id())
             .collect::<Vec<_>>(),
         "pairingEnabled": runtime.live.pairing_enabled(),
+        "voiceActivityDetection": runtime.live.voice_activity_detection(),
+        "polishModel": runtime.live.polish_model(),
     })
     .to_string();
     respond_json(request, StatusCode(200), body)
@@ -589,24 +735,6 @@ pub(super) fn handle_model_download(
     respond_json(request, StatusCode(202), body)
 }
 
-pub(super) fn transcription_response(
-    outcome: TranscriptionOutcome,
-    duration_seconds: f32,
-    super_request: super_mode::SuperModeRequest,
-) -> RemoteTranscriptionResponse {
-    let (super_mode, secondary_model) =
-        super_mode::response_fields(super_request, outcome.super_mode.as_ref());
-    RemoteTranscriptionResponse {
-        text: outcome.text,
-        duration_seconds,
-        backend: outcome.backend,
-        model: outcome.model,
-        server_version: Some(SERVER_VERSION.to_string()),
-        super_mode,
-        secondary_model,
-    }
-}
-
 /// How much audio a stream upload delivered.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct ReceivedStream {
@@ -620,25 +748,63 @@ impl ReceivedStream {
     }
 }
 
-/// Reads stream frames until the client closes the upload, handing each one
-/// on as it arrives. Rejects a sample-rate change, an over-long recording and
-/// an upload with no audio at all.
-pub(super) fn forward_stream_frames(
+pub(super) const NO_AUDIO: &str = "No audio samples were captured";
+
+/// What a stream's body brings after its first frame.
+pub(super) enum StreamUpload {
+    Audio(AudioFrame),
+    /// A later request frame, whose fields replace earlier ones. Boxed,
+    /// because the options are much larger than an audio frame.
+    Options(Box<TranscriptionOptions>),
+}
+
+/// Reads a stream's frames until the client closes the upload, handing each
+/// one on as it arrives. `first_audio` is an audio frame that came first, in
+/// place of a request frame. Refuses a sample-rate change (`413`, as the
+/// host always has, since the duration limit was sized for one rate), an
+/// over-long recording (`413`), a ninth request frame (`400`) and an upload
+/// with no audio at all (`400`).
+pub(super) fn receive_stream(
     reader: &mut impl Read,
     max_recording_seconds: u16,
-    mut on_frame: impl FnMut(AudioFrame),
-) -> Result<ReceivedStream, String> {
+    first_audio: Option<AudioFrame>,
+    mut on_input: impl FnMut(StreamUpload),
+) -> Result<ReceivedStream, ProtocolError> {
     let mut samples = 0usize;
     let mut recording_sample_rate = None;
+    // The first frame was a request frame unless audio came first.
+    let mut request_frames = usize::from(first_audio.is_none());
+    let mut pending = first_audio.map(BodyFrame::Audio);
 
-    while let Some(frame) = read_stream_frame(reader)? {
+    loop {
+        let frame = match pending.take() {
+            Some(frame) => frame,
+            None => match read_body_frame(reader)? {
+                Some(frame) => frame,
+                None => break,
+            },
+        };
+        let frame = match frame {
+            BodyFrame::Request(options) => {
+                request_frames += 1;
+                if request_frames > MAX_REQUEST_FRAMES {
+                    return Err(ProtocolError::bad_request(format!(
+                        "A stream takes at most {MAX_REQUEST_FRAMES} request frames"
+                    )));
+                }
+                on_input(StreamUpload::Options(options));
+                continue;
+            }
+            BodyFrame::Audio(frame) => frame,
+        };
         if frame.pcm_i16.is_empty() {
             continue;
         }
-
         let sample_rate = match recording_sample_rate {
             Some(sample_rate) if sample_rate != frame.sample_rate => {
-                return Err("Remote stream sample rate changed during recording".to_string())
+                return Err(ProtocolError::too_large(
+                    "The stream's sample rate changed during the recording",
+                ))
             }
             Some(sample_rate) => sample_rate,
             None => {
@@ -649,11 +815,11 @@ pub(super) fn forward_stream_frames(
         let max_samples = sample_rate as usize * usize::from(max_recording_seconds);
         samples = samples.saturating_add(frame.pcm_i16.len());
         if samples > max_samples {
-            return Err(format!(
+            return Err(ProtocolError::too_large(format!(
                 "Recording exceeds host maximum of {max_recording_seconds} seconds"
-            ));
+            )));
         }
-        on_frame(frame);
+        on_input(StreamUpload::Audio(frame));
     }
 
     match recording_sample_rate {
@@ -661,7 +827,7 @@ pub(super) fn forward_stream_frames(
             samples,
             sample_rate,
         }),
-        _ => Err("No audio samples were captured".to_string()),
+        _ => Err(ProtocolError::bad_request(NO_AUDIO)),
     }
 }
 
@@ -692,43 +858,12 @@ pub(super) fn check_wav_header(
     Ok(())
 }
 
-pub(super) fn stream_recording_error_status(message: &str) -> StatusCode {
-    if message == "No audio samples were captured" {
-        StatusCode(400)
-    } else {
-        StatusCode(413)
-    }
-}
-
-pub(super) fn settings_from_headers(request: &Request) -> Result<Settings, String> {
-    let backend = protocol_header(request, "backend").unwrap_or(BACKEND_ID);
-    let language = protocol_header(request, "language")
-        .unwrap_or("en")
-        .to_string();
-    let vocabulary_hints = protocol_header(request, "vocabulary-hints")
-        .map(percent_decode)
-        .and_then(|value| serde_json::from_str::<Vec<String>>(&value).ok())
-        .unwrap_or_default();
-
-    let settings = Settings {
-        language,
-        vocabulary_hints,
-        ..Default::default()
-    };
-    if backend != "parakeet" && backend != "whisper" {
-        return Err(format!("Unsupported transcription backend: {backend}"));
-    }
-    // The served model is host configuration. Clients still send an
-    // x-fairspoken-model header; it is deliberately ignored — never an error —
-    // and the response's `model` field reports what actually ran.
-    Ok(settings)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::host::test_support::*;
-    use std::io::Cursor;
+    use crate::host_protocol::TranscriptionAnswer;
+    use std::io::{BufRead, BufReader, Cursor, Write};
 
     fn write_test_stream_frame(sample_rate: u32, samples: &[i16], target: &mut Vec<u8>) {
         target.extend_from_slice(&sample_rate.to_le_bytes());
@@ -738,34 +873,64 @@ mod tests {
         }
     }
 
+    fn received(
+        encoded: &[u8],
+        max_seconds: u16,
+    ) -> Result<(ReceivedStream, Vec<i16>, usize), ProtocolError> {
+        let mut pcm = Vec::new();
+        let mut options = 0;
+        let mut reader = encoded;
+        let first = match read_body_frame(&mut reader)? {
+            Some(BodyFrame::Audio(frame)) => Some(frame),
+            Some(BodyFrame::Request(_)) => None,
+            None => return Err(ProtocolError::bad_request(NO_AUDIO)),
+        };
+        let stream = receive_stream(&mut reader, max_seconds, first, |input| match input {
+            StreamUpload::Audio(frame) => pcm.extend_from_slice(&frame.pcm_i16),
+            StreamUpload::Options(_) => options += 1,
+        })?;
+        Ok((stream, pcm, options))
+    }
+
     #[test]
     fn stream_recording_rejects_sample_rate_changes() {
         let mut encoded = Vec::new();
         write_test_stream_frame(16_000, &[1, 2, 3], &mut encoded);
         write_test_stream_frame(48_000, &[4, 5, 6], &mut encoded);
 
-        let err = forward_stream_frames(&mut encoded.as_slice(), 10, |_| {})
-            .expect_err("mixed sample rates reject");
-
-        assert!(err.contains("sample rate changed"));
+        let err = received(&encoded, 10).expect_err("mixed sample rates reject");
+        assert_eq!(err.status, 413);
+        assert!(err.message.contains("sample rate changed"));
     }
 
     #[test]
-    fn stream_recording_preserves_consistent_sample_rate() {
-        let mut encoded = Vec::new();
+    fn stream_recording_preserves_consistent_sample_rate_and_takes_later_request_frames() {
+        let mut encoded = crate::host_protocol::encode_request_frame(&Default::default());
         write_test_stream_frame(16_000, &[1, 2, 3], &mut encoded);
+        encoded.extend(crate::host_protocol::encode_request_frame(
+            &Default::default(),
+        ));
         write_test_stream_frame(16_000, &[4, 5, 6], &mut encoded);
+        encoded.extend(crate::host_protocol::encode_request_frame(
+            &Default::default(),
+        ));
 
-        let mut pcm_i16 = Vec::new();
-        let received = forward_stream_frames(&mut encoded.as_slice(), 10, |frame| {
-            assert_eq!(frame.sample_rate, 16_000);
-            pcm_i16.extend_from_slice(&frame.pcm_i16);
-        })
-        .expect("recording");
+        let (stream, pcm, options) = received(&encoded, 10).expect("recording");
+        assert_eq!(stream.sample_rate, 16_000);
+        assert_eq!(stream.samples, 6);
+        assert_eq!(pcm, vec![1, 2, 3, 4, 5, 6]);
+        assert_eq!(options, 2);
+    }
 
-        assert_eq!(received.sample_rate, 16_000);
-        assert_eq!(received.samples, 6);
-        assert_eq!(pcm_i16, vec![1, 2, 3, 4, 5, 6]);
+    #[test]
+    fn a_ninth_request_frame_is_refused() {
+        let frame = crate::host_protocol::encode_request_frame(&Default::default());
+        let mut encoded = frame.repeat(8);
+        write_test_stream_frame(16_000, &[1, 2, 3], &mut encoded);
+        assert!(received(&encoded, 10).is_ok());
+        encoded.extend(frame);
+        let err = received(&encoded, 10).expect_err("a ninth frame");
+        assert_eq!(err.status, 400);
     }
 
     #[test]
@@ -773,10 +938,10 @@ mod tests {
         let mut encoded = Vec::new();
         write_test_stream_frame(16_000, &[], &mut encoded);
 
-        let err = forward_stream_frames(&mut encoded.as_slice(), 10, |_| {})
-            .expect_err("empty upload rejects");
-
-        assert_eq!(err, "No audio samples were captured");
+        let err = received(&encoded, 10).expect_err("empty upload rejects");
+        assert_eq!(err, ProtocolError::bad_request(NO_AUDIO));
+        let only_options = crate::host_protocol::encode_request_frame(&Default::default());
+        assert_eq!(received(&only_options, 10).unwrap_err().message, NO_AUDIO);
     }
 
     #[test]
@@ -785,10 +950,9 @@ mod tests {
         write_test_stream_frame(4, &[0; 4], &mut encoded);
         write_test_stream_frame(4, &[0; 4], &mut encoded);
 
-        let err = forward_stream_frames(&mut encoded.as_slice(), 1, |_| {})
-            .expect_err("over-long upload rejects");
-
-        assert!(err.contains("exceeds host maximum"));
+        let err = received(&encoded, 1).expect_err("over-long upload rejects");
+        assert_eq!(err.status, 413);
+        assert!(err.message.contains("exceeds host maximum"));
     }
 
     #[test]
@@ -809,8 +973,14 @@ mod tests {
         let accept_metrics = Arc::clone(&metrics);
         thread::spawn(move || {
             let request = server.recv().expect("request");
-            super::handle_request(request, runtime, accept_metrics, &updater, "127.0.0.1:0")
-                .expect("handled");
+            super::handle_request(
+                request,
+                runtime,
+                accept_metrics,
+                Some(&updater),
+                "127.0.0.1:0",
+            )
+            .expect("handled");
             // Keep the listener (and the connection it owns) alive while the
             // stream thread runs.
             thread::sleep(Duration::from_secs(5));
@@ -859,41 +1029,149 @@ mod tests {
         assert!(read_line().contains("\"streamId\":1,\"client\":\"10.0.0.2\""));
     }
 
+    /// Opens `GET /v1/transcriptions/live` and reads the answer's head.
+    fn open_live(addr: std::net::SocketAddr, id: &str) -> (String, BufReader<std::net::TcpStream>) {
+        let mut socket = std::net::TcpStream::connect(addr).expect("connect");
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .expect("timeout");
+        socket
+            .write_all(
+                format!("GET /v1/transcriptions/live?id={id}&token=secret HTTP/1.1\r\nHost: test\r\n\r\n")
+                    .as_bytes(),
+            )
+            .expect("send request");
+        let mut reader = BufReader::new(socket);
+        let mut head = String::new();
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("head before timeout");
+            if line == "\r\n" || line.is_empty() {
+                break;
+            }
+            head.push_str(&line.to_ascii_lowercase());
+        }
+        (head, reader)
+    }
+
+    /// The next event's name and data, skipping chunk sizes and heartbeats.
+    fn next_event(reader: &mut BufReader<std::net::TcpStream>) -> (String, String) {
+        let mut name = String::new();
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("event before timeout");
+            if let Some(event) = line.strip_prefix("event: ") {
+                name = event.trim().to_string();
+            } else if let Some(data) = line.strip_prefix("data: ") {
+                return (name, data.trim().to_string());
+            }
+        }
+    }
+
     #[test]
-    fn protocol_headers_prefer_fairspoken_and_accept_the_legacy_prefix() {
-        use std::io::Write;
+    fn live_text_reaches_a_get_over_http_and_ends_with_the_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let (auth, _) =
+            super::HostAuth::resolve(Some("secret".to_string()), None, None, None).unwrap();
+        let runtime = token_runtime(dir.path().join("host-config.json"), auth);
+        let addr = serve_test_host(Arc::clone(&runtime));
+        let id = "8f3c0e9a1b2d4c5e-http";
 
-        let server = tiny_http::Server::http("127.0.0.1:0").expect("bind");
-        let addr = server.server_addr().to_ip().expect("ip address");
-        let parse = |headers: &str| {
-            let mut socket = std::net::TcpStream::connect(addr).expect("connect");
-            socket
-                .write_all(
-                    format!("POST /v1/transcriptions HTTP/1.1\r\nHost: test\r\n{headers}Content-Length: 0\r\n\r\n")
-                        .as_bytes(),
-                )
-                .expect("send request");
-            let request = server.recv().expect("request");
-            super::settings_from_headers(&request)
+        let (status, _) = exchange(
+            addr,
+            "GET /v1/transcriptions/live?id=short&token=secret HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n",
+        );
+        assert_eq!(status, 400);
+
+        // The head comes at once, before the stream has started.
+        let (head, mut reader) = open_live(addr, id);
+        assert!(head.starts_with("http/1.1 200"), "{head}");
+        assert!(head.contains("content-type: text/event-stream"), "{head}");
+        let mut others: Vec<_> = (0..3).map(|_| open_live(addr, id).1).collect();
+        // A fifth GET for the same id is one too many, and live GETs are not
+        // event subscribers.
+        let (fifth, _) = open_live(addr, id);
+        assert!(fifth.starts_with("http/1.1 503"), "{fifth}");
+        assert_eq!(runtime.metrics.lock().unwrap().events.subscriber_count(), 0);
+
+        let stream = runtime.live_streams.claim(id).expect("the id is free");
+        stream.partial(&crate::host_protocol::LivePartial {
+            revision: 1,
+            committed: "So we ship it.".to_string(),
+            tentative: " Then".to_string(),
+        });
+        let (name, data) = next_event(&mut reader);
+        assert_eq!(name, "partial");
+        assert!(data.contains(r#""committed":"So we ship it.""#), "{data}");
+        stream.finish(&TranscriptionAnswer {
+            text: "So we ship it. Then we rest.".to_string(),
+            ..TranscriptionAnswer::default()
+        });
+        let (name, data) = next_event(&mut reader);
+        assert_eq!(name, "final");
+        assert!(
+            data.contains(r#""text":"So we ship it. Then we rest.""#),
+            "{data}"
+        );
+        for other in &mut others {
+            assert_eq!(next_event(other).0, "partial");
+            assert_eq!(next_event(other).0, "final");
+        }
+        // A GET after the end gets the answer at once.
+        let (_, mut late) = open_live(addr, id);
+        assert_eq!(next_event(&mut late).0, "final");
+    }
+
+    #[test]
+    fn config_refuses_any_polish_model_while_the_env_sets_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (auth, _) =
+            super::HostAuth::resolve(Some("secret".to_string()), None, None, None).unwrap();
+        let mut runtime = updater_runtime(dir.path().join("host-config.json"));
+        runtime.live.set_auth(auth);
+        runtime.polish = Arc::new(super::HostPolish::new(
+            Arc::new(crate::local_models::LocalModels::new(
+                dir.path().join("polish"),
+            )),
+            Arc::clone(&runtime.live),
+            Default::default(),
+            true,
+        ));
+        let runtime = Arc::new(runtime);
+        let addr = serve_test_host(Arc::clone(&runtime));
+        let post = |body: &str| {
+            exchange(
+                addr,
+                &format!(
+                    "POST /v1/config HTTP/1.1\r\nHost: test\r\nAuthorization: Bearer secret\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                ),
+            )
         };
+        // Even an id that does not exist answers 409, since the value is not
+        // checked while the env var decides.
+        for body in [
+            r#"{"polishModel":null}"#,
+            r#"{"polishModel":"no-such-model"}"#,
+            r#"{"voiceActivityDetection":false,"polishModel":"qwen3.5-0.8b"}"#,
+        ] {
+            let (status, answer) = post(body);
+            assert_eq!(status, 409, "{body}: {answer}");
+            assert!(answer.contains("FAIRSPOKEN_HOST_POLISH_MODEL"), "{answer}");
+        }
+        assert!(runtime.live.voice_activity_detection());
 
-        assert_eq!(
-            parse("x-fairspoken-language: de\r\n").unwrap().language,
-            "de"
+        let (status, answer) = post(r#"{"voiceActivityDetection":false}"#);
+        assert_eq!(status, 200, "{answer}");
+        assert!(
+            answer.contains(r#""voiceActivityDetection":false"#),
+            "{answer}"
         );
-        assert_eq!(
-            parse("x-multivoice-language: fr\r\n").unwrap().language,
-            "fr"
-        );
-        assert_eq!(
-            parse("x-multivoice-language: fr\r\nx-fairspoken-language: de\r\n")
-                .unwrap()
-                .language,
-            "de"
-        );
-        assert!(parse("x-fairspoken-backend: nonsense\r\n").is_err());
-        assert!(parse("x-multivoice-backend: nonsense\r\n").is_err());
-        assert_eq!(parse("").unwrap().language, "en");
+        assert!(answer.contains(r#""polishModel":null"#), "{answer}");
+        let saved = super::load_persisted_config(&runtime.config_path)
+            .unwrap()
+            .unwrap();
+        assert!(!saved.voice_activity_detection);
     }
 
     #[test]

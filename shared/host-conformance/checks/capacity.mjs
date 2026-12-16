@@ -98,7 +98,7 @@ export default [
 
         const batchFrom = sub.events.length;
         const batchTag = ctx.tag();
-        const batch = await ctx.batch(wav16(tone(1), 16000), batchTag.headers);
+        const batch = await ctx.batch(wav16(tone(1), 16000), { headers: batchTag.headers });
         expectError(batch, 429, 'batch upload while every worker is busy and the queue is full');
         const bq = await sub.waitFor((e) => e.type === 'job_queued' && e.data.source === 'batch' && mine(batchTag.client)(e), 10000, batchFrom, 'job_queued for the rejected batch upload');
         const bf = await sub.waitFor((e) => (e.type === 'job_failed' || e.type === 'job_completed') && e.data.jobId === bq.data.jobId, 10000, batchFrom, 'terminal event for the rejected batch upload');

@@ -668,6 +668,10 @@ pub struct PipelineInput {
     pub style: DictationStyleId,
     pub cleanup: CleanupSettings,
     pub vocabulary: Vec<String>,
+    /// Other terms that keep their capitals where the text writes them, such
+    /// as the speech model's hints and the vocabulary pack terms. The
+    /// dictionary stage does not write them in.
+    pub kept_terms: Vec<String>,
     pub corrections: Vec<PipelineCorrection>,
     pub snippets: Vec<PipelineSnippet>,
     pub speech_model: String,
@@ -698,7 +702,7 @@ pub fn process_dictation(raw: String, input: PipelineInput) -> PipelineOutput {
         style,
         cleanup: style.cleanup_options().restricted_by(switches),
         vocabulary: input.vocabulary,
-        kept_terms: Vec::new(),
+        kept_terms: input.kept_terms,
         corrections: input
             .corrections
             .into_iter()
@@ -734,6 +738,28 @@ pub fn process_dictation(raw: String, input: PipelineInput) -> PipelineOutput {
         edits: edits(out.edits),
         corrections_applied: out.corrections_applied as u32,
     }
+}
+
+/// Fits the edges of `text` to where it is inserted, without a model
+/// (`cursor::fit_to_cursor`). After `before` that ends mid-sentence, a capital
+/// that the cleanup added comes off the first word. Before `after` that
+/// carries on the sentence, a final period that was not spoken comes off.
+#[uniffi::export]
+pub fn fit_to_cursor(
+    raw: String,
+    text: String,
+    before: Option<String>,
+    after: Option<String>,
+) -> String {
+    bark_core::cursor::fit_to_cursor(&raw, &text, before.as_deref(), after.as_deref())
+}
+
+/// The deterministic cleanup that runs before a polish model
+/// (`transcript_cleanup::tidy`): fillers, stutters and stray capitals, and
+/// never an added word. `capitalised_terms` keep their capitals.
+#[uniffi::export]
+pub fn tidy_transcript(text: String, language: String, capitalised_terms: Vec<String>) -> String {
+    transcript_cleanup::tidy(&text, &language, &capitalised_terms)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]

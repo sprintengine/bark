@@ -1,13 +1,19 @@
-// The extension against a real transcription host built from this
-// repository, with a real speech model and real speech. It is skipped, with
-// the reason, when this machine lacks any of them:
+// The extension against a real Bark transcription host, with a real speech
+// model and real speech. `npm test` runs none of it unless it is asked to:
 //
-// - the host: target/release/transcription-host, from
-//   `cargo build --release --manifest-path src-tauri/Cargo.toml --bin transcription-host`,
-//   or the binary that BARK_HOST_BIN names;
-// - the Parakeet model, in the folder that the host reads (FAIRSPOKEN_MODEL_DIR,
-//   else ~/.local/share/fairspoken/models);
-// - macOS's `say`, which speaks the sentence that the test dictates.
+// - BARK_HOST_URL names a host that is already running, such as the Bark
+//   desktop app's own server at http://127.0.0.1:48173, or a host on the
+//   tailnet. BARK_HOST_TOKEN is its token, when it has one. The test checks
+//   that the host speaks protocol 2 and dictates a sentence to it.
+// - BARK_HOST_BIN names a `transcription-host` binary, such as
+//   target/release/transcription-host from
+//   `cargo build --release --manifest-path src-tauri/Cargo.toml --bin transcription-host`.
+//   The test starts it on a free port with a pairing password, pairs with it
+//   and dictates to it. It needs the Parakeet model in the folder that the
+//   host reads (FAIRSPOKEN_MODEL_DIR, else ~/.local/share/fairspoken/models).
+//
+// Both speak the sentence with macOS's `say`, and are skipped, with the
+// reason, when it is missing.
 
 import assert from 'node:assert/strict'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
@@ -15,26 +21,35 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
 
-import { hello } from '../extension/src/protocol'
+import { HOST_PROTOCOL, hello, transcribe } from '../extension/src/protocol'
 import { closedPort } from './fake-host'
 import { failure, success, world } from './world'
 
 const MODEL = 'parakeet-tdt-0.6b-v3'
-const repo = fileURLToPath(new URL('../../..', import.meta.url))
-const binary = process.env.BARK_HOST_BIN ?? join(repo, 'target', 'release', 'transcription-host')
-const models = process.env.FAIRSPOKEN_MODEL_DIR ?? join(homedir(), '.local', 'share', 'fairspoken', 'models')
+const SENTENCE = 'Please deploy the staging branch tomorrow morning.'
+const HEARD = /deploy the staging branch tomorrow morning/
 
-function skipReason(): string | false {
-  if (!existsSync(binary))
-    return `no host at ${binary}: build it with cargo build --release --manifest-path src-tauri/Cargo.toml --bin transcription-host`
-  if (!existsSync(join(models, MODEL))) return `no ${MODEL} model in ${models}`
-  if (spawnSync('which', ['say']).status !== 0) return "no `say` to speak the test's sentence (macOS only)"
-  return false
+const runningUrl = process.env.BARK_HOST_URL?.trim() || null
+const runningToken = process.env.BARK_HOST_TOKEN?.trim() || null
+const binary = process.env.BARK_HOST_BIN?.trim() || null
+const models = process.env.FAIRSPOKEN_MODEL_DIR ?? join(homedir(), '.local', 'share', 'fairspoken', 'models')
+const noSay =
+  spawnSync('which', ['say']).status === 0 ? false : "no `say` to speak the test's sentence (macOS only)"
+
+function runningSkip(): string | false {
+  if (!runningUrl) return 'set BARK_HOST_URL (and BARK_HOST_TOKEN) to test a running host'
+  return noSay
 }
 
-const skip = skipReason()
+function binarySkip(): string | false {
+  if (!binary) return 'set BARK_HOST_BIN to test a transcription-host binary'
+  if (!existsSync(binary)) return `no host at ${binary}`
+  if (!existsSync(join(models, MODEL))) return `no ${MODEL} model in ${models}`
+  return noSay
+}
+
+const skip = binarySkip()
 const folder = mkdtempSync(join(tmpdir(), 'bark-real-host-'))
 const children: ChildProcess[] = []
 after(() => {
@@ -54,7 +69,7 @@ function speak(sentence: string): { path: string; durationMs: number } {
 async function startHost(env: Record<string, string> = {}): Promise<number> {
   const port = await closedPort()
   const config = mkdtempSync(join(folder, 'config-'))
-  const child = spawn(binary, [], {
+  const child = spawn(binary!, [], {
     env: {
       ...process.env,
       FAIRSPOKEN_HOST_ADDR: `127.0.0.1:${port}`,
@@ -76,7 +91,37 @@ async function startHost(env: Record<string, string> = {}): Promise<number> {
   throw new Error('The transcription host did not start within 30 seconds.')
 }
 
-test('a real host pairs, transcribes spoken words and tidies them', { skip, timeout: 180_000 }, async (t) => {
+test('a running host speaks protocol 2 and transcribes spoken words', { skip: runningSkip(), timeout: 120_000 }, async (t) => {
+  const url = runningUrl!
+  const answered = await hello(url, 5_000)
+  assert.ok(answered, `no Bark host answered at ${url}`)
+  t.diagnostic(`hello: ${answered.name}, protocol ${answered.protocol}, version ${answered.serverVersion ?? 'unknown'}`)
+  assert.equal(answered.protocol, HOST_PROTOCOL)
+
+  const bark = world({ loopback: [] })
+  const view = success(await bark.use(url))
+  assert.equal(view.problem, null)
+  if (view.needs) {
+    assert.ok(runningToken, `the host at ${url} needs its token: set BARK_HOST_TOKEN`)
+    assert.equal(success(await bark.token(runningToken)).needs, null)
+  }
+
+  const file = speak(SENTENCE)
+  const audio = { path: file.path, format: 'wav', sampleRate: 16_000, channels: 1, bitsPerSample: 16, durationMs: file.durationMs }
+  const dictated = success(await bark.transcribe({ audio, language: 'en', vocabulary: ['staging'] }))
+  t.diagnostic(`transcribe answered ${JSON.stringify(dictated)}`)
+  assert.match(dictated.text.toLowerCase(), HEARD)
+
+  // The same recording straight through the protocol, to see the whole answer.
+  const token = answered.auth === 'none' ? null : runningToken
+  const answer = await transcribe(url, token, file.path, { language: 'en', vocabulary: ['staging'] }, 60_000)
+  t.diagnostic(`the host answered ${JSON.stringify(answer)}`)
+  assert.match(answer.rawText.toLowerCase(), HEARD)
+  assert.deepEqual(answer.steps.slice(0, 2), ['transcribe', 'cleanup'])
+  assert.equal(answer.text, answer.polishedText ?? answer.cleanedText)
+})
+
+test('a host binary pairs, transcribes spoken words and cleans them', { skip, timeout: 180_000 }, async (t) => {
   const port = await startHost({ FAIRSPOKEN_HOST_PAIRING_PASSWORD: 'sesame-42' })
   const bark = world({ loopback: [port] })
 
@@ -85,11 +130,11 @@ test('a real host pairs, transcribes spoken words and tidies them', { skip, time
   assert.equal(before.host?.polish, true)
   assert.equal(success(await bark.pair('sesame-42')).needs, null)
 
-  const file = speak('Please deploy the staging branch tomorrow morning.')
+  const file = speak(SENTENCE)
   const audio = { path: file.path, format: 'wav', sampleRate: 16_000, channels: 1, bitsPerSample: 16, durationMs: file.durationMs }
   const answer = success(await bark.transcribe({ audio, language: 'en', vocabulary: ['staging'] }))
   t.diagnostic(`transcribe answered ${JSON.stringify(answer)}`)
-  assert.match(answer.text.toLowerCase(), /deploy the staging branch tomorrow morning/)
+  assert.match(answer.text.toLowerCase(), HEARD)
   assert.equal(answer.cleaned, false)
 
   const polished = success(await bark.polish({ text: 'so um we ship it', before: 'Hi Sam,' }))
@@ -97,7 +142,7 @@ test('a real host pairs, transcribes spoken words and tidies them', { skip, time
   assert.doesNotMatch(polished.text, /\bum\b/)
 })
 
-test('a real host without its speech model says so', { skip, timeout: 60_000 }, async () => {
+test('a host binary without its speech model says so', { skip, timeout: 60_000 }, async () => {
   const port = await startHost({ FAIRSPOKEN_MODEL_DIR: mkdtempSync(join(folder, 'models-')) })
   const bark = world({ loopback: [port] })
   const file = speak('Hello.')

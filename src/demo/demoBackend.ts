@@ -68,8 +68,8 @@ const NOTES = HISTORY.map((item) => ({
 }));
 
 const SETTINGS: Record<string, unknown> = {
-  transcriptionLocation: "local", model: "parakeet-tdt-0.6b-v3", remoteUrl: "http://build-box.example.ts.net:48173",
-  remoteAuthToken: "", remoteTimeoutSeconds: 30, cloudAuthToken: "", language: "en", audioDevice: "",
+  transcriptionLocation: "local", model: "parakeet-tdt-0.6b-v3", remoteUrl: "http://build-box.tail1234.ts.net:48173",
+  remoteAuthToken: "", remoteTimeoutSeconds: 30, shareServer: true, language: "en", audioDevice: "",
   noiseSuppression: true, echoCancellation: true, inputGain: 2, postProcess: true,
   vocabularyHints: ["Aoife", "Declan", "Parakeet", "loadQuote"], enabledPacks: [],
   transcriptCorrections: [{ enabled: true, from: "cue four", to: "Q4", caseSensitive: false, wholePhrase: true, origin: "Manual", models: [] }],
@@ -78,20 +78,23 @@ const SETTINGS: Record<string, unknown> = {
   voiceActivityDetection: true,
   recordingShortcut: "CommandOrControl+Shift+Digit1", recordingShortcutMode: "toggle",
   transcriptStackShortcut: "Alt+Shift+KeyV", insertAtCursor: true, accessibilityInsert: false, fnPushToTalk: false,
-  polishEnabled: false, polishProvider: "local", polishModel: "", polishTones: {}, polishLocalModelPath: "",
+  polishEnabled: false, polishModel: "", polishTones: {}, polishLocalModelPath: "",
   polishLocalModelPrompt: "tagged", polishLocalAdapters: [], contextAwareness: false, learnedVocabularyHints: [],
   learnFromEdits: true, trainingCapture: false, trainingKeepDays: 30, formatAiDetection: false, superMode: "off",
-  superModeModel: "large-v3-turbo", modelLinks: {},
+  modelLinks: {},
 };
+
+// This computer's server, as get_server_status reports it.
+const SERVER = { url: "http://127.0.0.1:48173", token: "demo-token-0123456789abcdef", sharing: true, pairingEnabled: false };
 
 const week = Array.from({ length: 7 }, (_, i) => ({
   dayLabel: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][i], words: [1820, 2210, 1540, 2400, 1980, 620, 1217][i], isToday: i === 6,
 }));
 
 const USAGE = params.has("empty")
-  ? { hasData: false, totalWords: 0, totalDictations: 0, totalRecordingSeconds: 0, timeSavedSeconds: 0, typingWpm: 40, speakingWpm: 0, moneySavedUsd: 0, cloudRateUsdPerMinute: 0.006, currentStreak: 0, bestStreak: 0, thisWeekWords: 0, lastWeekWords: 0, week: [], months: [], unallocatedWords: 0 }
+  ? { hasData: false, totalWords: 0, totalDictations: 0, totalRecordingSeconds: 0, timeSavedSeconds: 0, typingWpm: 40, speakingWpm: 0, moneySavedUsd: 0, currentStreak: 0, bestStreak: 0, thisWeekWords: 0, lastWeekWords: 0, week: [], months: [], unallocatedWords: 0 }
   : { hasData: true, totalWords: 48210, totalDictations: 1140, totalRecordingSeconds: 20100, timeSavedSeconds: 52200, typingWpm: 40, speakingWpm: 144,
-      moneySavedUsd: 2.01, cloudRateUsdPerMinute: 0.006, currentStreak: 6, bestStreak: 14, thisWeekWords: 11787, lastWeekWords: 10950,
+      moneySavedUsd: 2.01, currentStreak: 6, bestStreak: 14, thisWeekWords: 11787, lastWeekWords: 10950,
       week, months: [], unallocatedWords: 0, zeroEditRate7d: 0.86, zeroEditRate30d: 0.82 };
 
 const SPEECH = ["parakeet-tdt-0.6b-v3", "parakeet-tdt-0.6b-v2", "parakeet-ultra", "large-v3-turbo", "small", "base", "tiny"]
@@ -110,7 +113,13 @@ function respond(cmd: string, args: Record<string, unknown> | undefined): unknow
     }
     case "get_usage_stats": return USAGE;
     case "get_dictation_models": return SPEECH;
-    case "get_cloud_available": return false;
+    case "get_server_status": return { ...SERVER, sharing: SETTINGS.shareServer !== false };
+    case "set_server_pairing_password": {
+      const password = typeof args?.password === "string" ? args.password : "";
+      if (password && (password.length < 6 || password.length > 128)) throw "The pairing password must be 6 to 128 characters long.";
+      SERVER.pairingEnabled = password !== "";
+      return { ...SERVER, sharing: SETTINGS.shareServer !== false };
+    }
     case "get_app_status": return { state: "idle", message: "Ready" };
     case "get_local_model_catalog": return { polish: [], download: null, metadataError: null };
     case "get_transcription_model_status": return { model: SETTINGS.model, state: "ready", cached: true, ready: true, message: "" };

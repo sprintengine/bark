@@ -1,8 +1,8 @@
 // POST /v1/config: echo, validation (all-or-nothing) and applying a change.
 
-import { check, describe, eq, expectError } from '../lib/assert.mjs';
+import { check, describe, eq, expectError, skip } from '../lib/assert.mjs';
 
-const ECHO_KEYS = ['maxActiveStreams', 'maxRecordingSeconds', 'useGpu', 'model', 'workerModels', 'pairingEnabled'];
+const ECHO_KEYS = ['maxActiveStreams', 'maxRecordingSeconds', 'useGpu', 'model', 'workerModels', 'pairingEnabled', 'voiceActivityDetection', 'polishModel'];
 
 function configOf(stats) {
   return {
@@ -12,6 +12,8 @@ function configOf(stats) {
     model: stats.model,
     workerModels: stats.workers.map((w) => w.assignedModel),
     pairingEnabled: stats.pairingEnabled,
+    voiceActivityDetection: stats.voiceActivityDetection,
+    polishModel: stats.polishModel,
   };
 }
 
@@ -30,7 +32,7 @@ const otherSeconds = (n) => (n === 300 ? 301 : 300);
 export default [
   {
     name: 'config.echo',
-    description: 'POST /v1/config {} answers 200 with exactly {maxActiveStreams, maxRecordingSeconds, useGpu, model, workerModels, pairingEnabled} matching /v1/stats',
+    description: 'POST /v1/config {} answers 200 with exactly {maxActiveStreams, maxRecordingSeconds, useGpu, model, workerModels, pairingEnabled, voiceActivityDetection, polishModel} matching /v1/stats',
     async run(ctx) {
       const res = await ctx.postConfig({});
       check(res.status === 200, `POST /v1/config {}: ${describe(res)}`);
@@ -61,6 +63,7 @@ export default [
         { ...valid, model: 'no-such-model' },
         { ...valid, workerModels: wrongLength },
         { ...valid, bogusField: 1 },
+        { ...valid, voiceActivityDetection: 'on' },
       ]) {
         await expectRejected(ctx, body, `POST /v1/config ${JSON.stringify(body)}`);
       }
@@ -110,6 +113,8 @@ export default [
       await expectRejected(ctx, '', 'POST /v1/config with an empty body');
       await expectRejected(ctx, { maxActiveStreams: '4' }, 'POST /v1/config {"maxActiveStreams":"4"}');
       await expectRejected(ctx, { useGpu: 'yes' }, 'POST /v1/config {"useGpu":"yes"}');
+      await expectRejected(ctx, { voiceActivityDetection: 1 }, 'POST /v1/config {"voiceActivityDetection":1}');
+      await expectRejected(ctx, { polishModel: 7 }, 'POST /v1/config {"polishModel":7}');
       await expectRejected(ctx, [], 'POST /v1/config []');
     },
   },
@@ -132,6 +137,50 @@ export default [
       const restored = await ctx.setConfig({ maxActiveStreams: before.maxActiveStreams, maxRecordingSeconds: before.maxRecordingSeconds, useGpu: before.useGpu, workerModels: ids });
       eq(restored, configOf(before), 'echo after reverting');
       eq(configOf(await ctx.stats()), configOf(before), '/v1/stats after reverting');
+    },
+  },
+  {
+    name: 'config.voice-activity-detection',
+    description: 'voiceActivityDetection turned off and on again round-trips through POST /v1/config and /v1/stats',
+    async run(ctx) {
+      const before = await ctx.stats();
+      const original = before.voiceActivityDetection;
+      check(typeof original === 'boolean', `/v1/stats voiceActivityDetection should be a boolean, got ${JSON.stringify(original)}`);
+      try {
+        for (const value of [!original, original]) {
+          const echo = await ctx.setConfig({ voiceActivityDetection: value });
+          eq(echo.voiceActivityDetection, value, `echo of {"voiceActivityDetection": ${value}}`);
+          eq((await ctx.stats()).voiceActivityDetection, value, `/v1/stats voiceActivityDetection after setting ${value}`);
+          eq(configOf(await ctx.stats()), { ...configOf(before), voiceActivityDetection: value }, `the rest of the configuration after setting voiceActivityDetection ${value}`);
+        }
+      } finally {
+        await ctx.cleanup('restore voiceActivityDetection', () => ctx.setConfig({ voiceActivityDetection: original }));
+      }
+      ctx.assertCleanedUp();
+    },
+  },
+  {
+    name: 'config.polish-model',
+    description: 'polishModel null is accepted and shows in /v1/stats, an unknown polish model id answers 400 and changes nothing, and the original model is put back',
+    async run(ctx) {
+      const before = await ctx.stats();
+      const original = before.polishModel;
+      const probe = await ctx.postConfig({ polishModel: original });
+      if (probe.status === 409) {
+        expectError(probe, 409, 'POST /v1/config polishModel');
+        skip('FAIRSPOKEN_HOST_POLISH_MODEL sets the polish model on this host, so polishModel answers 409');
+      }
+      check(probe.status === 200, `POST /v1/config {"polishModel": ${JSON.stringify(original)}} (the current value): ${describe(probe)}`);
+      await expectRejected(ctx, { polishModel: 'no-such-polish-model' }, 'POST /v1/config {"polishModel":"no-such-polish-model"}');
+      try {
+        const echo = await ctx.setConfig({ polishModel: null });
+        eq(echo.polishModel, null, 'echo of {"polishModel": null}');
+        eq(configOf(await ctx.stats()), { ...configOf(before), polishModel: null }, '/v1/stats after {"polishModel": null}');
+      } finally {
+        await ctx.cleanup('restore polishModel', () => ctx.setConfig({ polishModel: original }));
+      }
+      ctx.assertCleanedUp();
+      eq((await ctx.stats()).polishModel, original, '/v1/stats polishModel after restoring it');
     },
   },
 ];

@@ -48,19 +48,14 @@ static VAD_DOWNLOAD: std::sync::Mutex<Option<std::time::Instant>> = std::sync::M
 
 /// The set of speech-to-text models the app can run. Parakeet is the default
 /// model. Default builds include Whisper too; `--no-default-features` excludes it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SttModel {
+    #[default]
     Parakeet,
     ParakeetV2,
     ParakeetUltra,
     #[cfg(feature = "whisper")]
     Whisper(WhisperModel),
-}
-
-impl Default for SttModel {
-    fn default() -> Self {
-        Self::Parakeet
-    }
 }
 
 impl SttModel {

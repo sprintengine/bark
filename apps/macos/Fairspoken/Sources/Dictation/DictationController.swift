@@ -5,13 +5,16 @@ import Observation
 import OSLog
 import Synchronization
 
-/// The dictation state machine: hotkey/button → capture → (gate) → transcribe → post-process
-/// → deliver (paste into the frontmost app, or show in our own window) → history
-/// (→ kept for post-training, when that is on).
+/// The dictation state machine. A shortcut or a button starts a recording, which is streamed as
+/// it is captured to the chosen server: this Mac's own (`ThisMacServer`) or a host on the
+/// network. The server makes the text, with the person's settings and the destination sent in
+/// its request frames. At release the answer is pasted into the app in front (or shown in Bark's
+/// own window), kept in history, and kept for post-training when that is on.
 ///
-/// The recording is written to disk as it is captured and deleted only once its transcript is
-/// delivered (`PendingDictations`). If the host fails, the whole recording is sent again, then
-/// transcribed on this Mac; if that fails too it is kept, to be retried later.
+/// The recording is written to disk as it is captured and deleted only once its text is
+/// delivered (`PendingDictations`). If the chosen server fails, the whole recording is sent to
+/// it again. When the chosen server is a host on the network, this Mac's own server then tries.
+/// If that fails too, the recording is kept to retry later.
 @Observable
 final class DictationController {
     typealias Trigger = DictationTrigger
@@ -109,13 +112,13 @@ final class DictationController {
             onPhaseChange?(phase)
         }
     }
-    /// The words so far while listening (local transcription with "Show text while speaking").
+    /// The words so far while listening, from the server's live text ("Show text while speaking").
     private(set) var liveText = ""
     /// Latest transcript produced while our own window was frontmost ("Try dictation").
     private(set) var lastInAppResult: Result?
     /// The history entry of the last dictation shown in Bark's own window.
     private(set) var lastInAppHistoryID: String?
-    /// What `.transcribing` is doing when it isn't the first attempt ("Retrying the host (1 of 2)").
+    /// What `.transcribing` is doing when it isn't the first attempt ("Trying again (1 of 2)").
     private(set) var transcribingNote: String?
 
     // MARK: Style of the current dictation (the pill's menu)
@@ -143,7 +146,7 @@ final class DictationController {
     @ObservationIgnored let capture = AudioCapture()
     /// Which dictation is current, its stage, and its session while it is listening. A late
     /// finish from an earlier dictation checks its id here and changes nothing.
-    @ObservationIgnored private var lifecycle = DictationLifecycle<any TranscriptionSession>()
+    @ObservationIgnored private var lifecycle = DictationLifecycle<HostStreamSession>()
     /// The current dictation's transcription, and its id (cancelled by Escape or the deadline).
     @ObservationIgnored private var transcription: (id: Int, pendingID: String, task: Task<Void, Never>)?
     /// Gives up on a dictation that has been transcribing too long (`transcribingDeadline`).
@@ -172,8 +175,24 @@ final class DictationController {
     /// What started the current recording (a held key's release ends only its own recording).
     @ObservationIgnored private(set) var trigger: Trigger = .button
     @ObservationIgnored private var targetApp: NSRunningApplication?
-    @ObservationIgnored private var placement: ComputePlacement = .neuralEngine
-    @ObservationIgnored private var liveGeneration = 0
+    /// The server that the current recording streams to.
+    @ObservationIgnored private var server: TranscriptionServer?
+    /// The current recording's stream, while it is listening: the destination and the style are
+    /// sent on it as they become known.
+    @ObservationIgnored private var stream: (id: Int, session: HostStreamSession)?
+    /// Reads the server's live text for the current dictation.
+    @ObservationIgnored private var liveTask: Task<Void, Never>?
+    /// Called with each new live text that the pill shows (the `--dictate-file` check logs it).
+    @ObservationIgnored var onLiveText: ((String) -> Void)?
+    /// The text around the cursor for the current recording.
+    @ObservationIgnored private var cursorRead = CursorRead()
+    #if DEBUG
+    /// Called with each dictation's text and where it went (the `--dictate-file` check).
+    @ObservationIgnored var onDelivered: ((String, Delivery) -> Void)?
+    /// `--dictate-file` without `--paste`: the text is handed here instead of being pasted or
+    /// copied, so nothing reaches the app in front or the clipboard.
+    @ObservationIgnored var debugDeliver: ((String) -> Void)?
+    #endif
     /// The recording being captured, and the writer putting it on disk.
     @ObservationIgnored private var kept: (item: PendingDictation, writer: PendingAudioWriter?)?
     /// The voice activity model when it is ready (Silero VAD); nil otherwise.
@@ -187,6 +206,8 @@ final class DictationController {
     private let history: HistoryStore
     private let permissions: Permissions
     private let pending: PendingDictations
+    /// This Mac's own server, when it is running.
+    @ObservationIgnored var thisMac: () -> TranscriptionServer? = { nil }
     @ObservationIgnored var hotkeys: HotkeyController?
     /// Learns from the user fixing a dictation in place (`learnFromEdits`).
     @ObservationIgnored var editWatcher: EditWatcher?
@@ -279,7 +300,7 @@ final class DictationController {
         editWatcher?.flush()
         onWillStart?()
         permissions.refresh()
-        switch permissions.microphone {
+        switch capture.feedsFromFile ? .granted : permissions.microphone {
         case .granted: break
         case .notDetermined:
             permissions.request(.microphone)
@@ -291,39 +312,37 @@ final class DictationController {
         }
 
         let s = settings.settings
-        let hints = VocabularyPacks.hints(userTerms: s.vocabularyHints, enabledPacks: s.enabledPacks)
-        let options = TranscriptionRequestOptions(language: s.language, vocabularyHints: hints)
-        let tracker = makeVoiceActivity(s)
-        let newSession: any TranscriptionSession
-        if s.transcriptionLocation == .remoteHost {
-            do {
-                let base = try RemoteURLPolicy.validateBaseURL(s.remoteUrl)
-                newSession = RemoteStreamSession(
-                    baseURL: base,
-                    options: .init(token: settings.remoteToken, model: s.model, language: s.language, vocabularyHints: hints),
-                    timeoutSeconds: s.remoteTimeoutSeconds)
-                placement = .remoteHost
-            } catch {
-                fail(error.localizedDescription)
-                return
-            }
-        } else {
-            if !models.engineState.isReady && !models.engineState.isBusy { models.use(s.model) }
-            newSession = s.showTextWhileSpeaking ? liveSession(options: options, voiceActivity: tracker)
-                : LocalBatchSession(engine: models.engine, options: options)
-            placement = .neuralEngine
+        let chosen: TranscriptionServer
+        do {
+            chosen = try ServerRouting.chosen(settings: s, remoteToken: settings.remoteToken, thisMac: thisMac())
+        } catch {
+            fail(error.localizedDescription)
+            return
         }
+        // This Mac's server loads the model if nothing has asked it to yet.
+        if chosen.isThisMac, !models.engineState.isReady, !models.engineState.isBusy { models.use(s.model) }
 
         let front = NSWorkspace.shared.frontmostApplication
         targetApp = front?.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : front
         startedInWindow = targetApp == nil ? NSApp.keyWindow?.identifier : nil
+        let measuring = targetApp == nil && startedInWindow == Self.measuredWindow && measure != nil
+        let tracker = makeVoiceActivity(s)
         voiceActivity = tracker
-        if targetApp == nil, startedInWindow == Self.measuredWindow, let measure {
-            startMeasured(session: newSession, settings: s, trigger: trigger, handler: measure)
+        if !measuring { beginDestination(for: targetApp) }
+        let liveID = s.showTextWhileSpeaking ? TranscriptionRequest.newLiveID() : nil
+        // What is known at once: the app and the style that its rule gives. The field and the
+        // website follow in a later frame (`destinationArrived`).
+        let resolution = measuring ? StyleResolution(style: .verbatim, reason: "Speed test", source: .dictation)
+            : currentStyle ?? s.styleRules.resolve(DictationDestination(bundleID: nil, appName: nil))
+        let request = TranscriptionRequest.dictation(settings: s, resolution: resolution, destination: measuring ? nil : destination,
+                                                     liveID: liveID)
+        let newSession = HostStreamSession(server: chosen, request: request, timeoutSeconds: answerTimeout(for: chosen, settings: s))
+        server = chosen
+        if measuring, let measure {
+            startMeasured(session: newSession, settings: s, trigger: trigger, liveID: liveID, handler: measure)
             return
         }
         editWatcher?.prime(targetApp)
-        beginDestination(for: targetApp)
         let now = Date()
         let item = PendingDictation(id: "dictation-\(Int64(now.timeIntervalSince1970 * 1000))", createdAt: now,
                                     appName: targetApp?.localizedName, appBundleId: targetApp?.bundleIdentifier)
@@ -341,6 +360,9 @@ final class DictationController {
             return
         }
         let id = lifecycle.begin(trigger, session: newSession)
+        stream = (id, newSession)
+        if let liveID { startLiveText(chosen, liveID: liveID, for: id) }
+        readCursorContext(of: targetApp, into: newSession)
         kept = (item, writer)
         copyOnly = nil
         self.trigger = trigger
@@ -402,6 +424,7 @@ final class DictationController {
         deadline?.cancel()
         if capture.isRunning { capture.stop() }
         session?.cancel()
+        endStream()
         voiceActivity = nil
         // Still listening: the recording is thrown away. Once transcribing it is on disk already.
         if let kept { pending.drop(kept.item.id, writer: kept.writer) }
@@ -446,12 +469,14 @@ final class DictationController {
         switch RecordingGate.evaluate(stats, speech: activity) {
         case .tooShort:
             session.cancel()
+            endStream()
             lifecycle.finish(id)
             pending.drop(kept.item.id, writer: kept.writer)
             fail("Too short — hold the shortcut while you speak", quiet: true)
             return
         case .silent:
             session.cancel()
+            endStream()
             lifecycle.finish(id)
             pending.drop(kept.item.id, writer: kept.writer)
             fail("No speech detected")
@@ -463,23 +488,31 @@ final class DictationController {
         pending.keep(kept.item, writer: kept.writer, samples: samples, durationSeconds: stats.durationSeconds)
         phase = .transcribing
         transcribingNote = nil
+        stream = nil
         let item = kept.item
         let target = targetApp
-        let placement = self.placement
+        let hasTarget = target != nil
         // The style as it stands at release: the destination read at the start, and any choice
         // made in the pill while recording.
         let style = StyleChoice(probe: destinationProbe, override: styleOverride,
                                 isNote: target == nil && startedInWindow == Self.dashboardWindow)
+        let basic = DictationDestination(bundleID: item.appBundleId, appName: item.appName)
+        let cursor = cursorRead
         // The field the dictation goes into, read while the speech is transcribed.
         let fieldRead = editWatcher?.prepare(for: target)
-        // After the live attempt: the whole recording to the host again, then this Mac.
-        let routes = placement == .remoteHost ? pending.routes(for: s) : TranscriptionRoutes()
+        // The whole request as the server has it at the end, for sending the recording again.
+        let sent = RequestBox(TranscriptionRequest.dictation(settings: s, resolution: style.resolve(basic, rules: s.styleRules),
+                                                             destination: hasTarget ? basic : nil))
+        let chosen = session.server
+        let routes = pending.routes(chosen: chosen, fallback: ServerRouting.fallback(for: chosen, thisMac: thisMac()),
+                                    request: { sent.value })
         let recovery = pending.recovery
         // Set once the live attempt has failed: the transcript then comes from a retry, later.
         let retried = RetryFlag()
+        let thisMacChosen = chosen.isThisMac
         let progress: @Sendable (DictationRecovery.Progress) -> Void = { [weak self] progress in
             retried.set()
-            Task { @MainActor [weak self] in self?.show(progress, for: id) }
+            Task { @MainActor [weak self] in self?.show(progress, for: id, thisMacChosen: thisMacChosen) }
         }
         let deliver: @Sendable (TranscriptionOutput) async -> Bool = { [weak self] output in
             // A retry lands many seconds later, when the field read at release may be out of date.
@@ -487,16 +520,17 @@ final class DictationController {
                                  durationSeconds: stats.durationSeconds, released: released,
                                  retried: retried.isSet, fieldRead: retried.isSet ? nil : fieldRead) ?? false
         }
-        // This Mac decodes only the speech and the pads around it. Everything is kept on disk and
-        // for post-training, and a host trims what it was streamed itself.
-        let decodeSamples = placement == .neuralEngine ? Self.trimmed(samples, activity, id: id) : samples
-        let live: @Sendable () async throws -> TranscriptionOutput = { [weak self] in
+        let live: @Sendable () async throws -> TranscriptionOutput = {
             do {
-                if placement == .neuralEngine { try await self?.waitForEngine() }
-                return Self.withoutPhantom(try await session.finish(allSamples: decodeSamples), audio: decodeSamples, id: id)
+                // The last frame: where the text goes, its style, and the text around the cursor.
+                let destination = await style.destination(fallback: basic)
+                let resolution = style.resolve(destination, rules: s.styleRules)
+                let context = cursor.value
+                let final = TranscriptionRequest.destination(resolution: resolution, destination: hasTarget ? destination : nil,
+                                                             settings: s, context: context)
+                sent.set(final.merged(over: sent.value))
+                return try await session.finish(final: final)
             } catch {
-                // The engine never became ready, or the dictation was cancelled: stop the
-                // session's live decoding too.
                 session.cancel()
                 throw error
             }
@@ -536,8 +570,8 @@ final class DictationController {
     private func startDeadline(_ id: Int, recordingSeconds: Double) {
         let s = settings.settings
         let limit = DictationLifecycle<any TranscriptionSession>.transcribingDeadline(
-            recordingSeconds: recordingSeconds, engineReady: models.engineState.isReady,
-            remoteTimeoutSeconds: placement == .remoteHost ? s.remoteTimeoutSeconds : nil)
+            recordingSeconds: recordingSeconds, engineReady: !(server?.isThisMac ?? true) || models.engineState.isReady,
+            remoteTimeoutSeconds: s.remoteTimeoutSeconds)
         deadline?.cancel()
         deadline = Task { [weak self] in
             // Time asleep doesn't count: a dictation the Mac slept through isn't late.
@@ -579,6 +613,8 @@ final class DictationController {
     /// Dictation `id`, which has just been finished in `lifecycle`, lets go of what it held.
     private func endTranscribing(_ id: Int) {
         if transcription?.id == id { transcription = nil }
+        liveTask?.cancel()
+        liveTask = nil
         deadline?.cancel()
         deadline = nil
         transcribingNote = nil
@@ -586,9 +622,9 @@ final class DictationController {
 
     // MARK: Measured recordings (the speed test)
 
-    /// The same capture and session as a dictation, with nothing kept: no file to retry from, no
+    /// The same capture and stream as a dictation, with nothing kept: no file to retry from, no
     /// target app, no edit watching.
-    private func startMeasured(session newSession: any TranscriptionSession, settings s: AppSettings, trigger: Trigger,
+    private func startMeasured(session newSession: HostStreamSession, settings s: AppSettings, trigger: Trigger, liveID: String?,
                                handler: @escaping (MeasuredOutcome) -> Void) {
         do {
             try capture.start(deviceName: s.audioDevice, maxSeconds: s.maxRecordingSeconds) { [newSession, tracker = voiceActivity] chunk in
@@ -602,6 +638,7 @@ final class DictationController {
             return
         }
         let id = lifecycle.begin(trigger, session: newSession)
+        if let liveID { startLiveText(newSession.server, liveID: liveID, for: id) }
         kept = nil
         measuredHandler = handler
         isMeasuring = true
@@ -612,8 +649,9 @@ final class DictationController {
         startWatchdog(id, limit: s.maxRecordingSeconds)
     }
 
-    /// Ends a measured recording: the same gate and transcription as a dictation, then the
-    /// transcript goes to the handler and nowhere else. No retries: a failure is reported.
+    /// Ends a measured recording: the same gate and server as a dictation, then the words that
+    /// the speech model heard go to the handler and nowhere else. No retries: a failure is
+    /// reported.
     private func stopMeasured() {
         guard let handler = measuredHandler, case let (id, session)? = lifecycle.endListening() else { return }
         watchdog?.cancel()
@@ -631,6 +669,7 @@ final class DictationController {
         let verdict = RecordingGate.evaluate(stats, speech: activity)
         guard verdict == .accept else {
             session.cancel()
+            endStream()
             lifecycle.finish(id)
             measuredHandler = nil
             isMeasuring = false
@@ -640,16 +679,11 @@ final class DictationController {
         }
         phase = .transcribing
         transcribingNote = nil
-        let placement = self.placement
         let run = measuredRun
         measuredTask = Task { [weak self] in
             let result: Swift.Result<TranscriptionOutput, Error>
             do {
-                if placement == .neuralEngine { try await self?.waitForEngine() }
-                // Cancelled while the model loaded: never start decoding.
-                guard !Task.isCancelled, self?.measuredRun == run else { return }
-                let decoded = placement == .neuralEngine ? Self.trimmed(samples, activity, id: id) : samples
-                result = .success(Self.withoutPhantom(try await session.finish(allSamples: decoded), audio: decoded, id: id))
+                result = .success(try await session.finish(final: nil))
             } catch {
                 session.cancel()
                 result = .failure(error)
@@ -664,8 +698,10 @@ final class DictationController {
             switch result {
             case .success(let output):
                 let ms = Int((ContinuousClock.now - released) / .milliseconds(1))
-                handler(.captured(Measured(text: output.text, recordingSeconds: stats.durationSeconds, transcribeMs: ms,
+                handler(.captured(Measured(text: output.answer.rawText, recordingSeconds: stats.durationSeconds, transcribeMs: ms,
                                            model: output.model, placement: output.placement)))
+            case .failure(RemoteTranscriptionError.noSpeech):
+                handler(.failed("No speech was heard. Check the microphone."))
             case .failure(let error):
                 handler(.failed(error.localizedDescription))
             }
@@ -673,8 +709,8 @@ final class DictationController {
         startDeadline(id, recordingSeconds: stats.durationSeconds)
     }
 
-    /// The transcript is in: post-process, deliver, record in history (and for post-training),
-    /// show the result. False when post-processing left no words, so nothing was delivered.
+    /// The server's answer is in: deliver it, record it in history (and for post-training), and
+    /// show the result. False when the answer has no words, so nothing was delivered.
     private func complete(_ output: TranscriptionOutput, id: Int, item: PendingDictation, target: NSRunningApplication?,
                           style: StyleChoice, samples: [Float], settings s: AppSettings, durationSeconds: Double,
                           released: ContinuousClock.Instant, retried: Bool,
@@ -687,17 +723,15 @@ final class DictationController {
             return false
         }
         transcribingNote = nil
+        let answer = output.answer
         let destination = await style.destination(fallback: DictationDestination(bundleID: item.appBundleId, appName: item.appName))
         let resolution = style.resolve(destination, rules: s.styleRules)
-        let cleanupStarted = ContinuousClock.now
-        let destinationMs = Int((cleanupStarted - transcribed) / .milliseconds(1))
-        let processed = DictationPipeline.process(output.text, context: PostProcessContext(settings: s, appBundleID: item.appBundleId,
-                                                                                            resolution: resolution))
-        let cleanupMs = Int((ContinuousClock.now - cleanupStarted) / .milliseconds(1))
-        let text = processed.plainText
-        guard !text.isEmpty else { return false }
+        let destinationMs = Int((ContinuousClock.now - transcribed) / .milliseconds(1))
+        let text = answer.text
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        let html = resolution.allowsRichText ? answer.html : nil
         guard lifecycle.isTranscribing(id), !Task.isCancelled else {
-            Self.log.notice("Dictation \(id) was ended while its transcript was tidied; dropped")
+            Self.log.notice("Dictation \(id) was ended while its destination was read; dropped")
             return false
         }
         let pasteStarted = ContinuousClock.now
@@ -709,7 +743,7 @@ final class DictationController {
             if let copyOnly = self.copyOnly, copyOnly.id == id { return .copyOnly(copyOnly.reason) }
             return .deliver
         }
-        guard let delivery = await deliver(text, html: processed.html, settings: s, target: target, retried: retried,
+        guard let delivery = await deliver(text, html: html, settings: s, target: target, retried: retried,
                                            copyOnly: copyOnly?.id == id ? copyOnly?.reason : nil, commit: commit) else {
             Self.log.notice("Dictation \(id) was cancelled before it was pasted; nothing was pasted")
             return false
@@ -719,26 +753,25 @@ final class DictationController {
         let transcribeMs = Int((transcribed - released) / .milliseconds(1))
         let pasteMs = Int((delivered - pasteStarted) / .milliseconds(1))
         let now = Date()
-        var entry = TranscriptHistoryItem(
-            id: "transcript-\(Int64(now.timeIntervalSince1970 * 1000))",
-            createdAt: Int64(now.timeIntervalSince1970 * 1000), text: text, backend: output.backend,
-            location: output.placement == .remoteHost ? "remote-host" : "local", durationSeconds: durationSeconds,
-            timings: DictationTimings(transcribeMs: transcribeMs, speechModelMs: output.modelMs, totalMs: total),
-            model: output.model, appName: item.appName, appBundleId: item.appBundleId, rawText: output.text,
-            cleanupEdits: processed.edits, style: resolution.style.rawValue, styleReason: resolution.reason,
-            destinationHost: destination.host, cleanupMs: cleanupMs, destinationMs: destinationMs, pasteMs: pasteMs)
+        var entry = TranscriptHistoryItem(output, id: "transcript-\(Int64(now.timeIntervalSince1970 * 1000))",
+                                          createdAt: Int64(now.timeIntervalSince1970 * 1000), durationSeconds: durationSeconds,
+                                          appName: item.appName, appBundleId: item.appBundleId, style: resolution,
+                                          roundTripMs: transcribeMs, totalMs: total)
+        entry.destinationHost = destination.host
+        entry.destinationMs = destinationMs
+        entry.pasteMs = pasteMs
         // Dictated into Home's composer: a note.
         if delivery == .shownInApp, shownInAppIsNote() { entry.isNote = true }
         // A paste was tried and nothing could take it (not a copy-only choice in Settings).
         if case .copied = delivery, s.insertAtCursor { entry.clipboardOnly = true }
         // The recording already on disk moves to the post-training folder; nothing is written twice.
-        let captureID = pending.keepForTraining(item.id, samples: samples, rawText: output.text, finalText: text, model: output.model,
+        let captureID = pending.keepForTraining(item.id, samples: samples, rawText: answer.rawText, finalText: text, model: output.model,
                                                 appBundleID: item.appBundleId)
         entry.recordingID = captureID
         history.add(entry)
         if entry.isNote == true { lastInAppHistoryID = entry.id }
         if case .pasted = delivery, let fieldRead, let editWatcher {
-            let dictation = EditWatcher.Dictation(inserted: text, raw: output.text, speechModel: s.speechModelID, captureID: captureID)
+            let dictation = EditWatcher.Dictation(inserted: text, raw: answer.rawText, speechModel: s.speechModelID, captureID: captureID)
             // Apart, so a read still running never holds up the result.
             Task { editWatcher.arm(await fieldRead.value, insertedAfter: pasteStarted, dictation: dictation) }
         }
@@ -753,7 +786,10 @@ final class DictationController {
         }
         endTranscribing(id)
         phase = .done(result)
-        Self.log.notice("Dictation \(durationSeconds, format: .fixed(precision: 1)) s → \(total) ms (model \(output.modelMs) ms)")
+        Self.log.notice("Dictation \(durationSeconds, format: .fixed(precision: 1)) s → \(total) ms (model \(answer.timings.transcribeMs) ms, \(output.placement == .remoteHost ? "host" : "this Mac", privacy: .public))")
+        #if DEBUG
+        onDelivered?(text, delivery)
+        #endif
         // "It's on the clipboard, press ⌘V" needs time to read; "Inserted" does not.
         if case .copied = delivery {
             scheduleReset(after: .seconds(4))
@@ -763,11 +799,13 @@ final class DictationController {
         return true
     }
 
-    private func show(_ progress: DictationRecovery.Progress, for id: Int) {
+    private func show(_ progress: DictationRecovery.Progress, for id: Int, thisMacChosen: Bool) {
         guard lifecycle.isTranscribing(id), phase == .transcribing else { return }
         switch progress {
-        case .retrying(let attempt, let count): transcribingNote = "Retrying the host (\(attempt) of \(count))"
-        case .transcribingOnThisMac: transcribingNote = "Transcribing on this Mac"
+        case .retrying(let attempt, let count):
+            transcribingNote = thisMacChosen ? "Trying again (\(attempt) of \(count))" : "Retrying the host (\(attempt) of \(count))"
+        case .transcribingOnThisMac:
+            transcribingNote = "Transcribing on this Mac"
         }
     }
 
@@ -834,44 +872,71 @@ final class DictationController {
         return voiceActivity?.finish()
     }
 
-    /// The recording without the silence before and after the speech (`VoiceActivity`), or all
-    /// of it without voice activity.
-    private static func trimmed(_ samples: [Float], _ activity: VoiceActivity?, id: Int) -> [Float] {
-        guard let activity else { return samples }
-        let kept = activity.trimmed(samples)
-        if kept.count < samples.count {
-            let cut = Double(samples.count - kept.count) / AudioCapture.sampleRate
-            log.info("Dictation \(id): trimmed \(cut, format: .fixed(precision: 2)) s of silence before decoding")
-        }
-        return Array(kept)
+    /// How long to wait for the answer after release. This Mac's server may still be loading the
+    /// model, which takes longer the first time.
+    private func answerTimeout(for server: TranscriptionServer, settings s: AppSettings) -> Int {
+        server.isThisMac && !models.engineState.isReady ? s.remoteTimeoutSeconds + 180 : s.remoteTimeoutSeconds
     }
 
-    /// No text when the whole transcript is what noise decodes to: a lone filler ("Uh."), or a
-    /// stock phrase ("Thank you.") from audio with too little voiced sound to hold it
-    /// (`PhantomChunk`). The dictation is then "Nothing heard".
-    private nonisolated static func withoutPhantom(_ output: TranscriptionOutput, audio: [Float], id: Int) -> TranscriptionOutput {
-        guard PhantomChunk.isPhantom(output.text, audio: audio[...]) else { return output }
-        voiceActivityLog.info("Dictation \(id): the transcript was made up from noise, so nothing was heard")
-        var empty = output
-        empty.text = ""
-        return empty
-    }
-
-    private func liveSession(options: TranscriptionRequestOptions, voiceActivity: VoiceActivityTracker?) -> any TranscriptionSession {
-        liveGeneration += 1
-        let generation = liveGeneration
-        return LiveTranscriptionSession(engine: models.engine, options: options, voiceActivity: voiceActivity) { [weak self] text in
-            Task { @MainActor in
-                guard let self, self.liveGeneration == generation, self.phase.isActive else { return }
+    /// Shows the server's live text for dictation `id` in the pill until it ends.
+    private func startLiveText(_ server: TranscriptionServer, liveID: String, for id: Int) {
+        liveTask?.cancel()
+        liveTask = Task {
+            await LiveTextReader.read(server: server, liveID: liveID) { [weak self] event in
+                guard let self, let text = event.text, self.lifecycle.id == id, self.phase.isActive, text != self.liveText else { return }
                 self.liveText = text
+                self.onLiveText?(text)
             }
         }
+    }
+
+    /// The current recording's stream and live text are over.
+    private func endStream() {
+        stream = nil
+        liveTask?.cancel()
+        liveTask = nil
+    }
+
+    /// The text either side of the cursor in the field that the dictation goes into, read once
+    /// as the recording starts and sent to the server. The person is speaking, not typing, so it
+    /// doesn't change before the text is inserted. Never read in a password manager, a terminal
+    /// or a secure field, nor without Accessibility.
+    private func readCursorContext(of app: NSRunningApplication?, into session: HostStreamSession) {
+        let read = CursorRead()
+        cursorRead = read
+        guard let app, let bundleID = app.bundleIdentifier, AXIsProcessTrusted() else { return }
+        let pid = app.processIdentifier
+        Task {
+            let field = await FieldReader.withTimeout(.milliseconds(500)) { FieldReader.snapshot(pid: pid, bundleID: bundleID) }
+            guard case .success(let field)? = field,
+                  let context = CursorContext(value: field.value, selectionStart: field.selectionStart,
+                                              selectionLength: field.selectionLength) else { return }
+            read.set(context)
+            var frame = TranscriptionRequest()
+            frame.textBefore = context.textBefore
+            frame.textAfter = context.textAfter
+            session.update(frame)
+        }
+    }
+
+    /// Sends the style and destination as they stand now on the current recording's stream.
+    private func sendStyle() {
+        guard let stream, stream.id == lifecycle.id, phase.isListening, let currentStyle else { return }
+        stream.session.update(TranscriptionRequest.destination(resolution: currentStyle, destination: destination,
+                                                               settings: settings.settings))
     }
 
     /// Nil when the dictation was cancelled before anything was written or pasted. `copyOnly`
     /// says why it must not be pasted, if it mustn't.
     private func deliver(_ text: String, html: String?, settings s: AppSettings, target: NSRunningApplication?, retried: Bool,
                          copyOnly: String?, commit: () -> TextInserter.Commit) async -> Delivery? {
+        #if DEBUG
+        if let debugDeliver {
+            if case .withdraw = commit() { return nil }
+            debugDeliver(text)
+            return .copied("Dictated from a file")
+        }
+        #endif
         // The screen locked, the Mac slept or the user switched: nothing is typed anywhere.
         if let copyOnly {
             guard case .withdraw = commit() else {
@@ -944,6 +1009,7 @@ final class DictationController {
         guard probe === destinationProbe else { return }
         destination = read
         currentStyle = settings.settings.styleRules.resolve(read, override: styleOverride)
+        sendStyle()
     }
 
     /// The pill's menu: this dictation only. Nil goes back to the rules. Only while listening:
@@ -959,6 +1025,7 @@ final class DictationController {
         } else {
             currentStyle = startedInWindow == Self.dashboardWindow ? StyleChoice.noteResolution : nil
         }
+        sendStyle()
         return true
     }
 
@@ -985,17 +1052,9 @@ final class DictationController {
         if phase.isListening {
             styleOverride = nil
             currentStyle = settings.settings.styleRules.resolve(destination)
+            sendStyle()
         }
         return true
-    }
-
-    private func waitForEngine() async throws {
-        let deadline = ContinuousClock.now + .seconds(180)
-        while !models.engineState.isReady {
-            if case .failed(let message) = models.engineState { throw NSError(domain: "engine", code: 1, userInfo: [NSLocalizedDescriptionKey: message]) }
-            if ContinuousClock.now > deadline { throw NSError(domain: "engine", code: 2, userInfo: [NSLocalizedDescriptionKey: "The speech model is still loading"]) }
-            try await Task.sleep(for: .milliseconds(50))
-        }
     }
 
     private func fail(_ message: String, quiet: Bool = false, hold: Duration? = nil) {
@@ -1075,6 +1134,21 @@ nonisolated struct StyleChoice: Sendable {
         }
         return rules.resolve(destination, override: override)
     }
+}
+
+/// The request that a server has for a dictation, for sending its recording again.
+nonisolated private final class RequestBox: Sendable {
+    private let request: Mutex<TranscriptionRequest>
+    init(_ request: TranscriptionRequest) { self.request = Mutex(request) }
+    func set(_ r: TranscriptionRequest) { request.withLock { $0 = r } }
+    var value: TranscriptionRequest { request.withLock { $0 } }
+}
+
+/// The text around the cursor, once it has been read.
+nonisolated final class CursorRead: Sendable {
+    private let context = Mutex<CursorContext?>(nil)
+    func set(_ c: CursorContext) { context.withLock { $0 = c } }
+    var value: CursorContext? { context.withLock { $0 } }
 }
 
 /// Whether a dictation's transcript came from a retry rather than the live attempt.

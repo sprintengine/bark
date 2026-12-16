@@ -12,7 +12,7 @@ export type ConnectionView = {
     /** The host runs on this computer. */
     local: boolean
     url: string
-    /** The host serves `/v1/polish`, so it tidies and polishes the text. */
+    /** The host serves `/v1/polish`, so BuildDog's polish goes to it. */
     polish: boolean
   } | null
   /** What the host needs from the person before it takes a recording. */

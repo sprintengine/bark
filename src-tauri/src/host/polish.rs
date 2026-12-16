@@ -9,11 +9,13 @@ use super::*;
 use crate::local_models::LocalModels;
 use crate::model_link::ModelLink;
 use crate::polish::PolishDecision;
-use crate::settings::PolishProvider;
+use crate::settings::LocalPolishPrompt;
 use bark_core::polish::PolishTargetApp;
 use bark_core::polish::LOCAL_POLISH_MAX_CHARS;
 use bark_core::polish_input::Format;
+use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
+use std::sync::atomic::AtomicU64;
 use std::sync::OnceLock;
 
 /// The longest `text`, `surroundingText` or `afterText` the route takes, in
@@ -156,7 +158,7 @@ impl PolishRequest {
     /// The desktop settings that a polish pass for this request reads: the
     /// request's language and vocabulary, its tone on the row that the
     /// destination maps to, and the host's model. Vocabulary packs stay off.
-    fn settings(&self, model: &str) -> Settings {
+    fn settings(&self, polish: &HostPolish) -> Settings {
         let mut settings = Settings {
             language: self.language(),
             vocabulary_hints: self
@@ -166,12 +168,7 @@ impl PolishRequest {
                 .filter(|term| !term.is_empty())
                 .collect(),
             enabled_packs: Vec::new(),
-            polish_enabled: true,
-            polish_provider: PolishProvider::Local,
-            polish_model: model.to_string(),
-            polish_local_model_path: String::new(),
-            polish_local_adapters: Vec::new(),
-            ..Settings::default()
+            ..polish.pass_settings()
         };
         if let Some(tone) = self
             .app_context
@@ -208,12 +205,35 @@ impl PolishRequest {
     }
 }
 
+/// The polish options that only an app that embeds the host can set, because
+/// they name files on its own computer: a model file of the person's own, the
+/// prompt that it was trained on, and LoRA adapters. The desktop app has
+/// settings for them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PolishOverrides {
+    /// An absolute path to a `.gguf` file, which then serves every pass
+    /// instead of the configured catalog model. Empty means none.
+    pub local_model_path: String,
+    pub local_model_prompt: LocalPolishPrompt,
+    /// Adapter files or folders, checked against the model before they load.
+    pub local_adapters: Vec<String>,
+}
+
 /// The host's polish model: the managed llama.cpp runtime that the desktop
-/// app uses, serving the model that the operator chose.
+/// app uses, serving the model in the live configuration (`polishModel`).
 pub(super) struct HostPolish {
-    models: LocalModels,
-    model: &'static str,
+    models: Arc<LocalModels>,
+    live: Arc<HostLiveConfig>,
+    /// Download links for polish models, by model id.
+    links: BTreeMap<String, ModelLink>,
+    /// `FAIRSPOKEN_HOST_POLISH_MODEL` chose the model, so `POST /v1/config`
+    /// may not change it.
+    from_env: bool,
     passes: Slots,
+    overrides: Mutex<PolishOverrides>,
+    /// Counts model switches, so that a preparation which a later switch
+    /// overtook does not load its model after all.
+    generation: AtomicU64,
 }
 
 /// The one polish model this process serves, so the update restart and the
@@ -221,79 +241,205 @@ pub(super) struct HostPolish {
 static SERVING: OnceLock<Arc<HostPolish>> = OnceLock::new();
 
 impl HostPolish {
-    /// Serves `model` from the model directory that the desktop app also
-    /// uses. A background thread installs the model and the runtime when
-    /// they are missing (from `link` when the operator set one), then loads
-    /// the model so that the first request does not wait for it. Until then
-    /// requests get the tidied text.
-    pub(super) fn start(model: &'static str, link: Option<ModelLink>) -> Arc<Self> {
-        let polish = Arc::new(Self {
-            models: LocalModels::new(crate::models::default_model_dir().join("polish")),
-            model,
+    pub(super) fn new(
+        models: Arc<LocalModels>,
+        live: Arc<HostLiveConfig>,
+        links: BTreeMap<String, ModelLink>,
+        from_env: bool,
+    ) -> Self {
+        Self {
+            models,
+            live,
+            links,
+            from_env,
             passes: Slots::new(MAX_MODEL_PASSES),
-        });
-        let _ = SERVING.set(Arc::clone(&polish));
-        stop_runtime_on_termination();
-        let preparing = Arc::clone(&polish);
-        let spawned = thread::Builder::new()
-            .name("transcription-host-polish".to_string())
-            .spawn(move || preparing.prepare(link.as_ref()));
-        if let Err(err) = spawned {
-            eprintln!("Polish model {model}: could not start preparing it: {err}");
+            overrides: Mutex::new(PolishOverrides::default()),
+            generation: AtomicU64::new(0),
         }
-        polish
     }
 
     #[cfg(test)]
-    pub(super) fn for_tests(root: PathBuf, model: &'static str) -> Self {
-        Self {
-            models: LocalModels::new(root),
-            model,
-            passes: Slots::new(MAX_MODEL_PASSES),
+    pub(super) fn for_tests(root: PathBuf, model: Option<&'static str>) -> Arc<Self> {
+        let live = Arc::new(HostLiveConfig::new(&super::test_support::test_config()));
+        live.set_polish_model(model);
+        Arc::new(Self::new(
+            Arc::new(LocalModels::new(root)),
+            live,
+            BTreeMap::new(),
+            false,
+        ))
+    }
+
+    /// Makes this the polish model that the standalone host stops before an
+    /// update restart and when it is told to stop. An app that embeds the
+    /// host stops it itself.
+    pub(super) fn serve_in_this_process(self: &Arc<Self>) {
+        let _ = SERVING.set(Arc::clone(self));
+        stop_runtime_on_termination();
+    }
+
+    /// The configured catalog model, if any.
+    pub(super) fn model(&self) -> Option<&'static str> {
+        self.live.polish_model()
+    }
+
+    /// Whether `POST /v1/config` may change the model.
+    pub(super) fn set_by_env(&self) -> bool {
+        self.from_env
+    }
+
+    /// Whether a pass has a model to run: the configured one, or the model
+    /// file that the embedding app set.
+    pub(super) fn available(&self) -> bool {
+        self.model().is_some()
+            || !lock_unpoisoned(&self.overrides)
+                .local_model_path
+                .trim()
+                .is_empty()
+    }
+
+    pub(super) fn set_overrides(self: &Arc<Self>, overrides: PolishOverrides) {
+        let warm = !overrides.local_model_path.trim().is_empty()
+            && *lock_unpoisoned(&self.overrides) != overrides;
+        *lock_unpoisoned(&self.overrides) = overrides;
+        if warm {
+            self.prepare_current();
         }
     }
 
-    fn prepare(&self, link: Option<&ModelLink>) {
-        let model = self.model;
-        if let Err(err) = self.models.begin_download() {
-            eprintln!("Polish model {model}: {err}");
+    /// Stops the runtime. The next pass starts it again.
+    pub(super) fn stop(&self) {
+        self.models.unload();
+    }
+
+    /// The settings that every pass shares: the local provider and the model
+    /// to run. Each caller adds the language, vocabulary and tone.
+    pub(super) fn pass_settings(&self) -> Settings {
+        let overrides = lock_unpoisoned(&self.overrides).clone();
+        Settings {
+            polish_enabled: true,
+            polish_model: self.model().unwrap_or_default().to_string(),
+            polish_local_model_path: overrides.local_model_path,
+            polish_local_model_prompt: overrides.local_model_prompt,
+            polish_local_adapters: overrides.local_adapters,
+            ..Settings::default()
+        }
+    }
+
+    /// One model pass over `raw`, unless four passes are already running or
+    /// waiting for the model: the model runs one pass at a time, so another
+    /// would only wait a long time.
+    pub(super) fn run_pass(
+        &self,
+        raw: &str,
+        settings: &Settings,
+        target: Option<&PolishTargetApp>,
+        cancel: &AtomicBool,
+    ) -> PolishDecision {
+        if !self.available() {
+            return PolishDecision::Disabled;
+        }
+        // A catalog model that is still being installed is not a failure:
+        // the text stays unpolished until it is ready.
+        let custom = !settings.polish_local_model_path.trim().is_empty();
+        if !custom
+            && self
+                .model()
+                .is_some_and(|model| !self.models.installed(model))
+        {
+            return PolishDecision::Skipped("the polish model is not installed yet");
+        }
+        match self.passes.try_take() {
+            Some(_pass) => self.models.polish(raw, settings, target, None, cancel),
+            None => PolishDecision::Skipped("the polish model is busy"),
+        }
+    }
+
+    /// Prepares the configured model in the background: installs the model
+    /// and the runtime when they are missing (from the model's download link
+    /// when there is one), then loads the model so that the first pass does
+    /// not wait for it. Until then passes leave the text unpolished. With no
+    /// model the runtime stops.
+    pub(super) fn prepare_current(self: &Arc<Self>) {
+        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        if !self.available() {
+            self.stop();
             return;
         }
-        let last_report = Mutex::new((String::new(), 0u64));
-        let downloaded = self.models.download_reporting(model, link, &|state| {
-            // One line per stage and per tenth of a download.
-            let tenth = (state.downloaded * 10)
-                .checked_div(state.total)
-                .unwrap_or(0);
-            let mut last = lock_unpoisoned(&last_report);
-            if state.stage == "complete" || *last == (state.stage.clone(), tenth) {
+        let preparing = Arc::clone(self);
+        let spawned = thread::Builder::new()
+            .name("transcription-host-polish".to_string())
+            .spawn(move || preparing.prepare(generation));
+        if let Err(err) = spawned {
+            eprintln!("Polish model: could not start preparing it: {err}");
+        }
+    }
+
+    fn current(&self, generation: u64) -> bool {
+        self.generation.load(Ordering::SeqCst) == generation
+    }
+
+    fn prepare(&self, generation: u64) {
+        let custom = !lock_unpoisoned(&self.overrides)
+            .local_model_path
+            .trim()
+            .is_empty();
+        let name = self.model().unwrap_or("local file");
+        if let Some(model) = self.model().filter(|_| !custom) {
+            if !self.install(model) || !self.current(generation) {
                 return;
             }
-            *last = (state.stage.clone(), tenth);
-            if state.total > 0 && state.downloaded > 0 {
-                println!("Polish model {model}: {} ({}%)", state.message, tenth * 10);
-            } else if state.stage != "error" {
-                println!("Polish model {model}: {}", state.message);
-            }
-        });
-        if let Err(err) = downloaded {
-            eprintln!("Polish model {model} could not be installed: {err}. /v1/polish answers with the tidied text until a restart.");
-            return;
         }
-        let settings = Settings {
-            polish_enabled: true,
-            polish_provider: PolishProvider::Local,
-            polish_model: model.to_string(),
-            ..Settings::default()
-        };
-        match self.models.warm(&settings, &AtomicBool::new(false)) {
-            Ok(()) => {
-                println!("Polish model {model} is loaded; /v1/polish runs it after the cleanup")
+        match self
+            .models
+            .warm(&self.pass_settings(), &AtomicBool::new(false))
+        {
+            Ok(()) if self.current(generation) => {
+                println!("Polish model {name} is loaded; transcriptions and /v1/polish run it")
             }
+            Ok(()) => {}
             Err(err) => {
-                eprintln!("Polish model {model} could not be loaded: {err}. Requests try again.")
+                eprintln!("Polish model {name} could not be loaded: {err}. Passes try again.")
             }
         }
+    }
+
+    /// Installs `model` and the runtime when either is missing. Another
+    /// download that is already running (the desktop app's own, when it
+    /// embeds the host) is left to finish; the first pass after it loads the
+    /// model.
+    fn install(&self, model: &'static str) -> bool {
+        if self.models.installed(model) {
+            return true;
+        }
+        if let Err(err) = self.models.begin_download() {
+            eprintln!("Polish model {model}: {err}");
+            return false;
+        }
+        let last_report = Mutex::new((String::new(), 0u64));
+        let downloaded = self
+            .models
+            .download_reporting(model, self.links.get(model), &|state| {
+                // One line per stage and per tenth of a download.
+                let tenth = (state.downloaded * 10)
+                    .checked_div(state.total)
+                    .unwrap_or(0);
+                let mut last = lock_unpoisoned(&last_report);
+                if state.stage == "complete" || *last == (state.stage.clone(), tenth) {
+                    return;
+                }
+                *last = (state.stage.clone(), tenth);
+                if state.total > 0 && state.downloaded > 0 {
+                    println!("Polish model {model}: {} ({}%)", state.message, tenth * 10);
+                } else if state.stage != "error" {
+                    println!("Polish model {model}: {}", state.message);
+                }
+            });
+        if let Err(err) = downloaded {
+            eprintln!("Polish model {model} could not be installed: {err}. Passes leave the text unpolished until the model is chosen again.");
+            return false;
+        }
+        true
     }
 }
 
@@ -302,7 +448,7 @@ impl HostPolish {
 /// process that would otherwise keep running.
 pub(super) fn stop_polish_runtime() {
     if let Some(polish) = SERVING.get() {
-        polish.models.unload();
+        polish.stop();
     }
 }
 
@@ -366,7 +512,7 @@ pub(super) fn handle_polish(mut request: Request, runtime: &HostRuntime) -> Resu
     if let Err((status, message)) = polish.validate() {
         return respond_error(request, status, &message);
     }
-    let response = polish_text(&polish, runtime.polish.as_deref());
+    let response = polish_text(&polish, &runtime.polish);
     let body = serde_json::to_string(&response)
         .map_err(|err| format!("Failed to serialize polish response: {err}"))?;
     respond_json(request, StatusCode(200), body)
@@ -376,9 +522,9 @@ pub(super) fn handle_polish(mut request: Request, runtime: &HostRuntime) -> Resu
 /// `polish` has a model and room for another pass, then the edges fitted to
 /// the text around the cursor. Never fails: whatever goes wrong with the
 /// model leaves the tidied text.
-pub(super) fn polish_text(request: &PolishRequest, polish: Option<&HostPolish>) -> PolishResponse {
+pub(super) fn polish_text(request: &PolishRequest, polish: &HostPolish) -> PolishResponse {
     let raw = request.text.as_str();
-    let settings = request.settings(polish.map_or("", |polish| polish.model));
+    let settings = request.settings(polish);
     let tidied = bark_core::transcript_cleanup::tidy(
         raw,
         &settings.language,
@@ -386,38 +532,25 @@ pub(super) fn polish_text(request: &PolishRequest, polish: Option<&HostPolish>) 
     );
     let mut text = tidied.trim().to_string();
     let mut steps = vec!["tidy"];
-    if let Some(polish) = polish {
-        match polish.passes.try_take() {
-            Some(_pass) => {
-                let target = request.target();
-                // The model is not shown the text around the cursor: small
-                // models copy it into their answer (docs/polish-input.md).
-                match polish.models.polish(
-                    raw,
-                    &settings,
-                    target.as_ref(),
-                    None,
-                    &AtomicBool::new(false),
-                ) {
-                    PolishDecision::Polished(outcome) => {
-                        text = outcome.text;
-                        steps.push("model");
-                    }
-                    PolishDecision::Unchanged { .. } => {
-                        text = raw.trim().to_string();
-                        steps.push("model");
-                    }
-                    PolishDecision::Skipped(reason) => {
-                        eprintln!("Polish model pass skipped: {reason}");
-                    }
-                    PolishDecision::Rejected(reason) | PolishDecision::Failed(reason) => {
-                        eprintln!("Polish model pass not used: {reason}");
-                    }
-                    PolishDecision::Disabled => {}
-                }
-            }
-            None => eprintln!("Polish model is busy; answering with the tidied text"),
+    let target = request.target();
+    // The model is not shown the text around the cursor: small models copy
+    // it into their answer (docs/polish-input.md).
+    match polish.run_pass(raw, &settings, target.as_ref(), &AtomicBool::new(false)) {
+        PolishDecision::Polished(outcome) => {
+            text = outcome.text;
+            steps.push("model");
         }
+        PolishDecision::Unchanged => {
+            text = raw.trim().to_string();
+            steps.push("model");
+        }
+        PolishDecision::Skipped(reason) => {
+            eprintln!("Polish model pass skipped: {reason}");
+        }
+        PolishDecision::Rejected(reason) | PolishDecision::Failed(reason) => {
+            eprintln!("Polish model pass not used: {reason}");
+        }
+        PolishDecision::Disabled => {}
     }
     PolishResponse {
         text: bark_core::cursor::fit_to_cursor(
@@ -435,6 +568,10 @@ pub(super) fn polish_text(request: &PolishRequest, polish: Option<&HostPolish>) 
 mod tests {
     use super::*;
     use crate::host::test_support::*;
+
+    fn no_model() -> Arc<HostPolish> {
+        HostPolish::for_tests(std::env::temp_dir().join("bark-host-no-polish-model"), None)
+    }
 
     fn request(text: &str) -> PolishRequest {
         serde_json::from_value(serde_json::json!({ "text": text })).unwrap()
@@ -465,7 +602,7 @@ mod tests {
     fn without_a_model_the_answer_is_the_tidied_text() {
         let mut english = request("um so i think we should uh go with the second option");
         english.language = Some("en".to_string());
-        let answer = polish_text(&english, None);
+        let answer = polish_text(&english, &no_model());
         assert_eq!(
             answer,
             PolishResponse {
@@ -476,7 +613,7 @@ mod tests {
                 steps: vec!["tidy"],
             }
         );
-        assert_eq!(polish_text(&request("   "), None).text, "");
+        assert_eq!(polish_text(&request("   "), &no_model()).text, "");
     }
 
     #[test]
@@ -484,7 +621,9 @@ mod tests {
         let mut with_terms = request("we moved the deploy to Railway today");
         with_terms.language = Some("en".to_string());
         with_terms.vocabulary = vec!["Railway".to_string()];
-        assert!(polish_text(&with_terms, None).text.contains("Railway"));
+        assert!(polish_text(&with_terms, &no_model())
+            .text
+            .contains("Railway"));
     }
 
     #[test]
@@ -493,9 +632,15 @@ mod tests {
         middle.language = Some("en".to_string());
         middle.surrounding_text = Some("We test it on Monday".to_string());
         middle.after_text = Some(", unless it rains.".to_string());
-        assert_eq!(polish_text(&middle, None).text, "and then we ship it");
+        assert_eq!(
+            polish_text(&middle, &no_model()).text,
+            "and then we ship it"
+        );
         middle.surrounding_text = Some("We test it on Monday.".to_string());
-        assert_eq!(polish_text(&middle, None).text, "and then we ship it");
+        assert_eq!(
+            polish_text(&middle, &no_model()).text,
+            "and then we ship it"
+        );
 
         // A model's period comes off inside a sentence and stays before a new one.
         let raw = "and then we ship it";
@@ -521,10 +666,10 @@ mod tests {
     #[test]
     fn a_model_that_is_not_installed_leaves_the_tidied_text() {
         let dir = tempfile::tempdir().unwrap();
-        let polish = HostPolish::for_tests(dir.path().to_path_buf(), "qwen3.5-0.8b");
+        let polish = HostPolish::for_tests(dir.path().to_path_buf(), Some("qwen3.5-0.8b"));
         let mut english = request("Um hello there");
         english.language = Some("en".to_string());
-        let answer = polish_text(&english, Some(&polish));
+        let answer = polish_text(&english, &polish);
         assert_eq!(answer.text, "Hello there");
         assert!(!answer.polished);
         assert_eq!(answer.steps, vec!["tidy"]);
@@ -635,6 +780,6 @@ mod tests {
         assert_eq!(status, 200);
         let hello: serde_json::Value = serde_json::from_str(&answer).unwrap();
         assert_eq!(hello["features"], serde_json::json!(["polish"]));
-        assert_eq!(hello["protocol"], 1);
+        assert_eq!(hello["protocol"], 2);
     }
 }

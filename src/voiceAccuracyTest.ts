@@ -13,8 +13,6 @@ import { speechModelName } from "./speechModels";
 // sits beside. Scoring is the shared word-level alignment in transcriptCompare,
 // the same primitive the speed test's speaking leg uses.
 
-type PreviewMode = "chunked" | "final-only" | "unknown";
-
 // Mirrors the Rust `SpeedTestCapture` returned by `stop_voice_test_capture`.
 interface VoiceTestCapture {
   transcript: string;
@@ -22,7 +20,6 @@ interface VoiceTestCapture {
   transcribeMs: number;
   engine: string;
   model: string;
-  previewMode: PreviewMode;
 }
 
 // Global `transcript-preview` event; we honor it only while a test is active.
@@ -34,15 +31,13 @@ interface TranscriptPreviewEvent {
 
 // We read only the fields we need from the full settings payload.
 interface VoiceSettings {
-  transcriptionLocation: "local" | "remote-host" | "cloud";
+  transcriptionLocation: "local" | "remote-host";
   model: string;
 }
 
 interface BackendInfo {
-  engine: string;
   model: string;
-  location: "local" | "remote-host" | "cloud";
-  previewMode: PreviewMode;
+  location: "local" | "remote-host";
 }
 
 // ── DOM helper (local to this controller, mirrors the speed test's) ─────────
@@ -87,23 +82,6 @@ function secs(value: number): string {
 // which engine runs it.
 function modelDisplay(model: string): string {
   return speechModelName(model);
-}
-
-function previewModeLabel(mode: PreviewMode): string {
-  switch (mode) {
-    case "chunked":
-      return "chunked preview";
-    case "final-only":
-      return "final-only";
-    default:
-      return "unknown";
-  }
-}
-
-/** The same local-settings → preview-mode mapping the backend uses, so the live
- *  label during recording matches the mode reported on the final capture. */
-function inferPreviewMode(settings: VoiceSettings): PreviewMode {
-  return settings.transcriptionLocation === "remote-host" ? "final-only" : "chunked";
 }
 
 // ── Controller ───────────────────────────────────────────────────────────
@@ -173,12 +151,7 @@ export function createVoiceAccuracyTest(opts: {
   async function loadBackend(): Promise<void> {
     try {
       const settings = await invoke<VoiceSettings>("get_settings");
-      backend = {
-        engine: settings.model.startsWith("parakeet") ? "parakeet" : "whisper",
-        model: settings.model,
-        location: settings.transcriptionLocation,
-        previewMode: inferPreviewMode(settings),
-      };
+      backend = { model: settings.model, location: settings.transcriptionLocation };
       if (state === "intro") renderIntro();
     } catch {
       /* the backend label is a nicety; results still show the real engine/model */
@@ -203,12 +176,15 @@ export function createVoiceAccuracyTest(opts: {
     ];
     if (backend) {
       body.push(
-        h("div", { class: "vt-source" }, [
-          h("span", { class: "k", text: "Model" }),
-          ` ${modelDisplay(backend.model)}`,
-          h("span", { class: "sep", text: "·" }),
-          backend.location === "remote-host" ? "my host" : backend.location === "cloud" ? "Bark Cloud" : "this device",
-        ]),
+        // A Bark Server on the tailnet runs its own model, so only its name is known here.
+        h("div", { class: "vt-source" }, backend.location === "remote-host"
+          ? ["Your Bark Server"]
+          : [
+            h("span", { class: "k", text: "Model" }),
+            ` ${modelDisplay(backend.model)}`,
+            h("span", { class: "sep", text: "·" }),
+            "this computer",
+          ]),
       );
     }
     body.push(
@@ -305,14 +281,12 @@ export function createVoiceAccuracyTest(opts: {
 
   // ── live preview ("heard so far"; never the final score) ──
   function buildPreviewBlock(): HTMLElement {
-    const mode = backend?.previewMode ?? "unknown";
     previewScoreEl = h("span", { class: "mode" });
     previewTextEl = h("div", { class: "ptext empty" });
     const block = h("div", { class: "vt-preview" }, [
       h("div", { class: "ph" }, [
         "Heard so far",
         previewScoreEl,
-        h("span", { class: "mode-tag", text: previewModeLabel(mode) }),
       ]),
       previewTextEl,
     ]);
@@ -322,13 +296,6 @@ export function createVoiceAccuracyTest(opts: {
 
   function updatePreviewView(): void {
     if (!previewTextEl) return;
-    if (backend?.previewMode === "final-only") {
-      previewTextEl.className = "ptext empty";
-      previewTextEl.textContent =
-        "This backend returns the transcript only after you stop — no live preview.";
-      if (previewScoreEl) previewScoreEl.textContent = "";
-      return;
-    }
     if (!previewText) {
       previewTextEl.className = "ptext empty";
       previewTextEl.textContent =
@@ -363,9 +330,6 @@ export function createVoiceAccuracyTest(opts: {
         h("div", { class: "vt-source" }, [
           h("span", { class: "k", text: "Engine" }),
           ` ${modelDisplay(capture.model)}`,
-          h("span", { class: "sep", text: "·" }),
-          h("span", { class: "k", text: "Preview" }),
-          ` ${previewModeLabel(capture.previewMode)}`,
         ]),
         h("div", { class: "vt-metrics" }, [
           metric("Accuracy", `${comparison.accuracy}%`, `${comparison.hits} of ${comparison.total} words`),
@@ -443,7 +407,7 @@ export function createVoiceAccuracyTest(opts: {
     state = kind === "mic" ? "micError" : "transcribeError";
     clearTicker();
     const head = kind === "mic" ? "Couldn't start the recording." : "Transcription didn't finish.";
-    const backendNote = backend ? `the ${modelDisplay(backend.model)} backend` : "the backend";
+    const backendNote = backend?.location === "local" ? `The ${modelDisplay(backend.model)} backend` : "The backend";
     const sub =
       kind === "mic"
         ? `Check your microphone under Settings → Capture, then try again. (${detail})`

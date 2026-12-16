@@ -56,8 +56,8 @@ struct VoiceActivityMeasurementTests {
         let clips = try JSONDecoder().decode([Clip].self, from: Data(contentsOf: folder.appendingPathComponent("manifest.json")))
         let id = ProcessInfo.processInfo.environment["FAIRSPOKEN_REAL_MODEL_ID"] ?? "parakeet-tdt-0.6b-v3"
         try #require(ParakeetModels.isInstalled(id), "\(id) is not installed")
-        let engine = FluidAudioEngine()
-        try await engine.load(id) { _ in }
+        let engine = ParakeetWorkerPool()
+        try await engine.prepare(worker: 0, model: id, accelerated: true)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("silero-measure-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let vad = SileroVAD(root: root)
@@ -80,10 +80,10 @@ struct VoiceActivityMeasurementTests {
             let newGate = RecordingGate.evaluate(stats, speech: activity)
             let trimmed = Array(samples[activity.speechRange(in: 0..<samples.count, leadingPad: Self.pads.lead, trailingPad: Self.pads.trail) ?? 0..<samples.count])
             var clock = ContinuousClock.now
-            let oldWhole = oldGate == .accept ? try await engine.transcribe(samples, options: .init()).text : ""
+            let oldWhole = oldGate == .accept ? try await engine.transcribe(worker: 0, samples16k: samples) : ""
             let oldDecodeMs = Double((ContinuousClock.now - clock) / .microseconds(1)) / 1000
             clock = ContinuousClock.now
-            var newWhole = newGate == .accept ? try await engine.transcribe(trimmed, options: .init()).text : ""
+            var newWhole = newGate == .accept ? try await engine.transcribe(worker: 0, samples16k: trimmed) : ""
             if PhantomChunk.isPhantom(newWhole, audio: trimmed[...]) { newWhole = "" }
             let newDecodeMs = Double((ContinuousClock.now - clock) / .microseconds(1)) / 1000
             let (oldSegmented, oldCuts) = try await Self.segmented(samples, engine: engine, model: nil)
@@ -104,7 +104,7 @@ struct VoiceActivityMeasurementTests {
     /// at pauses, a segment is trimmed to its speech or skipped (`VoiceActivity.decision`), a
     /// segment with sound from before the model has heard any speech waits for the end, and text
     /// that noise decoded to is dropped (`PhantomChunk`).
-    static func segmented(_ samples: [Float], engine: FluidAudioEngine, model: (any VoiceActivityModel)?) async throws -> (String, [Int]) {
+    static func segmented(_ samples: [Float], engine: ParakeetWorkerPool, model: (any VoiceActivityModel)?) async throws -> (String, [Int]) {
         let analyzer = model.map { VoiceActivityAnalyzer(model: $0) }
         let segmenter = LiveSegmenter()
         var start = 0
@@ -114,7 +114,7 @@ struct VoiceActivityMeasurementTests {
         var undecided: [Range<Int>] = []
         func decode(_ range: Range<Int>) async throws -> String {
             guard !range.isEmpty else { return "" }
-            let text = try await engine.transcribe(Array(samples[range]), options: .init()).text
+            let text = try await engine.transcribe(worker: 0, samples16k: Array(samples[range]))
             return model != nil && PhantomChunk.isPhantom(text, audio: samples[range]) ? "" : text
         }
         func part(_ range: Range<Int>, _ activity: VoiceActivity?, final: Bool) async throws {

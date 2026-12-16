@@ -69,9 +69,13 @@ targets:
       - package: FairspokenCore
       - package: FairspokenSpeech
         product: FairspokenSpeech
-      # Whisper through WhisperKit: the client only (the server runs Parakeet).
+      # Whisper through WhisperKit, which the app's own server routes Whisper models to.
       - package: FairspokenSpeech
         product: FairspokenWhisper
+      # The transcription host that the app runs inside itself, and its speech engine.
+      - package: FairspokenHost
+      - package: FairspokenSpeech
+        product: FairspokenSpeechHost
       - package: FairspokenUI
       - package: FairspokenUpdates
       - package: Sparkle
@@ -104,6 +108,9 @@ targets:
     dependencies:
       - package: FairspokenCore
       - package: FairspokenSpeech
+      # The host's speech engine (FluidAudio), which the Mac app's own host uses too.
+      - package: FairspokenSpeech
+        product: FairspokenSpeechHost
       - package: FairspokenUI
       - package: FairspokenHost
       - package: FairspokenUpdates

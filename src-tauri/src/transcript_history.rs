@@ -37,9 +37,9 @@ pub struct TranscriptHistoryItem {
     /// existed, and on platforms that don't report the frontmost app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_name: Option<String>,
-    /// The local speech model that transcribed it (a model id such as
-    /// `parakeet-tdt-0.6b-v3`), so Models can show the speed measured for
-    /// that model only. Absent for host and cloud dictations and older items.
+    /// The speech model that the server reported (a model id such as
+    /// `parakeet-tdt-0.6b-v3`), so that Models can show the speed measured
+    /// for that model only. Absent for older items.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
 }

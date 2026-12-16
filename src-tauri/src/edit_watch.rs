@@ -25,7 +25,7 @@ pub struct Dictation {
     pub inserted: String,
     /// The speech model's text before polish and corrections.
     pub raw: String,
-    /// `Settings::speech_model_id` of the model that heard it.
+    /// The model id, as the server reported it, of the model that heard it.
     pub speech_model: String,
     /// The training-capture entry to attach the user's edit to.
     pub capture_id: Option<String>,

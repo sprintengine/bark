@@ -26,6 +26,7 @@ const TYPED_PROBE_TIMEOUT: Duration = Duration::from_secs(4);
 const STATUS_TIMEOUT: Duration = Duration::from_secs(5);
 const PAIR_TIMEOUT: Duration = Duration::from_secs(10);
 const HOST_SERVICE: &str = "fairspoken-host";
+use crate::host_protocol::PROTOCOL_VERSION;
 
 /// A host that answered `/v1/hello`, as the settings list shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -42,6 +43,10 @@ pub struct DiscoveredHost {
     pub server_version: Option<String>,
     /// This computer's own host.
     pub is_self: bool,
+    /// The protocol that the host speaks. Only hosts that speak this app's
+    /// are listed.
+    #[serde(skip)]
+    pub protocol: u32,
 }
 
 /// Lists every Bark host on this computer and the tailnet. When
@@ -60,7 +65,10 @@ pub fn discover_hosts() -> Result<Vec<DiscoveredHost>, String> {
     if let Ok(status) = &status {
         candidates.extend(scan_candidates(status));
     }
-    let hosts = prefer_loopback(probe_candidates(&client, &candidates));
+    let hosts: Vec<DiscoveredHost> = prefer_loopback(probe_candidates(&client, &candidates))
+        .into_iter()
+        .filter(|host| host.protocol == PROTOCOL_VERSION)
+        .collect();
     match status {
         Err(error) if hosts.is_empty() => Err(error),
         _ => Ok(hosts),
@@ -149,7 +157,7 @@ pub fn probe_address(input: &str) -> Result<DiscoveredHost, String> {
     };
     let candidate = typed_candidate(&address, full_name.as_deref());
     let client = probe_client(TYPED_PROBE_TIMEOUT)?;
-    probe_candidates(&client, std::slice::from_ref(&candidate))
+    let host = probe_candidates(&client, std::slice::from_ref(&candidate))
         .into_iter()
         .next()
         .ok_or_else(|| {
@@ -157,7 +165,18 @@ pub fn probe_address(input: &str) -> Result<DiscoveredHost, String> {
                 "No Bark host answered at {}. Check the name, that the host is running, and that it accepts connections from your tailnet.",
                 input.trim()
             )
-        })
+        })?;
+    if host.protocol != PROTOCOL_VERSION {
+        return Err(needs_updating(&host.name));
+    }
+    Ok(host)
+}
+
+/// What a host that speaks another protocol is told.
+pub fn needs_updating(name: &str) -> String {
+    format!(
+        "{name} runs an older version of Bark that this app can't use. Update it, then try again."
+    )
 }
 
 /// Trades the host's pairing password for its token. `Ok(None)` is a host
@@ -587,6 +606,8 @@ fn typed_candidate(address: &TypedAddress, full_name: Option<&str>) -> Candidate
 struct Hello {
     service: String,
     #[serde(default)]
+    protocol: u32,
+    #[serde(default)]
     name: String,
     #[serde(default)]
     server_version: Option<String>,
@@ -692,6 +713,7 @@ fn pick_answers(
             },
             server_version: hello.server_version,
             is_self: candidate.is_self,
+            protocol: hello.protocol,
         });
     }
     hosts
@@ -851,6 +873,7 @@ mod tests {
     fn hello(auth: &str) -> Hello {
         Hello {
             service: HOST_SERVICE.to_string(),
+            protocol: PROTOCOL_VERSION,
             name: "Studio Mac".to_string(),
             server_version: Some("0.4.0".to_string()),
             auth: auth.to_string(),
@@ -985,7 +1008,7 @@ mod tests {
     #[test]
     fn probes_and_pairs_with_a_real_http_host() {
         let url = fake_host(
-            r#"{"service":"fairspoken-host","protocol":1,"name":"Studio","serverVersion":"0.4.0","auth":"password"}"#,
+            r#"{"service":"fairspoken-host","protocol":2,"name":"Studio","serverVersion":"0.4.0","auth":"password"}"#,
         );
         let other = fake_host(r#"{"service":"something-else"}"#);
         let client = probe_client(SCAN_PROBE_TIMEOUT).unwrap();
@@ -1012,6 +1035,7 @@ mod tests {
                 auth: "password".to_string(),
                 server_version: Some("0.4.0".to_string()),
                 is_self: false,
+                protocol: 2,
             }]
         );
         assert_eq!(
@@ -1023,5 +1047,10 @@ mod tests {
             Err("That password is wrong.".to_string())
         );
         assert!(probe_address(&url).is_ok());
+        // A host that speaks the first protocol is not one this app can use.
+        let old =
+            fake_host(r#"{"service":"fairspoken-host","protocol":1,"name":"Old","auth":"none"}"#);
+        let err = probe_address(&old).unwrap_err();
+        assert!(err.contains("Update it"), "{err}");
     }
 }

@@ -2,11 +2,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { required } from "./dom";
 import { errorMessage } from "./errors";
 import { addEvent } from "./events";
+import { localServerUrl } from "./serverSharing";
 import { normalizeSettings, type DiscoveredHost, type RemoteHealth, type Settings, type SettingsFormHost } from "./settingsSchema";
 
-// Settings → Transcription → My host: finding a transcription host on the
-// tailnet (or by name), pairing with its password, and testing the saved
-// connection. Bark Cloud shares the connection test.
+// Settings → Bark Server: finding a transcription host on the tailnet (or by
+// name), pairing with its password, and testing the saved connection.
 
 const remoteUrl = required<HTMLInputElement>("remoteUrl");
 const remoteAuthToken = required<HTMLInputElement>("remoteAuthToken");
@@ -29,35 +29,35 @@ let form: SettingsFormHost;
 // The host URL the remote status line currently describes.
 let shownRemoteUrl: string | null = null;
 
-// "https://studio-mac.tail1234.ts.net:7861/" reads as "studio-mac.tail1234.ts.net:7861".
-function hostLabel(url: string): string {
+// "https://build-box.tail1234.ts.net:7861/" reads as "build-box.tail1234.ts.net:7861".
+export function hostLabel(url: string): string {
   try { return new URL(url).host || url; } catch { return url; }
 }
 
-// Both remote targets speak the same health protocol, so one test flow serves
-// both panels; the backend resolves URL + token from the saved location.
-export async function testRemoteHost(statusEl: HTMLElement, buttonEl: HTMLButtonElement, label: string): Promise<void> {
+// The backend tests the saved tailnet host with its saved token. A host that
+// does not speak this app's protocol fails with a message that says it needs
+// updating, and the status line shows that message.
+async function testRemoteHost(): Promise<void> {
   const saved = await form.persist();
   if (!saved) return;
-  buttonEl.disabled = true;
-  // The host row names the host it is talking about; the cloud row needs no name.
-  const prefix = statusEl === remoteStatus && form.current().remoteUrl ? `${hostLabel(form.current().remoteUrl)} · ` : "";
-  statusEl.textContent = `${prefix}Checking…`;
+  remoteTest.disabled = true;
+  const prefix = form.current().remoteUrl ? `${hostLabel(form.current().remoteUrl)} · ` : "";
+  remoteStatus.textContent = `${prefix}Checking…`;
   try {
     const health = await invoke<RemoteHealth>("test_remote_transcription_host");
-    statusEl.textContent = `${prefix}${health.ok ? `Connected · ${health.mode}` : "Unavailable"}`;
-    addEvent(health.ok ? "info" : "warning", `${label} ${health.ok ? "reachable" : "unavailable"}: ${health.backend}`);
+    remoteStatus.textContent = `${prefix}${health.ok ? `Connected · ${health.mode}` : "Unavailable"}`;
+    addEvent(health.ok ? "info" : "warning", `Bark Server ${health.ok ? "reachable" : "unavailable"}: ${health.backend}`);
   } catch (error) {
     const message = errorMessage(error);
-    statusEl.textContent = `${prefix}Unavailable`;
+    remoteStatus.textContent = `${prefix}Unavailable · ${message}`;
     addEvent("error", message);
   } finally {
-    buttonEl.disabled = false;
+    remoteTest.disabled = false;
   }
 }
 
-// Finding a host: a tailnet scan (run on its own the first time My host is
-// chosen) or a typed name lists hosts; picking one pairs with its password
+// Finding a host: a tailnet scan (run on its own the first time the Bark
+// Server page opens with no host saved) or a typed name lists hosts; picking one pairs with its password
 // (or saves an open host's URL), then runs the normal connection test. A host
 // with only a token opens the manual address fields for its token.
 let pairingHost: DiscoveredHost | null = null;
@@ -118,7 +118,10 @@ async function findTailnetHosts(): Promise<void> {
   setTailnetBusy(true);
   tailnetStatus.textContent = "Scanning…";
   try {
-    const hosts = await invoke<DiscoveredHost[]>("discover_tailnet_hosts");
+    // Discovery finds this computer's own server too; the This computer
+    // section above already covers it.
+    const own = localServerUrl();
+    const hosts = (await invoke<DiscoveredHost[]>("discover_tailnet_hosts")).filter((found) => found.url !== own);
     renderTailnetHosts(hosts);
     tailnetStatus.textContent = hosts.length
       ? ""
@@ -141,8 +144,14 @@ async function checkTypedHost(): Promise<void> {
   let found: DiscoveredHost | null = null;
   try {
     found = await invoke<DiscoveredHost>("probe_transcription_host", { address });
-    renderTailnetHosts([found]);
-    tailnetStatus.textContent = "";
+    if (found.url === localServerUrl()) {
+      found = null;
+      renderTailnetHosts([]);
+      tailnetStatus.textContent = "That is this computer's own server. Choose This computer in Transcription to use it.";
+    } else {
+      renderTailnetHosts([found]);
+      tailnetStatus.textContent = "";
+    }
   } catch (error) {
     tailnetStatus.textContent = errorMessage(error);
   } finally {
@@ -200,10 +209,10 @@ async function connectHost(host: DiscoveredHost, password: string | null): Promi
   } finally {
     setTailnetBusy(false);
   }
-  await testRemoteHost(remoteStatus, remoteTest, "Remote host");
+  await testRemoteHost();
 }
 
-// My host was chosen: name the saved host (keeping a test result until the
+// The Bark Server page opened, or Bark Server was chosen: name the saved host (keeping a test result until the
 // URL changes) and, with nothing saved yet, open on a scan of the tailnet.
 export function showRemoteHost(settings: Settings): void {
   if (settings.remoteUrl !== shownRemoteUrl) {
@@ -216,9 +225,7 @@ export function showRemoteHost(settings: Settings): void {
 
 export function initHostPairing(formHost: SettingsFormHost): void {
   form = formHost;
-  remoteTest.addEventListener("click", () => {
-    void testRemoteHost(remoteStatus, remoteTest, "Remote host");
-  });
+  remoteTest.addEventListener("click", () => void testRemoteHost());
   tailnetScan.addEventListener("click", () => void findTailnetHosts().catch(form.reportError));
   tailnetProbe.addEventListener("click", () => void checkTypedHost().catch(form.reportError));
   tailnetAddress.addEventListener("keydown", (event) => {

@@ -28,7 +28,7 @@ pub(super) fn serve(
     server: &Server,
     runtime: &Arc<HostRuntime>,
     metrics: &Arc<Mutex<HostMetrics>>,
-    updater: &Arc<Updater>,
+    updater: Option<&Arc<Updater>>,
     bind_addr: &str,
 ) {
     for request in server.incoming_requests() {
@@ -43,14 +43,14 @@ pub(super) fn serve(
         };
         let runtime = Arc::clone(runtime);
         let metrics = Arc::clone(metrics);
-        let updater = Arc::clone(updater);
+        let updater = updater.cloned();
         let bind_addr = bind_addr.to_string();
         let spawned = thread::Builder::new()
             .name("transcription-host-http".to_string())
             .spawn(move || {
                 let _slot = slot;
                 let handled = panic::catch_unwind(AssertUnwindSafe(|| {
-                    handle_request(request, runtime, metrics, &updater, &bind_addr)
+                    handle_request(request, runtime, metrics, updater.as_ref(), &bind_addr)
                 }));
                 match handled {
                     Ok(Ok(())) => {}
@@ -331,13 +331,6 @@ pub(super) fn percent_decode(input: &str) -> String {
         }
     }
     String::from_utf8_lossy(&out).into_owned()
-}
-
-/// An `x-fairspoken-<name>` request header. Clients from before the rename
-/// send `x-multivoice-<name>`, which is still accepted.
-pub(super) fn protocol_header<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
-    header_value(request, &format!("x-fairspoken-{name}"))
-        .or_else(|| header_value(request, &format!("x-multivoice-{name}")))
 }
 
 pub(super) fn header_value<'a>(request: &'a Request, name: &str) -> Option<&'a str> {

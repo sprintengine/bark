@@ -7,9 +7,7 @@
 //!   most plausibly refers to (`polish_vocabulary`, a phonetic lookup);
 //! * Whisper's prompt gets the user's terms, then each pack's short
 //!   `always_on` list, then terms retrieved from earlier chunks of the same
-//!   dictation, inside a conservative token budget (`whisper_prompt`);
-//! * a remote host gets the user's terms and the `always_on` lists, capped as
-//!   before (`remote_hints`).
+//!   dictation, inside a conservative token budget (`whisper_prompt`).
 //!
 //! The same index guards polish output: a pack term nothing in the transcript
 //! sounded like was invented, and a medicine name the speaker said that comes
@@ -29,10 +27,6 @@ pub const DEFAULT_RETRIEVAL_LIMIT: usize = 15;
 /// Whisper keeps only the last ~224 tokens of its prompt and silently drops
 /// the rest — from the front, where the user's own terms are.
 pub const WHISPER_PROMPT_TOKEN_BUDGET: usize = 200;
-
-/// The remote host header carried at most this many terms before packs
-/// existed; it still does.
-pub const REMOTE_HINT_LIMIT: usize = 50;
 
 /// Terms retrieved from earlier chunks that may join the Whisper prompt.
 const EARLIER_CHUNK_TERMS: usize = 8;
@@ -354,7 +348,7 @@ pub fn retrieve_terms(
     terms
 }
 
-/// The spelling list for one polish pass, local or cloud.
+/// The spelling list for one polish pass.
 pub fn polish_vocabulary(raw: &str, settings: &crate::settings::Settings) -> Vec<String> {
     retrieve_terms(
         raw,
@@ -577,23 +571,6 @@ pub fn extend_whisper_prompt(base: &str, earlier_text: &str) -> String {
     let mut used = WHISPER_PREFIX_TOKENS + terms.iter().map(|t| term_tokens(t)).sum::<usize>();
     fill_budget(&mut terms, &mut used, &retrieved);
     render_whisper_prompt(&terms).unwrap_or_else(|| base.to_string())
-}
-
-/// The terms sent to a remote host before anything has been said: the
-/// user's own, then the packs' `always_on` lists.
-pub fn remote_hints(user_terms: &[String], enabled_packs: &[String]) -> Vec<String> {
-    let mut hints: Vec<String> = user_terms.iter().take(REMOTE_HINT_LIMIT).cloned().collect();
-    if let Some(active) = active_packs(enabled_packs) {
-        for term in &active.always_on {
-            if hints.len() >= REMOTE_HINT_LIMIT {
-                break;
-            }
-            if !hints.iter().any(|t| same_term(t, term)) {
-                hints.push(term.clone());
-            }
-        }
-    }
-    hints
 }
 
 // ── Commands for the Dictionary screen ──────────────────────
@@ -1007,15 +984,6 @@ mod tests {
         assert!(term_tokens("atorvastatin") >= 5);
         assert!(term_tokens("Dún Laoghaire") >= 6);
         assert!(term_tokens("東京") >= 3);
-    }
-
-    #[test]
-    fn remote_hints_keep_the_cap_and_user_priority() {
-        let user: Vec<String> = (0..45).map(|i| format!("term{i}")).collect();
-        let hints = remote_hints(&user, &ids(&[GP]));
-        assert_eq!(hints.len(), REMOTE_HINT_LIMIT);
-        assert_eq!(&hints[..45], &user[..]);
-        assert_eq!(remote_hints(&user, &[]), user);
     }
 
     #[test]

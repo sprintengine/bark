@@ -3,9 +3,9 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 
-import { MAX_HINTS } from '../extension/src/protocol'
+import { MAX_HINTS, encodeRequestFrame, readTranscriptionAnswer } from '../extension/src/protocol'
 import { manifest } from './manifest'
-import { startFakeHost, type FakeHost } from './fake-host'
+import { fakeAnswer, startFakeHost, type FakeHost } from './fake-host'
 import { audioOf, success, wavFile, world } from './world'
 
 const hosts: FakeHost[] = []
@@ -16,56 +16,78 @@ const start = async (...args: Parameters<typeof startFakeHost>) => {
 }
 after(() => Promise.all(hosts.map((host) => host.close())))
 
-test('the recording is streamed to /v1/transcriptions with its length, language and vocabulary', async () => {
-  const host = await start()
+test('the recording goes to /v1/transcriptions after a request frame with the language and the dictionary', async () => {
+  const host = await start({ features: ['polish'] })
   const bark = world({ loopback: [host.port] })
   const file = wavFile(2_000)
-  const vocabulary = ['Railway', 'kubectl', 'railway', '  ', ...Array.from({ length: 80 }, (_, i) => `term ${i}`)]
+  const terms = Array.from({ length: 80 }, (_, i) => `term ${i}`)
+  const vocabulary = ['Railway', 'kubectl', 'railway', '  ', ...terms]
 
   const answer = success(await bark.transcribe({ audio: audioOf(file), language: 'de-CH', vocabulary }))
-  assert.deepEqual(answer, { text: 'um hello there', cleaned: false })
+  assert.deepEqual(answer, { text: 'Hello there.', cleaned: false })
 
   const [sent] = host.to('/v1/transcriptions')
-  assert.ok(sent)
-  assert.equal(sent.bytes, file.size)
-  assert.equal(sent.headers['content-length'], String(file.size))
+  assert.ok(sent?.frame, 'the body starts with a request frame')
+  const dictionary = ['Railway', 'kubectl', ...terms]
+  assert.deepEqual(sent.frame, {
+    language: 'de',
+    vocabulary: dictionary,
+    vocabularyHints: dictionary.slice(0, MAX_HINTS),
+  })
+  assert.equal(sent.wavBytes, file.size, 'the whole WAV file follows the frame')
+  assert.equal(sent.headers['content-length'], String(sent.bytes))
   assert.equal(sent.headers['transfer-encoding'], undefined)
-  assert.equal(sent.headers['content-type'], 'audio/wav')
-  assert.equal(sent.headers['x-fairspoken-language'], 'de')
-  const hints = JSON.parse(decodeURIComponent(String(sent.headers['x-fairspoken-vocabulary-hints']))) as string[]
-  assert.equal(hints.length, MAX_HINTS)
-  assert.deepEqual(hints.slice(0, 3), ['Railway', 'kubectl', 'term 0'])
-  // Without the polish route, BuildDog's own cleanup does all of the tidying.
+  assert.equal(sent.headers['content-type'], 'application/vnd.fairspoken.transcription')
+  assert.deepEqual(
+    Object.keys(sent.headers).filter((name) => name.startsWith('x-fairspoken-')),
+    [],
+    'no protocol 1 headers',
+  )
+  // The host cleaned the text itself, so nothing else is asked of it.
   assert.equal(host.to('/v1/polish').length, 0)
 })
 
-test('without a language, the host detects it', async () => {
+test('the request frame is the first bytes of the body, as the host reads it', () => {
+  const frame = encodeRequestFrame({ language: 'en', vocabulary: ['Café'] })
+  const json = '{"language":"en","vocabulary":["Café"]}'
+  assert.equal(frame.readUInt32LE(0), 0)
+  assert.equal(frame.readUInt32LE(4), Buffer.byteLength(json, 'utf8'))
+  assert.equal(frame.subarray(8).toString('utf8'), json)
+})
+
+test('without a language or a dictionary, the frame asks the host to detect the language', async () => {
   const host = await start()
   const bark = world({ loopback: [host.port] })
   success(await bark.transcribe({ audio: audioOf(wavFile()) }))
-  assert.equal(host.to('/v1/transcriptions')[0]?.headers['x-fairspoken-language'], 'auto')
-  assert.equal(host.to('/v1/transcriptions')[0]?.headers['x-fairspoken-vocabulary-hints'], undefined)
+  assert.deepEqual(host.to('/v1/transcriptions')[0]?.frame, { language: 'auto' })
 })
 
-test("a host with the polish route tidies the text, with no model, and BuildDog's cleanup still runs", async () => {
-  const host = await start({ features: ['polish'] })
-  const bark = world({ loopback: [host.port] })
-
-  const answer = success(await bark.transcribe({ audio: audioOf(wavFile()), language: 'en', vocabulary: ['Railway'] }))
-  assert.deepEqual(answer, { text: 'Hello there.', cleaned: false })
-  assert.deepEqual(host.to('/v1/polish')[0]?.json, {
-    text: 'um hello there',
-    language: 'en',
-    vocabulary: ['Railway'],
-    format: 'code',
-    appContext: { appName: 'BuildDog', tone: 'off' },
+test("the answer's text is what BuildDog gets, even when the host polished it", async () => {
+  const host = await start({
+    transcription: () => ({
+      status: 200,
+      body: { ...fakeAnswer('so um we ship it'), text: 'So we ship it today.', polishedText: 'So we ship it today.' },
+    }),
   })
+  const bark = world({ loopback: [host.port] })
+  assert.deepEqual(success(await bark.transcribe({ audio: audioOf(wavFile()) })), { text: 'So we ship it today.', cleaned: false })
 })
 
-test('a tidy that fails leaves the words as the engine heard them', async () => {
-  const host = await start({ features: ['polish'], polish: () => ({ status: 500, body: { error: 'broken' } }) })
-  const bark = world({ loopback: [host.port] })
-  assert.deepEqual(success(await bark.transcribe({ audio: audioOf(wavFile()) })), { text: 'um hello there', cleaned: false })
+test('the answer is read with the fields of protocol 2', () => {
+  const answer = readTranscriptionAnswer(fakeAnswer('um hello there'))
+  assert.deepEqual(answer, {
+    text: 'Hello there.',
+    rawText: 'um hello there',
+    cleanedText: 'Hello there.',
+    polishedText: null,
+    steps: ['transcribe', 'cleanup'],
+    timings: { queueMs: 0, transcribeMs: 12, cleanupMs: 1, polishMs: 0, totalMs: 13 },
+    durationSeconds: 1,
+    backend: 'parakeet',
+    model: 'parakeet-tdt-0.6b-v3',
+    serverVersion: '0.0.0',
+  })
+  assert.equal(readTranscriptionAnswer({ rawText: 'no text' }), null)
 })
 
 test('polish sends the text around the cursor, and the language of the dictation', async () => {

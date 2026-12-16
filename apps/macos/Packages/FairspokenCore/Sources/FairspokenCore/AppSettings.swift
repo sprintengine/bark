@@ -1,5 +1,8 @@
 import Foundation
 
+/// Which server a dictation goes to. `local` is this Mac's own server, which Bark runs inside
+/// itself. `remoteHost` is the host at `remoteUrl` that the person chose. `cloud` is the Rust
+/// app's and means this Mac here.
 public enum TranscriptionLocation: String, Codable, Sendable, CaseIterable {
     case local
     case remoteHost = "remote-host"
@@ -139,9 +142,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var trainingDataFolder = ""
     /// Starred models in the Models library, by catalogue id (listed first).
     public var favoriteModels: [String] = []
-    /// Show the words in the recording pill while the user speaks (local transcription only;
-    /// the host protocol has no partial results).
+    /// Show the words in the recording pill while the user speaks, from the server's live text
+    /// (`GET /v1/transcriptions/live`).
     public var showTextWhileSpeaking = true
+    /// Other apps on this Mac may use this Mac's own transcription server, with its token or its
+    /// pairing password. Off, the server takes a private port and a token that only Bark knows.
+    public var shareThisMacServer = true
     /// Which style each app and website gets, and the default (`clean`).
     public var styleRules = StyleRules()
     /// Cleanup switches (Settings › Transcription): fillers, stutters and repeats.
@@ -206,6 +212,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         trainingDataFolder = c.lenient(String.self, .trainingDataFolder) ?? d.trainingDataFolder
         favoriteModels = c.lenient([String].self, .favoriteModels) ?? d.favoriteModels
         showTextWhileSpeaking = c.lenient(Bool.self, .showTextWhileSpeaking) ?? d.showTextWhileSpeaking
+        shareThisMacServer = c.lenient(Bool.self, .shareThisMacServer) ?? d.shareThisMacServer
         styleRules = c.lenient(StyleRules.self, .styleRules) ?? d.styleRules
         cleanupFillers = c.lenient(Bool.self, .cleanupFillers) ?? d.cleanupFillers
         cleanupSelfCorrections = c.lenient(Bool.self, .cleanupSelfCorrections) ?? d.cleanupSelfCorrections

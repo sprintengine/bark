@@ -5,7 +5,7 @@ import Testing
 @Suite("Job queue")
 struct JobQueueTests {
     func job(_ id: UInt64) -> TranscriptionJob {
-        TranscriptionJob(id: id, audio: .recording(HostRecording(samples: [1], sampleRate: 16_000)), language: "en", source: "batch",
+        TranscriptionJob(id: id, audio: .recording(HostRecording(samples: [1], sampleRate: 16_000)), speech: SpeechHints(language: "en"), source: "batch",
                          client: nil, acceptedAt: .now, result: JobResult())
     }
 

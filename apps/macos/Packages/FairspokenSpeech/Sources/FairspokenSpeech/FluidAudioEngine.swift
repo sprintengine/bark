@@ -182,80 +182,6 @@ public enum SpeechEngineError: LocalizedError, Sendable {
     }
 }
 
-/// One loaded model for the dictation client. Parakeet runs on the Apple Neural Engine
-/// (`.cpuAndNeuralEngine`, FluidAudio's default).
-public actor FluidAudioEngine: LocalSpeechEngine {
-    public typealias Stage = ModelStage
-
-    private var manager: AsrManager?
-    public private(set) var loadedModelID: String?
-
-    public init() {}
-
-    public nonisolated static func directory(for id: String) -> URL? { ParakeetModels.directory(for: id) }
-    public nonisolated static func isInstalled(_ id: String) -> Bool { ParakeetModels.isInstalled(id) }
-
-    public static func download(_ id: String, progress: @escaping @Sendable (Stage) -> Void) async throws {
-        try await ParakeetModels.download(id, progress: progress)
-    }
-
-    /// Download if missing, load onto the Neural Engine and warm up.
-    public func load(_ id: String, progress: @escaping @Sendable (Stage) -> Void) async throws {
-        if loadedModelID == id, manager != nil { return }
-        guard let v = ParakeetModels.version(for: id) else { throw SpeechEngineError.unknownModel(id) }
-        let dir = AsrModels.defaultCacheDirectory(for: v)
-        if !AsrModels.modelsExist(at: dir, version: v) {
-            progress(.downloading(0))
-            try await ParakeetModels.download(id, progress: progress)
-        }
-        progress(.loading)
-        let started = Date()
-        // A load can come up healthy-looking but many times slower than it should (seen after
-        // the disk filled up at launch: 40–160 ms of model time per second of audio instead of
-        // 5–20), which turned every release into seconds of "Transcribing". So the warm-up is
-        // timed, and a slow load is thrown away and loaded once more before it is used.
-        var next: AsrManager?
-        for attempt in 1...2 {
-            let models = try await AsrModels.load(from: dir, version: v)
-            let candidate = AsrManager(config: ParakeetModels.managerConfig(v))
-            try await candidate.loadModels(models)
-            progress(.warming)
-            await ParakeetModels.warmUp(candidate)
-            let rate = await ParakeetModels.msPerAudioSecond(candidate)
-            if rate <= ParakeetModels.slowMsPerAudioSecond || attempt == 2 {
-                if rate > ParakeetModels.slowMsPerAudioSecond {
-                    speechLog.error("\(id, privacy: .public) is still slow after a reload: \(rate, format: .fixed(precision: 0)) ms per second of audio")
-                }
-                next = candidate
-                break
-            }
-            speechLog.error("\(id, privacy: .public) loaded slow (\(rate, format: .fixed(precision: 0)) ms per second of audio); loading it again")
-            await candidate.cleanup()
-            progress(.loading)
-        }
-        guard let next else { throw SpeechEngineError.notLoaded }
-        if let old = manager { await old.cleanup() }
-        manager = next
-        loadedModelID = id
-        speechLog.info("Loaded \(id, privacy: .public) in \(Date().timeIntervalSince(started), format: .fixed(precision: 2)) s")
-    }
-
-    public func unload() async {
-        if let manager { await manager.cleanup() }
-        manager = nil
-        loadedModelID = nil
-    }
-
-    public func transcribe(_ samples16k: [Float], options: TranscriptionRequestOptions) async throws -> TranscriptionOutput {
-        guard let manager, let id = loadedModelID else { throw SpeechEngineError.notLoaded }
-        let started = ContinuousClock.now
-        var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
-        let result = try await manager.transcribe(samples16k, decoderState: &state)
-        let ms = Int((ContinuousClock.now - started) / .milliseconds(1))
-        return TranscriptionOutput(text: result.text, modelMs: ms, model: id, placement: .neuralEngine)
-    }
-}
-
 /// Parakeet decoders for a pool of server workers. Workers serving the same model share one
 /// loaded copy of its weights (`AsrModels`) and each own a decoder (`AsrManager`), which the
 /// FluidAudio spike measured as correct at 8 concurrent transcriptions, at ~2.1× the
@@ -277,13 +203,30 @@ public actor ParakeetWorkerPool {
         if workers[worker]?.key == key { return }
         guard let v = ParakeetModels.version(for: model) else { throw SpeechEngineError.unknownModel(model) }
         guard ParakeetModels.isInstalled(model) else { throw SpeechEngineError.notInstalled(model) }
+        var manager = try await decoder(key, version: v)
+        // A load can come up healthy-looking but many times slower than it should (seen after the
+        // disk filled up at launch: 40–160 ms of model time per second of audio instead of 5–20),
+        // which turns every release into seconds of waiting. So the warm-up is timed, and slow
+        // weights that no other worker uses are thrown away and loaded once more.
+        let rate = await ParakeetModels.msPerAudioSecond(manager)
+        if rate > ParakeetModels.slowMsPerAudioSecond, !workers.values.contains(where: { $0.key == key }) {
+            speechLog.error("\(model, privacy: .public) loaded slow (\(rate, format: .fixed(precision: 0)) ms per second of audio); loading it again")
+            await manager.cleanup()
+            shared[key] = nil
+            manager = try await decoder(key, version: v)
+        }
+        await release(worker: worker)
+        workers[worker] = (key, manager)
+        speechLog.info("Worker \(worker) serving \(model, privacy: .public)\(accelerated ? "" : " on the CPU", privacy: .public)")
+    }
+
+    /// A warmed decoder on the shared weights of `key`.
+    private func decoder(_ key: Key, version v: AsrModelVersion) async throws -> AsrManager {
         let models = try await sharedModels(key, version: v)
         let manager = AsrManager(config: ParakeetModels.managerConfig(v))
         try await manager.loadModels(models)
         await ParakeetModels.warmUp(manager)
-        await release(worker: worker)
-        workers[worker] = (key, manager)
-        speechLog.info("Worker \(worker) serving \(model, privacy: .public)\(accelerated ? "" : " on the CPU", privacy: .public)")
+        return manager
     }
 
     private func sharedModels(_ key: Key, version v: AsrModelVersion) async throws -> AsrModels {

@@ -9,7 +9,7 @@ import { POLISH_RATINGS, filterAndSort, formatBytes, isMeasured, measuredSpeed, 
 // favourites, filters, sort and Hugging Face search. A row opens to show its
 // details: the full description, its download link and its page.
 
-type Settings = { model: string; transcriptionLocation: string; polishEnabled: boolean; polishProvider: "local" | "cloud"; polishModel: string; cloudAuthToken: string; modelLinks?: Record<string, string>; [key: string]: unknown };
+type Settings = { model: string; transcriptionLocation: string; polishEnabled: boolean; polishModel: string; modelLinks?: Record<string, string>; [key: string]: unknown };
 type Model = { id: string; name: string; publisher: string; description: string; bytes: number; installed: boolean; selected: boolean; loaded: boolean; source: string; downloads: number | null; supported: boolean };
 type Download = { model: string; stage: string; downloaded: number; total: number; message: string };
 type Catalog = { polish: Model[]; download: Download | null; metadataError: string | null };
@@ -21,7 +21,6 @@ const rowsHost = root.querySelector<HTMLElement>("#modelRows")!;
 let settings: Settings;
 let catalog: Catalog;
 let speech: SpeechModel[] = [];
-let cloudAvailable = false;
 let download: Download | null = null;
 let speechDownload: string | null = null;
 let measured: number | null = null;
@@ -106,25 +105,24 @@ function polishRows(): Row[] {
     return {
       id: m.id, kind: "polish" as ModelKind, name: m.name, summary, detail: m.description, publisher: m.publisher, languages: rating.languages,
       language: rating.language, bytes: m.bytes, speed: rating.speed, accuracy: rating.accuracy, rank: rating.rank,
-      installed: m.installed, inUse: settings.polishEnabled && settings.polishProvider === "local" && m.selected && m.installed, favorite: favorites.has(m.id),
+      installed: m.installed, inUse: settings.polishEnabled && settings.transcriptionLocation === "local" && m.selected && m.installed, favorite: favorites.has(m.id),
       location: "local" as const, recommended: !!rating.recommended, isNew: !!rating.isNew, measured: false, source: m.source, polish: m,
       searchText: [m.name, m.publisher, m.id, m.description, "polish cleanup"].join(" "),
     };
   });
 }
 
-// Dictation or polish that runs elsewhere shows as a row too, so the table
-// always says what is in use.
+// Dictation and polish on a Bark Server on the tailnet show as rows too, so
+// the table always says what is in use.
 function remoteRows(): Row[] {
-  const rows: Row[] = [];
-  const remote = (id: string, kind: ModelKind, name: string, summary: string, location: "host" | "cloud"): Row => ({
-    id, kind, name, summary, detail: summary, publisher: location === "cloud" ? "Bark" : "Host", languages: "", language: "multi",
-    bytes: 0, speed: 0, accuracy: 0, rank: -1, installed: true, inUse: true, favorite: favorites.has(id), location, recommended: false, isNew: false, measured: false,
-    searchText: `${name} ${summary}`,
+  if (settings.transcriptionLocation !== "remote-host") return [];
+  const remote = (id: string, kind: ModelKind, summary: string): Row => ({
+    id, kind, name: "Bark Server", summary, detail: summary, publisher: "Host", languages: "", language: "multi",
+    bytes: 0, speed: 0, accuracy: 0, rank: -1, installed: true, inUse: true, favorite: favorites.has(id), location: "host", recommended: false, isNew: false, measured: false,
+    searchText: `Bark Server ${summary}`,
   });
-  if (settings.transcriptionLocation === "remote-host") rows.push(remote("remote-host", "speech", "Your host", "Dictation runs on your transcription host", "host"));
-  if (settings.transcriptionLocation === "cloud") rows.push(remote("cloud-speech", "speech", "Bark Cloud", "Hosted dictation", "cloud"));
-  if (settings.polishEnabled && settings.polishProvider === "cloud") rows.push(remote("cloud-polish", "polish", "Bark Cloud polish", "Hosted cleanup", "cloud"));
+  const rows = [remote("remote-host", "speech", "Dictation runs on your Bark Server")];
+  if (settings.polishEnabled) rows.push(remote("remote-host-polish", "polish", "Your Bark Server polishes the text"));
   return rows;
 }
 
@@ -183,7 +181,8 @@ function action(row: Row): HTMLElement {
   }
   if (!m.supported) return el("span", "model-muted", "Unavailable");
   if (row.inUse) return el("span", "model-inuse", "In use");
-  if (m.installed) return quiet(button("Use", () => choose({ polishProvider: "local", polishModel: m.id, polishEnabled: true })));
+  // This computer's server runs the polish model, so using one moves dictation here too.
+  if (m.installed) return quiet(button("Use", () => choose({ polishModel: m.id, polishEnabled: true, transcriptionLocation: "local" })));
   return button("Download", () => startPolishDownload(m), busyDownload());
 }
 
@@ -257,7 +256,7 @@ function rowElement(row: Row): HTMLElement[] {
     row.kind === "speech" && row.inUse && measured ? `${measured.toFixed(0)}× real time on this computer` : "",
   ].filter(Boolean).join(" · ");
   const accuracyTitle = row.wer !== undefined ? `${row.wer}% word error rate` : "Estimated";
-  const where = row.location === "local" ? "This device" : row.location === "host" ? "Your host" : "Cloud";
+  const where = row.location === "local" ? "This computer" : "Bark Server";
   node.append(
     cell(star),
     cell(open),
@@ -279,15 +278,15 @@ function toggle(id: string): void {
 }
 
 function renderSummary(): void {
-  const speechName = settings.transcriptionLocation === "remote-host" ? "your host" : settings.transcriptionLocation === "cloud" ? "Bark Cloud" : speechInfo(settings.model).name;
-  const dictation = root.querySelector("#dictationProvider")!;
+  const remote = settings.transcriptionLocation === "remote-host";
+  const speechName = remote ? "Bark Server" : speechInfo(settings.model).name;
+  const dictation = root.querySelector("#dictationSummary")!;
   dictation.replaceChildren(el("span", "model-summary-k", "Dictation"), el("strong", "", speechName));
-  const polishName = !settings.polishEnabled ? "Off" : settings.polishProvider === "cloud" ? "Bark Cloud" : catalog.polish.find(m => m.id === settings.polishModel)?.name ?? settings.polishModel;
-  root.querySelector("#polishProvider")!.replaceChildren(el("span", "model-summary-k", "Polish"), el("strong", "", polishName));
-  const providerActions = root.querySelector("#polishProviderActions")!;
-  providerActions.replaceChildren();
-  if (settings.polishEnabled) providerActions.append(button("Turn polish off", () => choose({ polishEnabled: false })));
-  if (cloudAvailable) providerActions.append(button("Use cloud polish", () => choose({ polishProvider: "cloud", polishEnabled: true }), !settings.cloudAuthToken || (settings.polishEnabled && settings.polishProvider === "cloud")));
+  const polishName = !settings.polishEnabled ? "Off" : remote ? "Bark Server" : catalog.polish.find(m => m.id === settings.polishModel)?.name ?? settings.polishModel;
+  root.querySelector("#polishSummary")!.replaceChildren(el("span", "model-summary-k", "Polish"), el("strong", "", polishName));
+  const polishActions = root.querySelector("#polishSummaryActions")!;
+  polishActions.replaceChildren();
+  if (settings.polishEnabled) polishActions.append(button("Turn polish off", () => choose({ polishEnabled: false })));
 }
 
 function render(): void {
@@ -377,12 +376,11 @@ async function load(refresh = false): Promise<void> {
       invoke<Settings>("get_settings"),
       invoke<Catalog>("get_local_model_catalog", { refresh }),
       invoke<SpeechModel[]>("get_dictation_models"),
-      invoke<boolean>("get_cloud_available").catch(() => false),
       invoke<HistoryEntry[]>("get_transcript_history").catch(() => [] as HistoryEntry[]),
     ]);
     const previous = catalog;
     let history: HistoryEntry[];
-    [settings, catalog, speech, cloudAvailable, history] = values;
+    [settings, catalog, speech, history] = values;
     measured = measuredSpeed(history ?? [], settings.model);
     if (!refresh && previous) {
       for (const model of catalog.polish) model.downloads = previous.polish.find(m => m.id === model.id)?.downloads ?? model.downloads;

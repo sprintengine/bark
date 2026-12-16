@@ -118,16 +118,32 @@ struct DictationRecoveryTests {
         return samples
     }
 
+    static let host = TranscriptionServer(baseURL: URL(string: "http://build-box.tail1234.ts.net:48173")!, token: "secret",
+                                          placement: .remoteHost)
+
+    static func output(_ text: String, model: String = "m", placement: ComputePlacement = .neuralEngine) -> TranscriptionOutput {
+        TranscriptionOutput(answer: HostAnswer(text: text, model: model), placement: placement)
+    }
+
     func client(_ transport: ScriptedTransport) -> TranscriptionRoutes {
-        let client = RemoteBatchClient(baseURL: URL(string: "http://127.0.0.1:48173")!,
-                                       options: .init(token: "secret", model: "parakeet-tdt-0.6b-v3", language: "en", vocabularyHints: []),
-                                       transport: transport)
+        var request = TranscriptionRequest()
+        request.language = "en"
+        request.style = "clean"
+        request.liveId = "a-live-id-that-a-retry-drops"
+        let client = RemoteBatchClient(server: Self.host, request: request, transport: transport)
         return TranscriptionRoutes(remote: { wav, timeout in try await client.transcribe(wav: wav, timeout: timeout) })
     }
 
-    func uploadedSamples(_ request: URLRequest) throws -> [Int16] {
-        try WAVFile.decode(try #require(request.httpBody)).samples
+    /// The request frame and the WAV file of an upload.
+    func uploaded(_ request: URLRequest) throws -> (options: [String: Any], samples: [Int16]) {
+        let body = try #require(request.httpBody)
+        #expect(body.prefix(4) == Data([0, 0, 0, 0]))
+        let length = Int(body[4]) | Int(body[5]) << 8 | Int(body[6]) << 16 | Int(body[7]) << 24
+        let json = try #require(try JSONSerialization.jsonObject(with: body.subdata(in: 8..<(8 + length))) as? [String: Any])
+        return (json, try WAVFile.decode(body.subdata(in: (8 + length)..<body.count)).samples)
     }
+
+    func uploadedSamples(_ request: URLRequest) throws -> [Int16] { try uploaded(request).samples }
 
     @Test func hostFailureKeepsTheAudioAndResendsItThenDeletesItOnceDelivered() async throws {
         let samples = try record()
@@ -160,14 +176,18 @@ struct DictationRecoveryTests {
             throw RemoteTranscriptionError.unreachable("The network connection was lost.")
         }, routes: client(transport), policy: .live(timeoutSeconds: 60), deliver: { _ in true })
 
-        #expect(outcome == .delivered(TranscriptionOutput(text: "Patient reports chest tightness.", modelMs: 0, model: "parakeet-tdt-0.6b-v3",
-                                                          backend: "parakeet", placement: .remoteHost)).withAnyTiming(outcome))
+        guard case .delivered(let output) = outcome else { Issue.record("expected delivery, got \(outcome)"); return }
+        #expect(output.answer == HostAnswer(text: "Patient reports chest tightness.", steps: [], durationSeconds: 3,
+                                            model: "parakeet-tdt-0.6b-v3"))
+        #expect(output.placement == .remoteHost)
         let request = try #require(transport.requests.first)
-        #expect(request.url?.absoluteString == "http://127.0.0.1:48173/v1/transcriptions")
+        #expect(request.url?.absoluteString == "http://build-box.tail1234.ts.net:48173/v1/transcriptions")
         #expect(request.httpMethod == "POST")
-        #expect(request.value(forHTTPHeaderField: "Content-Type") == "audio/wav")
+        #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/vnd.fairspoken.transcription")
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer secret")
-        #expect(request.value(forHTTPHeaderField: "x-fairspoken-client") == "fairspoken-macos")
+        // The options travel in the request frame, without the stream's live text id.
+        let options = try uploaded(request).options
+        #expect(options["language"] as? String == "en" && options["style"] as? String == "clean" && options["liveId"] == nil)
         // All 30 s, not the half the stream never delivered.
         let sent = try uploadedSamples(request)
         #expect(sent.count == samples.count && sent.count > streamed.withLock { $0 })
@@ -185,7 +205,7 @@ struct DictationRecoveryTests {
         guard case .kept(let kept) = outcome else { Issue.record("expected the dictation to be kept, got \(outcome)"); return }
         #expect(kept.state == .failed)
         #expect(kept.attempts == 3) // the stream, then both re-sends
-        #expect(kept.lastError == "Remote transcription host did not respond within 60s of the recording ending")
+        #expect(kept.lastError == "The transcription server did not answer within 60 seconds of the recording ending")
         #expect(transport.requests.count == 2)
 
         // A new launch: a fresh store on the same folder finds it, audio intact.
@@ -214,9 +234,9 @@ struct DictationRecoveryTests {
         let transport = ScriptedTransport([.drop])
         var routes = client(transport)
         let heard = Mutex(0)
-        routes.local = { input in
-            heard.withLock { $0 = input.count }
-            return TranscriptionOutput(text: "Transcribed here.", modelMs: 40, model: "parakeet-ultra", placement: .neuralEngine)
+        routes.fallback = { wav, _ in
+            heard.withLock { $0 = (try? WAVFile.decode(wav).samples.count) ?? 0 }
+            return Self.output("Transcribed here.", model: "parakeet-ultra")
         }
         let progress = Mutex<[DictationRecovery.Progress]>([])
         let outcome = await recovery.run("dictation-1", live: { throw RemoteTranscriptionError.unreachable("Could not connect to the server.") },
@@ -233,9 +253,9 @@ struct DictationRecoveryTests {
         _ = try record()
         let transport = ScriptedTransport([.json(200, Self.ok)])
         var routes = client(transport)
-        routes.local = { _ in TranscriptionOutput(text: "Here.", modelMs: 1, model: "m", placement: .neuralEngine) }
+        routes.fallback = { _, _ in Self.output("Here.") }
         let outcome = await recovery.run("dictation-1", live: {
-            throw RemoteTranscriptionError.http(status: 401, message: "Remote transcription host returned an error: 401 Unauthorized")
+            throw RemoteTranscriptionError.http(status: 401, message: "The transcription server returned an error: 401 Unauthorized")
         }, routes: routes, policy: .live(timeoutSeconds: 60), deliver: { _ in true })
         #expect(transport.requests.isEmpty)
         guard case .delivered(let output) = outcome else { Issue.record("expected delivery, got \(outcome)"); return }
@@ -286,9 +306,9 @@ struct DictationRecoveryTests {
         _ = try record()
         trash.refuses = true
         var routes = client(ScriptedTransport([.json(200, Self.silent)]))
-        routes.local = { _ in
+        routes.fallback = { _, _ in
             Issue.record("a silent answer is not a failure to fall back from")
-            return TranscriptionOutput(text: "x", modelMs: 0, model: "m", placement: .neuralEngine)
+            return Self.output("x")
         }
         let outcome = await recovery.run("dictation-1", live: nil, routes: routes, policy: .later(timeoutSeconds: 60), deliver: { _ in true })
         guard case .kept(let kept) = outcome else { Issue.record("expected the dictation to be kept, got \(outcome)"); return }
@@ -344,12 +364,12 @@ struct DictationRecoveryTests {
     @Test func aFailedFallbackSaysWhatBothAnswered() async throws {
         _ = try record()
         var routes = client(ScriptedTransport([.json(500, Self.shortTail)]))
-        routes.local = { _ in throw NSError(domain: "engine", code: 2, userInfo: [NSLocalizedDescriptionKey: "The speech model is still loading"]) }
+        routes.fallback = { _, _ in throw RemoteTranscriptionError.serverNotRunning("This Mac's transcription server isn't running") }
         let outcome = await recovery.run("dictation-1", live: nil, routes: routes, policy: .later(timeoutSeconds: 60), deliver: { _ in true })
         guard case .kept(let kept) = outcome else { Issue.record("expected the dictation to be kept, got \(outcome)"); return }
         #expect(kept.attempts == 2)
-        #expect(kept.lastError == "Remote transcription host returned an error (500 Internal Server Error): "
-            + "Invalid audio data provided. Must be at least 300ms of 16kHz audio. · On this Mac: The speech model is still loading")
+        #expect(kept.lastError == "The transcription server returned an error (500 Internal Server Error): "
+            + "Invalid audio data provided. Must be at least 300ms of 16kHz audio. · On this Mac: This Mac's transcription server isn't running")
     }
 
     @Test func aRecordingCutShortByAQuitIsRecoveredAtLaunch() throws {
@@ -379,16 +399,16 @@ struct DictationRecoveryTests {
         let gate = Gate()
         let delivered = Delivered()
         let triedHere = Mutex(false)
-        let routes = TranscriptionRoutes(local: { _ in
+        let routes = TranscriptionRoutes(fallback: { _, _ in
             triedHere.withLock { $0 = true }
-            return TranscriptionOutput(text: "Here.", modelMs: 1, model: "m", placement: .neuralEngine)
+            return Self.output("Here.")
         })
         let recovery = self.recovery
         let run = Task {
             await recovery.run("dictation-1", live: {
                 // Like an engine call that doesn't stop when cancelled.
                 await gate.wait()
-                return TranscriptionOutput(text: "Too late.", modelMs: 1, model: "m", placement: .neuralEngine)
+                return Self.output("Too late.")
             }, routes: routes, policy: .live(timeoutSeconds: 60), deliver: { delivered.add($0); return true })
         }
         run.cancel()
@@ -409,7 +429,7 @@ struct DictationRecoveryTests {
         let recovery = self.recovery
         let outcome = await Task {
             await recovery.run("dictation-1", live: {
-                TranscriptionOutput(text: "Words.", modelMs: 1, model: "m", placement: .neuralEngine)
+                Self.output("Words.")
             }, routes: TranscriptionRoutes(), policy: .live(timeoutSeconds: 60), deliver: { _ in
                 withUnsafeCurrentTask { $0?.cancel() }
                 return false
@@ -446,11 +466,3 @@ struct DictationRecoveryTests {
     }
 }
 
-private extension DictationOutcome {
-    /// Equal to `actual` when both are deliveries of the same text (timings differ run to run).
-    func withAnyTiming(_ actual: DictationOutcome) -> DictationOutcome {
-        guard case .delivered(var expected) = self, case .delivered(let got) = actual else { return self }
-        expected.modelMs = got.modelMs
-        return .delivered(expected)
-    }
-}

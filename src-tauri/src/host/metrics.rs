@@ -597,6 +597,8 @@ impl HostMetrics {
             use_gpu: live.use_gpu(),
             pairing_enabled: live.pairing_enabled(),
             pairing_password_source: live.auth().pairing_password_source(),
+            voice_activity_detection: live.voice_activity_detection(),
+            polish_model: live.polish_model(),
             model: live.model_summary(),
             models: inventory.models,
             model_download: self.model_download.clone(),
@@ -715,6 +717,10 @@ pub(super) struct StatsSnapshot<'a> {
     /// `env` (`FAIRSPOKEN_HOST_PAIRING_PASSWORD`, read-only here), `saved`
     /// (the config file), or `null` with pairing off.
     pub(super) pairing_password_source: Option<&'static str>,
+    /// Whether the speech detection model runs.
+    pub(super) voice_activity_detection: bool,
+    /// The polish model's catalog id, or `null` for none.
+    pub(super) polish_model: Option<&'static str>,
     /// The served model: one id when uniform across workers, else "mixed".
     pub(super) model: String,
     /// Every model this build can serve, installed or not, with the workers

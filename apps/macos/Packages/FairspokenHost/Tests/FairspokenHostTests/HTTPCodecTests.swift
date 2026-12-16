@@ -201,27 +201,17 @@ struct AudioInputTests {
 
     @Test func frameReaderMirrorsTheRustHost() throws {
         var reader = StreamFrameReader()
-        var bytes: [UInt8] = []
-        func frame(_ rate: UInt32, _ samples: [Int16]) -> [UInt8] {
-            var out: [UInt8] = []
-            withUnsafeBytes(of: rate.littleEndian) { out += $0 }
-            withUnsafeBytes(of: UInt32(samples.count).littleEndian) { out += $0 }
-            for s in samples { withUnsafeBytes(of: s.littleEndian) { out += $0 } }
-            return out
-        }
-        bytes += frame(16_000, [1, -2, 3]) + frame(16_000, []) + frame(16_000, [4])
+        let frame = TestFrames.audio
+        let bytes = frame(16_000, [1, -2, 3]) + frame(16_000, []) + frame(16_000, [4])
         reader.feed(Array(bytes[0..<7]))
         #expect(try reader.next() == nil)
         reader.feed(Array(bytes[7...]))
-        #expect(try reader.next() == .init(sampleRate: 16_000, samples: [1, -2, 3]))
-        #expect(try reader.next()?.samples == [])
-        #expect(try reader.next()?.samples == [4])
+        #expect(try reader.next() == .audio(.init(sampleRate: 16_000, samples: [1, -2, 3])))
+        #expect(try reader.next() == .audio(.init(sampleRate: 16_000, samples: [])))
+        #expect(try reader.next() == .audio(.init(sampleRate: 16_000, samples: [4])))
         #expect(try reader.next() == nil)
         try reader.finish()
 
-        var badRate = StreamFrameReader()
-        badRate.feed(frame(0, [1]))
-        #expect(throws: StreamFrameReader.ReadError.unsupportedSampleRate) { try badRate.next() }
         var tooBig = StreamFrameReader()
         tooBig.feed(frame(192_001, [1]))
         #expect(throws: StreamFrameReader.ReadError.unsupportedSampleRate) { try tooBig.next() }
@@ -232,6 +222,25 @@ struct AudioInputTests {
         truncated.feed(Array(frame(16_000, [1, 2]).dropLast()))
         #expect(try truncated.next() == nil)
         #expect(throws: StreamFrameReader.ReadError.truncated) { try truncated.finish() }
+    }
+
+    @Test func frameReaderReadsRequestFramesBetweenAudioFrames() throws {
+        var reader = StreamFrameReader()
+        let bytes = TestFrames.request(#"{"style":"email"}"#) + TestFrames.audio(16_000, [5]) + TestFrames.request("{}")
+        // A request frame that has not fully arrived waits for the rest.
+        reader.feed(Array(bytes[0..<10]))
+        #expect(try reader.next() == nil)
+        reader.feed(Array(bytes[10...]))
+        #expect(try reader.next() == .request(Array(#"{"style":"email"}"#.utf8)))
+        #expect(try reader.next() == .audio(.init(sampleRate: 16_000, samples: [5])))
+        #expect(try reader.next() == .request(Array("{}".utf8)))
+        try reader.finish()
+
+        // The length is checked from the frame's head, before its bytes arrive.
+        var large = StreamFrameReader()
+        large.feed([0, 0, 0, 0] + TestFrames.le32(512 * 1024 + 1))
+        #expect(throws: StreamFrameReader.ReadError.requestFrameTooLarge) { try large.next() }
+        #expect(StreamFrameReader.ReadError.requestFrameTooLarge.status == 413)
     }
 
     @Test func segmenterCutsAtTheQuietestPoint() {

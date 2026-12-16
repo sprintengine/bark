@@ -242,10 +242,11 @@ struct LearnedStoreTests {
         #expect(!off.learnFromEdits)
     }
 
-    @Test func postProcessorAppliesCorrectionsAfterCasing() async {
+    @Test func postProcessorAppliesCorrectionsAfterCasing() {
         let context = PostProcessContext(appBundleID: nil, vocabulary: ["HbA1c"],
-                                         corrections: [TranscriptCorrection(from: "neve", to: "Niamh")], speechModel: model)
-        #expect(await BasicPostProcessor().process("  neve's hba1c ", context: context) == "Niamh's HbA1c")
+                                         corrections: [TranscriptCorrection(from: "neve", to: "Niamh")], speechModel: model,
+                                         style: .verbatim)
+        #expect(DictationPipeline.process("  neve's hba1c ", context: context).plainText == "Niamh's HbA1c")
     }
 
     @Test func speechModelIDFollowsTheLocation() {

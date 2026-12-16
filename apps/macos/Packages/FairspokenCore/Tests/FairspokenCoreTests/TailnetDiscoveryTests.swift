@@ -387,7 +387,7 @@ struct HostPairingTests {
         }
         #expect(throws: PairError.rateLimited(retryAfterSeconds: 30)) { try answer(429, "", retryAfter: "30") }
         #expect(throws: PairError.badRequest("unknown field `pin`")) { try answer(400, #"{"error":"unknown field `pin`"}"#) }
-        #expect(throws: PairError.unexpected("Remote transcription host returned an error (500 Internal Server Error): boom")) {
+        #expect(throws: PairError.unexpected("The transcription server returned an error (500 Internal Server Error): boom")) {
             try answer(500, #"{"error":"boom"}"#)
         }
         #expect(throws: PairError.unexpected("The host's answer wasn't understood.")) { try answer(200, "ok") }

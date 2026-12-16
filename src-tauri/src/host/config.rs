@@ -42,6 +42,21 @@ pub(super) struct HostRuntimeConfig {
 }
 
 impl HostRuntimeConfig {
+    /// The host that an app runs in its own process: one worker and the
+    /// standalone host's defaults, with nothing read from the environment.
+    /// The app's config file is laid over it.
+    pub(super) fn embedded() -> Self {
+        Self {
+            worker_count: 1,
+            queue_capacity: DEFAULT_HOST_QUEUE_CAPACITY,
+            max_active_streams: DEFAULT_HOST_MAX_ACTIVE_STREAMS,
+            max_recording_seconds: DEFAULT_HOST_MAX_RECORDING_SECONDS,
+            use_gpu: true,
+            worker_models: vec![DEFAULT_HOST_MODEL],
+            super_mode: super::super_mode::SuperModePolicy::Allow,
+        }
+    }
+
     pub(super) fn from_env() -> Result<Self, String> {
         let worker_count = env_usize("FAIRSPOKEN_HOST_WORKERS", DEFAULT_HOST_WORKERS).clamp(1, 4);
         let worker_models = parse_worker_models(
@@ -110,7 +125,7 @@ pub(super) fn parse_worker_models(
 /// the desktop app persists its settings: the operator configures the served
 /// model in the UI and it survives restarts. Environment variables only seed
 /// the first boot.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct PersistedHostConfig {
     pub(super) max_active_streams: u32,
@@ -442,8 +457,14 @@ pub(super) struct HostLiveConfig {
     /// The config file's `modelLinks`, kept as found so rewriting the file
     /// never drops them or bakes in command-line or environment links.
     saved_model_links: Mutex<BTreeMap<String, String>>,
-    /// The config file's `polishModel`, kept as found for the same reason.
+    /// The config file's `polishModel`, kept as found for the same reason
+    /// until `POST /v1/config` changes it.
     saved_polish_model: Mutex<Option<String>>,
+    /// The polish model that the host serves, or `None` for none.
+    polish_model: Mutex<Option<&'static str>>,
+    /// Whether other apps may use the host. Only an app that embeds the host
+    /// turns this off, and then pairing is off too.
+    sharing: AtomicBool,
     /// Restart-only: whether clients may get super mode at all.
     pub(super) super_mode: super::super_mode::SuperModePolicy,
     voice_activity_detection: AtomicBool,
@@ -461,6 +482,8 @@ impl HostLiveConfig {
             name: Mutex::new((String::new(), None)),
             saved_model_links: Mutex::new(BTreeMap::new()),
             saved_polish_model: Mutex::new(None),
+            polish_model: Mutex::new(None),
+            sharing: AtomicBool::new(true),
             super_mode: config.super_mode,
             voice_activity_detection: AtomicBool::new(env_bool(VAD_ENV, true)),
         }
@@ -508,6 +531,22 @@ impl HostLiveConfig {
 
     pub(super) fn set_saved_model_links(&self, saved: BTreeMap<String, String>) {
         *lock_unpoisoned(&self.saved_model_links) = saved;
+    }
+
+    pub(super) fn polish_model(&self) -> Option<&'static str> {
+        *lock_unpoisoned(&self.polish_model)
+    }
+
+    pub(super) fn set_polish_model(&self, model: Option<&'static str>) {
+        *lock_unpoisoned(&self.polish_model) = model;
+    }
+
+    pub(super) fn sharing(&self) -> bool {
+        self.sharing.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn set_sharing(&self, on: bool) {
+        self.sharing.store(on, Ordering::Relaxed);
     }
 
     fn saved_polish_model(&self) -> Option<String> {
@@ -584,6 +623,44 @@ pub(super) struct HostConfigUpdate {
     /// Absent leaves pairing alone; `null` or `""` turns it off.
     #[serde(default, deserialize_with = "deserialize_password_change")]
     pub(super) pairing_password: Option<Option<String>>,
+    /// Whether the speech detection model runs, from the next job on.
+    #[serde(default)]
+    pub(super) voice_activity_detection: Option<bool>,
+    /// Absent leaves the polish model alone; `null` (or `off`) means none.
+    #[serde(default, deserialize_with = "deserialize_model_change")]
+    pub(super) polish_model: Option<Option<String>>,
+}
+
+/// Tells an absent `polishModel` (`None`) from a `null` one (`Some(None)`).
+fn deserialize_model_change<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
+}
+
+/// What an applied update changed that the caller acts on.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct AppliedConfig {
+    /// The polish model changed, so the new one is prepared.
+    pub(super) polish_model_changed: bool,
+}
+
+/// A polish model id from `POST /v1/config`: a catalog id, or `null`, `""`
+/// or `off` for none.
+pub(super) fn parse_polish_model_change(
+    value: Option<&str>,
+) -> Result<Option<&'static str>, String> {
+    match value.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(off) if off.eq_ignore_ascii_case("off") => Ok(None),
+        Some(id) => crate::local_models::spec(id)
+            .map(|spec| Some(spec.id))
+            .map_err(|_| {
+                let valid: Vec<&str> = crate::local_models::MODELS.iter().map(|m| m.id).collect();
+                format!("polishModel must be one of {}, or null", valid.join(", "))
+            }),
+    }
 }
 
 /// Validates every supplied field before applying any of them, so a rejected
@@ -591,7 +668,7 @@ pub(super) struct HostConfigUpdate {
 pub(super) fn apply_config_update(
     update: &HostConfigUpdate,
     live: &HostLiveConfig,
-) -> Result<(), String> {
+) -> Result<AppliedConfig, String> {
     if let Some(value) = update.max_active_streams {
         if !(MIN_HOST_MAX_ACTIVE_STREAMS..=MAX_HOST_MAX_ACTIVE_STREAMS).contains(&value) {
             return Err(format!(
@@ -646,6 +723,11 @@ pub(super) fn apply_config_update(
         }
         None => None,
     };
+    let next_polish_model = update
+        .polish_model
+        .as_ref()
+        .map(|model| parse_polish_model_change(model.as_deref()))
+        .transpose()?;
 
     if let Some(value) = update.max_active_streams {
         live.max_active_streams.store(value, Ordering::Relaxed);
@@ -663,7 +745,16 @@ pub(super) fn apply_config_update(
     if let Some(auth) = next_auth {
         live.set_auth(auth);
     }
-    Ok(())
+    if let Some(on) = update.voice_activity_detection {
+        live.set_voice_activity_detection(on);
+    }
+    let mut applied = AppliedConfig::default();
+    if let Some(model) = next_polish_model {
+        applied.polish_model_changed = live.polish_model() != model;
+        live.set_polish_model(model);
+        live.set_saved_polish_model(model.map(str::to_string));
+    }
+    Ok(applied)
 }
 
 fn env_usize(name: &str, default: usize) -> usize {

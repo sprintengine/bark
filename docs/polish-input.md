@@ -211,18 +211,18 @@ lasted 2 s, so a short dictation never pays for it. It gets 1.5 s.
 
 - **Input:** app name, window title, site host and field labels. **Output:** one
   label; anything else is treated as unavailable.
-- **Provider:** whichever polish uses. Locally it runs on the already loaded
-  llama-server, never loads a model for itself, and gives up rather than wait
-  out a polish pass (`LocalModels::complete_short`). The runtime keeps
-  `--parallel 1`: streaming polish waits for the classifier before its first
-  pass (`format_context::FIRST_PASS_WAIT`), so the two never queue behind
-  each other mid-dictation, and every pass of the dictation uses one format.
-  The classifier's prompt does evict the cached polish prefix once, which
-  happens only on the first dictation into a new site or app. On Bark
-  Cloud it calls `POST /v1/format` with
-  `{appName, windowTitle, host, field}` and expects `{format}`. That endpoint
-  is not in this repository; until the Worker has it, the call returns 404, the
-  client stops asking until restart, and dictations stay `plain`.
+- **Provider:** the polish model that the app's own server has loaded. It
+  runs on the llama-server that the app shares with that server, never loads
+  a model for itself, and gives up rather than wait out a polish pass
+  (`LocalModels::complete_short`). With a Bark Server on another machine and
+  no polish model loaded on this computer, it is unavailable. The app sends
+  the decided format to the server in a request frame as soon as it settles,
+  waiting at most `format_context::FIRST_PASS_WAIT` for the classifier, and
+  again at release. A polish pass that the server starts before that frame
+  arrives uses the format that the style implies. The runtime keeps
+  `--parallel 1`, so the classifier and a polish pass never run at once. The
+  classifier's prompt does evict the cached polish prefix once, which happens
+  only on the first dictation into a new site or app.
 - **Cache:** `format-memory.json` next to settings holds `{key, format, source,
   updatedAt}` per site or app, and nothing else. A user mapping is never
   overwritten by the classifier. A timeout or failure is not cached.

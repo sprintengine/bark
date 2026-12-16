@@ -2,14 +2,14 @@
 // describes it: hosts on this computer at 127.0.0.1, then the machines on the
 // person's tailnet, which the Tailscale CLI lists. Each candidate is asked
 // for `GET /v1/hello`, and the first one in order that answers as a Bark
-// host wins.
+// host that speaks this extension's protocol wins.
 
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 
-import { DEFAULT_PORT, hello, type Hello } from './protocol'
+import { DEFAULT_PORT, hello, speaksProtocol, type Hello } from './protocol'
 
 /** One machine to ask, with its base URLs in the order to try them. */
 export type Candidate = {
@@ -332,8 +332,11 @@ async function probeCandidate(candidate: Candidate, timeoutMs: number): Promise<
 
 /**
  * Asks every candidate at once (at most 32 at a time) and answers the first
- * one in the list's order that is a Bark host. It answers as soon as that is
- * known, without waiting for the candidates after it.
+ * one in the list's order that is a Bark host that speaks this extension's
+ * protocol. It answers as soon as that is known, without waiting for the
+ * candidates after it. When no host speaks the protocol, it answers the first
+ * host that speaks another one, so that the caller can say that it needs an
+ * update.
  */
 export async function firstAnswering(candidates: readonly Candidate[], timeoutMs: number): Promise<Found | null> {
   const results: Array<Promise<Found | null>> = []
@@ -366,11 +369,13 @@ export async function firstAnswering(candidates: readonly Candidate[], timeoutMs
       }),
     )
   }
+  let other: Found | null = null
   for (const result of results) {
     const found = await result
-    if (found) return found
+    if (found && speaksProtocol(found.hello)) return found
+    other ??= found
   }
-  return null
+  return other
 }
 
 /** The environment that BuildDog's worker runs in. */

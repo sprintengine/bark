@@ -1,5 +1,6 @@
 import FairspokenCore
 import FairspokenHost
+import FairspokenSpeechHost
 import FairspokenUI
 import FairspokenUpdates
 import SwiftUI

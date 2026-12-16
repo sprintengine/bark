@@ -1,5 +1,6 @@
 import FairspokenHost
 import FairspokenSpeech
+import FairspokenSpeechHost
 import Foundation
 import FairspokenCore
 

@@ -17,7 +17,10 @@ export type SttModel =
   | "large-v2"
   | "large-v3"
   | "large-v3-turbo";
-export type TranscriptionLocation = "local" | "remote-host" | "cloud";
+// "local" is this computer's own server, which the app runs inside itself;
+// "remote-host" is the transcription host on the tailnet that the Bark Server
+// page chose.
+export type TranscriptionLocation = "local" | "remote-host";
 export type RecordingShortcutMode = "toggle" | "push-to-talk";
 
 export interface TranscriptCorrection {
@@ -34,7 +37,9 @@ export interface Settings {
   remoteUrl: string;
   remoteAuthToken: string;
   remoteTimeoutSeconds: number;
-  cloudAuthToken: string;
+  /** Lets other apps on this computer use this computer's server, with its
+   * token or its pairing password. */
+  shareServer: boolean;
   language: string;
   alwaysOnTop: boolean;
   interactionSounds: boolean;
@@ -56,7 +61,6 @@ export interface Settings {
   accessibilityInsert: boolean;
   fnPushToTalk: boolean;
   polishEnabled: boolean;
-  polishProvider: "local" | "cloud";
   polishModel: string;
   polishTones: Record<string, string>;
   polishLocalModelPath: string;
@@ -69,20 +73,27 @@ export interface Settings {
   trainingKeepDays: number;
   formatAiDetection: boolean;
   superMode: SuperMode;
-  superModeModel: string;
   /** Download links by model id, set from the Models screen (model_link.rs). */
   modelLinks: Record<string, string>;
 }
 
 export type LocalPolishPrompt = "tagged" | "instructed" | "speakoflow";
-export type SuperMode = "off" | "auto" | "on";
-export const SUPER_MODE_MODELS = ["tiny", "base", "small", "large-v3-turbo"];
+export type SuperMode = "off" | "on";
 
 export interface ModelStatus {
   model: SttModel;
   cached: boolean;
   message: string;
   modelPath: string;
+}
+
+// This computer's server (get_server_status). `url` is its address on
+// 127.0.0.1, and `pairingEnabled` says whether it has a pairing password.
+export interface ServerStatus {
+  url: string;
+  token: string;
+  sharing: boolean;
+  pairingEnabled: boolean;
 }
 
 export interface RemoteHealth {
@@ -118,7 +129,7 @@ export const DEFAULTS: Settings = {
   remoteUrl: "",
   remoteAuthToken: "",
   remoteTimeoutSeconds: 60,
-  cloudAuthToken: "",
+  shareServer: true,
   language: "en",
   alwaysOnTop: true,
   interactionSounds: true,
@@ -140,7 +151,6 @@ export const DEFAULTS: Settings = {
   accessibilityInsert: false,
   fnPushToTalk: false,
   polishEnabled: false,
-  polishProvider: "cloud",
   polishModel: "speakoflow-mini",
   polishTones: {},
   polishLocalModelPath: "",
@@ -151,7 +161,6 @@ export const DEFAULTS: Settings = {
   trainingKeepDays: 0,
   formatAiDetection: false,
   superMode: "off",
-  superModeModel: "small",
   modelLinks: {},
 };
 
@@ -182,7 +191,8 @@ export function normalizeSettings(settings: Partial<Settings>): Settings {
     noteRetentionMinutes: snapToChoice(retentionMinutes, NOTE_RETENTION_CHOICES, DEFAULTS.noteRetentionMinutes),
     remoteUrl: (settings.remoteUrl ?? "").trim().replace(/\/+$/, ""),
     remoteTimeoutSeconds: Math.max(5, Math.min(300, Math.round(Number(settings.remoteTimeoutSeconds ?? DEFAULTS.remoteTimeoutSeconds)))),
-    cloudAuthToken: (settings.cloudAuthToken ?? "").trim(),
+    transcriptionLocation: settings.transcriptionLocation === "remote-host" ? "remote-host" : "local",
+    shareServer: settings.shareServer ?? DEFAULTS.shareServer,
     polishEnabled: settings.polishEnabled ?? DEFAULTS.polishEnabled,
     polishTones: normalizePolishTones(settings.polishTones ?? DEFAULTS.polishTones),
     contextAwareness: settings.contextAwareness ?? DEFAULTS.contextAwareness,
@@ -206,10 +216,7 @@ export function normalizeSettings(settings: Partial<Settings>): Settings {
     fnPushToTalk: settings.fnPushToTalk ?? DEFAULTS.fnPushToTalk,
     useGpu: settings.useGpu ?? DEFAULTS.useGpu,
     voiceActivityDetection: settings.voiceActivityDetection ?? DEFAULTS.voiceActivityDetection,
-    superMode: settings.superMode === "auto" || settings.superMode === "on" ? settings.superMode : "off",
-    superModeModel: settings.superModeModel && SUPER_MODE_MODELS.includes(settings.superModeModel)
-      ? settings.superModeModel
-      : DEFAULTS.superModeModel,
+    superMode: settings.superMode === "on" ? "on" : "off",
     modelLinks: normalizeModelLinks(settings.modelLinks ?? DEFAULTS.modelLinks),
   };
 }

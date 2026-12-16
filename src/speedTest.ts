@@ -106,7 +106,6 @@ interface SpeedTestCapture {
   transcribeMs: number;
   engine: string;
   model: string;
-  previewMode: "chunked" | "final-only" | "unknown";
 }
 
 interface SpeedTestRecord {
