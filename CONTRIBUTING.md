@@ -38,22 +38,32 @@ Run the same checks CI runs:
 ```bash
 npm run build                                               # type-check + bundle the frontend
 cargo test --manifest-path src-tauri/Cargo.toml             # backend tests
+cargo test -p bark-core                                     # the text pipeline and the cleanup corpus
 cargo build --manifest-path src-tauri/Cargo.toml --features whisper   # optional engine still compiles
-cargo deny --manifest-path src-tauri/Cargo.toml check licenses        # if you added a dependency
+cargo deny check licenses                                   # if you added a dependency
 ```
+
+The text pipeline (the dictionary, cleanup, spoken forms, styles and the
+polish model's input) lives once, in `crates/bark-core`. The desktop app, the
+transcription host and the Mac apps all call it. If you change how text comes
+out, change it there and run `apps/macos/scripts/test.sh` too, which builds the
+library for the Mac apps.
 
 Guidelines:
 
 - Keep pull requests focused: one change per PR, with a description of what
   changed and how you verified it (screenshots for UI changes).
 - Title the pull request as a Conventional Commit (`feat: …`, `fix(host): …`).
-  Pull requests are squash-merged with that title, and the release workflow
-  reads it to pick the next version, so `main` never takes merge commits.
+  Pull requests are merged with a merge commit that takes that title, so each
+  commit on the branch is kept. The release workflow reads only the merge
+  commits on `main` to pick the next version, so the title is what counts,
+  but write each commit as a Conventional Commit too so that the history
+  reads well.
 - Add or update tests for behavior changes in the Rust backend.
 - Local transcription must keep working with no network and no account. Cloud
   features are optional and must stay off by default.
 - New dependencies need a license compatible with MIT (CI enforces the allow
-  list in `src-tauri/deny.toml`).
+  list in `deny.toml`).
 
 ## License
 

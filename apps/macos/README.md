@@ -16,7 +16,7 @@ Server exactly as they talk to the Rust `transcription-host`. The architecture f
 
 ```sh
 cd apps/macos
-brew install xcodegen                 # once
+brew install xcodegen                 # once; Rust (rustup) is needed too, for bark-core
 scripts/setup-signing.sh              # once per machine: a stable signing identity (see below)
 scripts/build.sh                      # Debug, both apps → build/Build/Products/Debug/{Bark,Bark Server}.app
 scripts/build.sh release              # Release, both apps
@@ -310,9 +310,14 @@ dictation can still be pasted again.
 
 ## Cleanup and styles
 
-Every dictation goes through `DictationPipeline` (FairspokenCore) before it is pasted: the user's
-vocabulary casing, then cleanup, then the user's corrections, then the style's layout. It is
-deterministic, uses no models and no network, and takes well under 2 ms for a typical dictation.
+Every dictation goes through `DictationPipeline` before it is pasted: the user's vocabulary casing,
+then cleanup, then the user's corrections and snippets, then the style's layout. It is deterministic,
+uses no models and no network, and takes well under 2 ms for a typical dictation. The pipeline itself
+is the Rust crate `crates/bark-core`, which the desktop app and the Rust host also use. The
+`BarkCore` package (`Packages/BarkCore`) wraps it for Swift: `scripts/build-bark-core.sh` builds the
+crate as a static library for `aarch64-apple-darwin`, generates the Swift bindings with UniFFI and
+packs `BarkCoreFFI.xcframework`. `build.sh` and `test.sh` run it first, and the generated files are
+not committed. The crate's README lists the rules and where they differ from the old Swift code.
 
 **Cleanup** (`TranscriptCleanup`) is a precision-first rule set. A wrongly deleted word is worse
 than a missed fix, so every rule needs clear evidence and anything ambiguous is left as heard:
@@ -336,9 +341,9 @@ than a missed fix, so every rule needs clear evidence and anything ambiguous is 
 
 Quoted speech is never changed. Settings › Transcription has three switches (`cleanupFillers`,
 `cleanupSelfCorrections`, `cleanupSpokenCommands`, all on). The golden fixtures in
-`Packages/FairspokenCore/Tests/FairspokenCoreTests/Fixtures/cleanup-fixtures.jsonl` (345 cases, 179
-of them must-not-change) report exact matches per category and a harm count of content words
-wrongly removed or added, which must stay at 0.
+`crates/bark-core/tests/fixtures/cleanup-fixtures.jsonl` (345 cases, 179 of them must-not-change)
+report exact matches per category and a harm count of content words wrongly removed or added, which
+must stay at 0. Run them with `cargo test -p bark-core`.
 
 **Styles** (`DictationStyle`): Verbatim (vocabulary and corrections only), Casual (light cleanup, the
 speaker's casing, no full stop on a short single message), Clean (the default), Email (a spoken
@@ -633,7 +638,9 @@ FairspokenServer/                Bark Server
 Packages/
   FairspokenCore/                platform-neutral core + tests: frame codec, URL policy, protocol types, SSE parser,
                                  host events/stats/live-state reducer, polling differ, simulator, settings/history models,
-                                 edit diff and learned dictionary, transcript cleanup, styles and the post-processing pipeline
+                                 edit diff and learned dictionary, and the post-processing context
+  BarkCore/                      the Swift face of crates/bark-core (styles, cleanup, the pipeline, note edits);
+                                 its XCFramework and generated bindings come from scripts/build-bark-core.sh
   FairspokenSpeech/              FairspokenSpeech: the only FluidAudio code (pinned 0.17.5): model registry, the client's engine,
                                  the server's worker pool (shared weights, one decoder per worker);
                                  FairspokenWhisper (client only): the only WhisperKit code (pinned 1.1.1), the

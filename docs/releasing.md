@@ -353,9 +353,10 @@ never update again; keep backups outside this machine.
 ## First release on the new repository
 
 1. **Repository settings.** Public (installed apps read the feeds without
-   credentials; `verify-public` fails on a private repository). Set
-   `squash_merge_commit_title=PR_TITLE` and `squash_merge_commit_message=PR_BODY`,
-   since the squashed PR title decides the next version. Actions: allow
+   credentials; `verify-public` fails on a private repository). Allow merge
+   commits only, and set `merge_commit_title=PR_TITLE` and
+   `merge_commit_message=PR_BODY`, since the merge commit's title, which is
+   the PR title, decides the next version. Actions: allow
    workflows to create releases (Settings → Actions → Workflow permissions:
    read and write).
 2. **Tag.** `v0.1.0` must be in the repository (`git push origin v0.1.0`) so

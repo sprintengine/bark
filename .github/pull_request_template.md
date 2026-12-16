@@ -7,5 +7,5 @@
 <!-- Tests added/run, manual steps, screenshots for UI changes. -->
 
 - [ ] `npm run build` passes
-- [ ] `cargo test --manifest-path src-tauri/Cargo.toml` passes
+- [ ] `cargo test --manifest-path src-tauri/Cargo.toml` and `cargo test -p bark-core` pass
 - [ ] Local transcription still works with no network and no account
