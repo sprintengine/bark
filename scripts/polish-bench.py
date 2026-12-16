@@ -146,7 +146,7 @@ FORMAT_CASES = [
 
 # (name, lead-in (unused by the shipped prompt), raw, must_contain[], must_not_contain[])
 HELD_OUT = [
- ("cont-lower", "Whisperflow has functionality for", "interpreting if the user is going to quote or make a quotation.", [r"^interpreting if the user"], [r"functionality for"]),
+ ("cont-lower", "The editor has functionality for", "interpreting if the user is going to quote or make a quotation.", [r"^interpreting if the user"], [r"functionality for"]),
  ("cont-after-period", "That is the first problem.", "the second problem is that it inserts random words", [r"^The second problem"], [r"first problem"]),
  ("cont-frag-both", "So we don't need to worry", "about the advertisements that we'll put into the", [r"^about the advertisements", r"into the\W*$"], [r"rocket|hypercube"]),
  ("corr-time", None, "remind me at six pm no wait make that seven thirty pm to call the dentist", [r"seven thirty|7:30"], [r"\bsix\b|\b6\b", r"no wait"]),

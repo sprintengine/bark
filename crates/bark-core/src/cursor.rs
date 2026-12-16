@@ -220,7 +220,7 @@ mod tests {
             repair_fragment_edges(
                 "interpreting if the user is going to quote.",
                 "Interpreting if the user is going to quote.",
-                "Whisperflow has functionality for",
+                "The editor has functionality for",
                 false
             ),
             "interpreting if the user is going to quote."
