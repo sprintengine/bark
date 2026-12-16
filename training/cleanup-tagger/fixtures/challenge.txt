@@ -1,0 +1,80 @@
+# Hand-written cases for eval.py, separate from the generator's templates.
+# Each line is: what the recognizer printed ||| what should come out.
+# "\n" in the target is a line break. The labels are derived by aligning the
+# two (eval.load_challenge); a word that is missing from the target is removed.
+#
+# Near misses: nothing here may be removed.
+I like the new layout. ||| I like the new layout.
+It looks like the build failed again. ||| It looks like the build failed again.
+Do you know where the keys are? ||| Do you know where the keys are?
+It's 42, not 24. ||| It's 42, not 24.
+She said scratch that and walked out. ||| She said scratch that and walked out.
+Open src/lib.rs and look at line 42. ||| Open src/lib.rs and look at line 42.
+Run npm install, then npm run build. ||| Run npm install, then npm run build.
+No, that's fine. ||| No, that's fine.
+Sorry, I can't make it on Tuesday. ||| Sorry, I can't make it on Tuesday.
+Actually, Thursday works better for me. ||| Actually, Thursday works better for me.
+I know that that is wrong. ||| I know that that is wrong.
+It's very, very good. ||| It's very, very good.
+No, no, no, that's not it. ||| No, no, no, that's not it.
+We had had enough by then. ||| We had had enough by then.
+The function returns no value. ||| The function returns no value.
+I mean it this time. ||| I mean it this time.
+Wait until Sarah gets back. ||| Wait until Sarah gets back.
+There's a scratch on the screen. ||| There's a scratch on the screen.
+Bye bye, see you soon. ||| Bye bye, see you soon.
+Set the timeout to 30 seconds, not 3. ||| Set the timeout to 30 seconds, not 3.
+Delete the line that says um. ||| Delete the line that says um.
+What kind of file is it? ||| What kind of file is it?
+I would rather stay in tonight. ||| I would rather stay in tonight.
+Like I said, it's fine. ||| Like I said, it's fine.
+The path is ~/Downloads/report.pdf. ||| The path is ~/Downloads/report.pdf.
+Use git rebase main, then force push. ||| Use git rebase main, then force push.
+Is it on Tuesday or Wednesday? ||| Is it on Tuesday or Wednesday?
+Call me at 10:30, not 11. ||| Call me at 10:30, not 11.
+We need a new line of products. ||| We need a new line of products.
+Think of it as a sort of filter. ||| Think of it as a sort of filter.
+He said no wait times were expected. ||| He said no wait times were expected.
+The second one, not the first one, is the stable release. ||| The second one, not the first one, is the stable release.
+I'm sorry to hear that, I hope you feel better soon. ||| I'm sorry to hear that, I hope you feel better soon.
+Never mind the noise in the background. ||| Never mind the noise in the background.
+i like the new layout ||| I like the new layout.
+do you know where the keys are ||| Do you know where the keys are?
+it's 42 not 24 ||| It's 42, not 24.
+no that's fine thanks ||| No, that's fine, thanks.
+# Things to remove.
+Um, so I think we should ship it. ||| So I think we should ship it.
+Let's meet on Tuesday, no wait, Wednesday at ten. ||| Let's meet on Wednesday at ten.
+Send it to Sarah. Scratch that. Send it to John. ||| Send it to John.
+I think we I think we should use the smaller model. ||| I think we should use the smaller model.
+The the button doesn't work. ||| The button doesn't work.
+And we could use, you know, these accent colours. ||| And we could use these accent colours.
+Can you can we move the call to three? ||| Can we move the call to three?
+Book the room for Friday, sorry, Thursday afternoon. ||| Book the room for Thursday afternoon.
+uh can you check the logs ||| Can you check the logs?
+the budget is four hundred euros no sorry five hundred euros ||| The budget is five hundred euros.
+Deploy it to staging, sorry, deploy it to production. ||| Deploy it to production.
+We should, um, probably write a test first. ||| We should probably write a test first.
+The m the actual mock-up has disappeared. ||| The actual mock-up has disappeared.
+I'm looking at at it now. ||| I'm looking at it now.
+So, uh, what's the plan for Monday? ||| So what's the plan for Monday?
+Thanks for the update. New paragraph. The numbers look fine. ||| Thanks for the update.\nThe numbers look fine.
+Set the colour to blue, I mean green. ||| Set the colour to green.
+Mm-hmm. Yeah, that works. ||| Yeah, that works.
+It was like, really slow. ||| It was really slow.
+Can you send the the report to Priya by Friday? ||| Can you send the report to Priya by Friday?
+My train gets in at four. Actually, no, at five. ||| My train gets in at five.
+Ask Sam, no, ask Laura to review it. ||| Ask Laura to review it.
+I was going to I want to rename the setting. ||| I want to rename the setting.
+please review the uh the proposal before monday ||| Please review the proposal before Monday.
+We could. We could ship it tomorrow. ||| We could ship it tomorrow.
+Open the settings page, um, and change the default. ||| Open the settings page and change the default.
+Erm, the download stalls at about ninety percent. ||| The download stalls at about ninety percent.
+# Punctuation and case only.
+can you check why the build is failing on main ||| Can you check why the build is failing on main?
+thanks sarah that's really helpful ||| Thanks, Sarah, that's really helpful.
+the steps are clone the repo run the installer and start the dev server ||| The steps are: clone the repo, run the installer and start the dev server.
+I think. We should ship it on Friday. ||| I think we should ship it on Friday.
+what time is the meeting tomorrow ||| What time is the meeting tomorrow?
+hi john just checking in about the invoice ||| Hi John, just checking in about the invoice.
+The tests pass. but the build is still slow. ||| The tests pass, but the build is still slow.
