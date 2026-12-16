@@ -3,10 +3,13 @@
 //! corrections and snippets, and the style's layout. It is pure and fast: a
 //! typical dictation takes well under two milliseconds.
 
+use std::sync::Arc;
+
 use crate::corrections::{self, Correction, Snippet};
 use crate::dictionary_match;
 use crate::layout;
 use crate::style::Style;
+use crate::tagger::WordTagger;
 use crate::text::{self, Token};
 use crate::transcript_cleanup::{
     self, CleanupEdit, CleanupOptions, EditKind, PositionedEdit, StageOptions,
@@ -44,6 +47,10 @@ pub struct Dictation {
     /// The user's spoken commands switch, which also turns the layout's spoken
     /// cues ("heading", "bullet point") on and off.
     pub spoken_cues: bool,
+    /// The cleanup tagger, when the caller has loaded one. It makes the
+    /// deletions of English text instead of the rules (`crate::tagger`).
+    /// Without one, the rules do, and the output is what it always was.
+    pub tagger: Option<Arc<dyn WordTagger>>,
 }
 
 /// A processed dictation.
@@ -85,7 +92,12 @@ pub fn process(raw: &str, dictation: &Dictation) -> Processed {
             .iter()
             .map(|term| dictionary_match::DictionaryEntry::new(term)),
     );
-    transcript_cleanup::run(&mut lines, dictation.cleanup, &options);
+    transcript_cleanup::run(
+        &mut lines,
+        dictation.cleanup,
+        &options,
+        dictation.tagger.as_deref(),
+    );
     let mut edits: Vec<PositionedEdit> = lines.iter().flat_map(|l| l.edits.clone()).collect();
     let mut tokens = transcript_cleanup::flatten(&lines);
 

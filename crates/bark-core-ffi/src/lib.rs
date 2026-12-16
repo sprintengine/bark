@@ -729,6 +729,7 @@ pub fn process_dictation(raw: String, input: PipelineInput) -> PipelineOutput {
         allows_rich_text: input.allows_rich_text,
         layout: true,
         spoken_cues: switches.spoken_commands,
+        tagger: None,
     };
     let out = pipeline::process(&raw, &dictation);
     PipelineOutput {

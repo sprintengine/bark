@@ -15,7 +15,9 @@
 //!    pipeline runs first;
 //! 2. spoken commands ("comma", "new line");
 //! 3. deletions (`remove_disfluencies`): fillers, stutters, repeats, cue
-//!    corrections, restarts and soft fillers;
+//!    corrections, restarts and soft fillers. When the caller gives a cleanup
+//!    tagger (`crate::tagger`), it makes the deletions of English lines
+//!    instead of these rules (`tagged.rs`). Without one, nothing changes;
 //! 4. spoken forms (`spoken_forms::write_spoken_forms`);
 //! 5. the punctuation tidy, the stray full stop and stray capital rules, the
 //!    split contraction ("I d like"), sentence case, and the casual style's
@@ -24,6 +26,7 @@
 mod commands;
 mod deletions;
 mod punctuation;
+mod tagged;
 mod work;
 
 pub(crate) use deletions::is_number;
@@ -32,6 +35,7 @@ pub(crate) use punctuation::tidy_trail;
 
 use crate::dictionary_match::DictionaryEntry;
 use crate::polish_input::Format;
+use crate::tagger::WordTagger;
 use crate::text::{self, Token};
 use serde::{Deserialize, Serialize};
 pub(crate) use work::{is_code_like, Work};
@@ -352,8 +356,14 @@ fn each_line(lines: &mut [Line], options: &StageOptions, step: impl Fn(&mut Work
 }
 
 /// Runs the cleanup steps that `cleanup` turns on, in the documented order,
-/// on lines that the dictionary stage has already seen.
-pub(crate) fn run(lines: &mut [Line], cleanup: CleanupOptions, options: &StageOptions) {
+/// on lines that the dictionary stage has already seen. With a `tagger`, it
+/// makes the deletions of English lines instead of the rules.
+pub(crate) fn run(
+    lines: &mut [Line],
+    cleanup: CleanupOptions,
+    options: &StageOptions,
+    tagger: Option<&dyn WordTagger>,
+) {
     if cleanup.is_empty() {
         return;
     }
@@ -361,7 +371,7 @@ pub(crate) fn run(lines: &mut [Line], cleanup: CleanupOptions, options: &StageOp
         each_line(lines, options, Work::apply_spoken_commands);
     }
     if cleanup.deletes() {
-        remove_disfluencies_in(lines, cleanup, options);
+        remove_disfluencies_in(lines, cleanup, options, tagger);
     }
     if cleanup.spoken_forms && options.is_english() {
         each_line(lines, options, Work::apply_spoken_forms);
@@ -386,12 +396,24 @@ pub(crate) fn run(lines: &mut [Line], cleanup: CleanupOptions, options: &StageOp
 }
 
 /// The deletions, with the line rule: a line that would be left with no letter
-/// or digit is restored exactly as it was.
-fn remove_disfluencies_in(lines: &mut [Line], cleanup: CleanupOptions, options: &StageOptions) {
+/// or digit is restored exactly as it was. A tagger, when there is one, makes
+/// the deletions of English lines. If it fails on a line, the rules do that
+/// line.
+fn remove_disfluencies_in(
+    lines: &mut [Line],
+    cleanup: CleanupOptions,
+    options: &StageOptions,
+    tagger: Option<&dyn WordTagger>,
+) {
+    let tagger = tagger.filter(|_| options.is_english());
     for line in lines.iter_mut() {
         let before = line.tokens.clone();
         let mut work = Work::new(std::mem::take(&mut line.tokens), options);
-        work.remove_disfluencies(cleanup);
+        let tagged = tagger.is_some_and(|tagger| work.apply_tagger(tagger, cleanup).is_ok());
+        if !tagged {
+            work = Work::new(before.clone(), options);
+            work.remove_disfluencies(cleanup);
+        }
         let emptied = !work
             .tokens
             .iter()
@@ -409,7 +431,7 @@ fn remove_disfluencies_in(lines: &mut [Line], cleanup: CleanupOptions, options: 
 /// kept as "\n".
 pub fn clean(text: &str, cleanup: CleanupOptions, options: &StageOptions) -> CleanupOutput {
     let mut lines = lines(text);
-    run(&mut lines, cleanup, options);
+    run(&mut lines, cleanup, options, None);
     let edits = lines.iter().flat_map(|l| l.edits.clone()).collect();
     CleanupOutput {
         text: join_lines(&lines),
@@ -422,7 +444,7 @@ pub fn clean(text: &str, cleanup: CleanupOptions, options: &StageOptions) -> Cle
 /// fillers, removed line by line.
 pub fn remove_disfluencies(text: &str, options: &StageOptions) -> String {
     let mut lines = lines(text);
-    remove_disfluencies_in(&mut lines, CleanupOptions::FULL, options);
+    remove_disfluencies_in(&mut lines, CleanupOptions::FULL, options, None);
     rebuild(text, &lines)
 }
 
@@ -458,7 +480,7 @@ pub fn tidy(text: &str, language: &str, capitalised_terms: &[String]) -> String 
             .collect(),
     };
     let mut lines = lines(text);
-    run(&mut lines, CleanupOptions::TIDY, &options);
+    run(&mut lines, CleanupOptions::TIDY, &options, None);
     rebuild(text, &lines)
 }
 
