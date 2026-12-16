@@ -63,8 +63,11 @@ const PHANTOM_PHRASES: &[&str] = &[
     "mm hmm",
     "mhm",
     "uh huh",
-    "hmm",
 ];
+/// Fillers that a chunk of background noise often decodes to. A chunk whose
+/// whole text is one of these says nothing, so it is dropped however much
+/// voiced sound it holds. "Yeah" is left out because people dictate it.
+const FILLER_CHUNKS: &[&str] = &["uh", "um", "er", "erm", "hmm"];
 /// Saying the shortest of those aloud takes about this much voiced audio. A
 /// chunk with less that still "says" one did not hear it.
 const PHANTOM_MIN_SPEECH_MS: usize = 450;
@@ -2086,17 +2089,21 @@ fn normalize_transcript_word(word: &str) -> String {
 /// the phrase alone is something people really dictate ("Thank you." closes
 /// many emails), and quiet audio alone is often real speech. Only a chunk that
 /// starts fresh after a silence gap qualifies — one that overlaps its
-/// predecessor carries real speech by construction.
+/// predecessor carries real speech by construction. A chunk whose whole
+/// text is a filler (`FILLER_CHUNKS`) is a phantom whatever its audio holds.
 fn is_phantom_phrase(text: &str, job: &WhisperChunkJob) -> bool {
-    if job.overlaps_previous {
-        return false;
-    }
     let spoken = text
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .map(str::to_lowercase)
         .collect::<Vec<_>>()
         .join(" ");
+    if FILLER_CHUNKS.contains(&spoken.as_str()) {
+        return true;
+    }
+    if job.overlaps_previous {
+        return false;
+    }
     PHANTOM_PHRASES.contains(&spoken.as_str())
         && audio_activity_stats(&job.pcm_i16, job.sample_rate).active_speech_ms
             < PHANTOM_MIN_SPEECH_MS
@@ -3215,6 +3222,24 @@ mod tests {
         assert_eq!(jobs.len(), 2);
         assert_eq!(jobs[0].pcm_i16.len(), (109 + 3) * 512, "cut in the middle of the pause");
         assert!(!jobs[1].overlaps_previous, "a cut at a pause needs no overlap");
+    }
+
+    #[test]
+    fn a_chunk_that_decodes_to_a_lone_filler_is_dropped() {
+        let job = |overlaps_previous| WhisperChunkJob {
+            index: 0,
+            // Two seconds of loud audio: plenty of voiced sound.
+            pcm_i16: speech_then_silence(16_000, 2_000, 0),
+            sample_rate: 16_000,
+            overlaps_previous,
+        };
+        for filler in ["Uh.", "um", "Er...", "ERM!", "Hmm?", " uh "] {
+            assert!(is_phantom_phrase(filler, &job(false)), "{filler}");
+            assert!(is_phantom_phrase(filler, &job(true)), "{filler}");
+        }
+        for kept in ["Yeah.", "Uh, send it.", "um what", "Hmmm", "Thank you."] {
+            assert!(!is_phantom_phrase(kept, &job(false)), "{kept}");
+        }
     }
 
     #[test]
