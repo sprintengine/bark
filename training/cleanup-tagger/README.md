@@ -9,10 +9,9 @@ heads. It runs on the CPU in a few tens of milliseconds, and because it can
 only keep, drop, punctuate or recase words that were heard, it cannot invent
 text.
 
-Nothing here runs inside the apps yet. This folder trains the model, exports
-it and measures it against the rules. Integration into Rust and Swift is a
-separate change, and it only makes sense if the evaluation below shows that
-the tagger beats the rules.
+This folder trains the model, exports it and measures it against the rules.
+The apps run it through bark-core when a model is on the computer (see
+[In the apps](#in-the-apps)).
 
 ## Results
 
@@ -255,6 +254,64 @@ and delete them when the run is done.
 | `test_pipeline.py` | cheap checks of the above (`python3 -I test_pipeline.py`) |
 | `fixtures/` | the decoder cases, the challenge set and a data sample |
 
+## In the apps
+
+bark-core runs the exported model (`crates/bark-core/src/tagger`). It ports
+`contract.py` and `runtime.py` line by line and reproduces
+`fixtures/decode.json`. The model runtime, ONNX Runtime with the
+`tokenizers` crate, is behind bark-core's `tagger` feature. Both hosts have
+it: the Rust host directly, and the Swift host in Bark and Bark Server
+through `bark-core-ffi`, whose XCFramework links ONNX Runtime statically.
+
+No model is downloaded. To use one, put a model directory, as `export.py`
+writes it, in a folder called `cleanup-tagger` next to the host's config
+file, or name the folder with `cleanupTagger` in the config file or
+`FAIRSPOKEN_HOST_CLEANUP_TAGGER`. The host needs `runtime.json`,
+`tokenizer.json` and the ONNX file that `runtime.json` names. The thresholds
+are the ones in `runtime.json`; `thresholds.json` is only an input to
+`export.py`, and the host ignores it. The host reports the model's id, the
+start of its SHA-256, in `/v1/stats`, and lists `cleanupTagger` in the
+features of `/v1/hello`. `src-tauri/src/host/PROTOCOL.md` ("The cleanup
+tagger") has the details.
+
+When a model is loaded, it makes the deletions of English dictations instead
+of the rules, and the rest of the cleanup runs as before. A model that is
+missing or broken is logged in one line, and the rules carry on.
+
+`cargo run --release -p bark-core --features tagger --example cleanup_tagger
+-- <model dir>` cleans JSON lines of `{"text": ...}` from standard input, for
+comparing with `runtime.py`. With `--probabilities` it prints each word's
+probabilities instead, and with `--latency` it times the model.
+
+What was checked:
+
+- With the same ONNX Runtime (1.24.2, the version that the `ort` crate
+  links), the Rust runtime's probabilities are bit for bit those of
+  `runtime.py`, and its text is identical on every transcript tried: the
+  challenge set and the data sample here (112 transcripts), and the owner's
+  held-out dictations, for both the generated-data model and the fine-tuned
+  one.
+- `runtime.py` on a newer ONNX Runtime (1.32) gives slightly different int8
+  results. On the 112 public transcripts, 4 of the fine-tuned model's texts
+  differ and none of the generated-data model's. Every difference is a word
+  whose label or probability sits near its threshold. The float32 model
+  differs by at most 0.00002 and changes no label, so the difference comes
+  from the int8 kernels of the two versions, not from the port. Pin the same
+  ONNX Runtime in Python when comparing.
+- The thread count does not change the output.
+
+Latency of the Rust runtime on an M4, for a whole transcript, model and
+decoder together, int8 model:
+
+| words | p50, 1 thread | p50, 2 threads | p50, 4 threads |
+|---|---|---|---|
+| 10 | 1.0 ms | 1.0 ms | 1.2 ms |
+| 100 | 8.7 ms | 7.7 ms | 7.7 ms |
+| 400 | 41.4 ms | 34.6 ms | 33.1 ms |
+
+The hosts run it on two threads, which leaves the other cores to the speech
+model.
+
 ## Publishing
 
 Nothing is published yet, and the model files stay outside the repository.
@@ -272,8 +329,10 @@ should follow the same pattern:
    way as the speech and polish models. The app must check `runtime.json`
    with the same strict rules as `contract.validate_runtime`.
 
-The Rust side already has ONNX Runtime (`ort`). The macOS app has no ONNX
-Runtime, so it should run the Core ML package rather than add one.
+Both apps now run the ONNX file through bark-core. Linking ONNX Runtime adds
+about 19 MB to each Mac app's stripped executable (7 MB compressed). Running
+the Core ML package on the Mac instead would avoid that, but it would be a
+second runtime with its own checks, so it is left for later.
 
 Only a model trained on generated data alone could be published without
 asking, and that model is not good enough. The model that is good enough was

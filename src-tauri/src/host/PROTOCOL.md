@@ -69,7 +69,7 @@ Identifies a Bark host to a scanning client. Answers `200`:
   "name": "Studio Mac",           // operator-set display name, else the machine's host name
   "serverVersion": "0.4.0",
   "auth": "password",             // none: no token | password: pair with POST /v1/pair | token: token set, no pairing password
-  "features": ["polish"]          // optional routes this host serves (below)
+  "features": ["polish"]          // optional routes and capabilities this host has (below)
 }
 ```
 
@@ -83,12 +83,15 @@ brought the transcription request and answer of
 whose `protocol` it speaks, and says that a host it was given by hand needs
 updating when it does not.
 
-`features` names the optional routes that the host serves. Today the only
-name is `polish`, for [`POST /v1/polish`](#post-v1polish-optional). A client
-checks for a name before it calls the route. A host that answers without
-`features`, or without the name in it, does not serve the route, and the
-client carries on without it. Clients ignore names they do not know. Adding a
-name does not change `protocol`.
+`features` names the optional routes that the host serves and the optional
+capabilities that it has. `polish` is
+[`POST /v1/polish`](#post-v1polish-optional). A client checks for a name
+before it calls the route. A host that answers without `features`, or
+without the name in it, does not serve the route, and the client carries on
+without it. `cleanupTagger` says that a cleanup tagger makes the deletions
+of the host's cleanup (see [The cleanup tagger](#the-cleanup-tagger)). It
+needs nothing from the client. Clients ignore names they do not know. Adding
+a name does not change `protocol`.
 
 ### POST /v1/pair (no auth)
 
@@ -391,6 +394,7 @@ when no stream, queued or running job remains.
   "pairingPasswordSource": "saved",          // env | saved | null (pairing off)
   "voiceActivityDetection": true,            // the speech detection model is on
   "polishModel": null,                       // the polish model's id, or null for none
+  "cleanupTagger": null,                     // the cleanup tagger's model id, or null for the rules
   "model": "parakeet-tdt-0.6b-v3",          // or "mixed" when workers differ
   "models": [                                // every model this build can serve
     { "id": "parakeet-tdt-0.6b-v3", "name": "Parakeet TDT 0.6B v3",
@@ -425,6 +429,10 @@ for display only; the pairing rate limit uses the last hop (see
 `models` sizes are on-disk bytes when installed, else the download size.
 `queue[].id` and `workers[].job.id` are job ids and `streams[].id` stream ids,
 matching the ids in `/v1/events`.
+
+`cleanupTagger` is the model id of the loaded cleanup tagger: the first
+twelve hex digits of its model file's SHA-256, such as `"3f2a9c1d8e7b"`. It
+is `null` while the rules make the deletions. It is never the model's path.
 
 ### GET /v1/events
 
@@ -611,7 +619,9 @@ it. No error message quotes the request.
 2. **cleanup.** bark-core's pipeline runs on `rawText`: the dictionary stage,
    the cleanup that the style and the switches allow, the corrections and
    snippets, and the style's layout. That is `cleanedText`, its `edits` and,
-   for a rich-text destination of a style that has one, its `html`.
+   for a rich-text destination of a style that has one, its `html`. On a
+   host with a cleanup tagger, the tagger makes the deletions of English
+   text (see [The cleanup tagger](#the-cleanup-tagger)).
 3. **polish**, when `polish` is `true`, the host has a polish model ready,
    the style is not `verbatim` and the destination is not a terminal. The
    model rewrites `rawText` in `tone` and `format`. Its answer goes through the
@@ -774,6 +784,46 @@ The answer is `200` with the headers, framing and `: ping` heartbeat of
   a client knows that it is subscribed.
 
 Live text never appears in `/v1/events`.
+
+### The cleanup tagger
+
+A cleanup tagger is a small model that labels each word of a transcript:
+keep it, or drop it as a filler, a restart, a corrected phrase or the cue of
+a correction, with the mark that should follow it and a change to its case.
+`training/cleanup-tagger` trains it and describes it. When a host has one,
+it makes the deletions of step 2 for English text instead of the rules.
+Everything else in step 2 stays as it was: the dictionary, the spoken
+commands and spoken forms, the punctuation tidy and sentence case, the
+corrections and snippets, and the layout. The person's switches and the
+style still decide which kinds of deletion may happen, a quoted word is
+never changed, and other languages use the rules. A client asks for nothing
+and gets the same answer fields. `edits` lists the tagger's deletions with
+the same kinds as the rules' (`filler`, `repetition`, `restart`,
+`selfCorrection`), and the marks and capitals that it changed as
+`punctuation`.
+
+The model is never downloaded. The owner puts a model directory, as
+`training/cleanup-tagger/export.py` writes it, on the host's computer:
+
+- By default, the host looks for it in a folder called `cleanup-tagger`
+  next to its config file. For the standalone Rust host that is the folder
+  of `FAIRSPOKEN_HOST_CONFIG_PATH`, or of the default `host-config.json`.
+  For a host inside an app, it is the app's own data folder, beside the
+  app's host config file.
+- `cleanupTagger` in the host config file names another folder. A relative
+  path is relative to the config file's folder. `off` turns the tagger off.
+- `FAIRSPOKEN_HOST_CLEANUP_TAGGER` does the same and wins over the file.
+
+The setting is read at startup only. The host loads the model in the
+background, so dictations that arrive first use the rules. A model that is
+missing, fails its checks (the strict checks of `runtime.json`, and the
+model file's size and SHA-256) or cannot run is logged in one line with the
+reason, and the rules make the deletions. It never stops the host or fails a
+dictation. If the tagger fails on a line of text, the rules do that line.
+
+`/v1/stats` reports the model id as `cleanupTagger`, and `/v1/hello` lists
+`cleanupTagger` in `features` while a model is loaded. Neither reports where
+the model is.
 
 ## Super mode (optional)
 
