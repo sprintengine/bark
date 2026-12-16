@@ -62,6 +62,19 @@ Never put window titles, URLs or text from around the caret into a local
 prompt. Small models repeat any lead-in they are shown. The destination
 reaches the model only as the compact `<format>` label.
 
+This was measured again in December 2026 on the bench's three lead-in cases
+(`cont-*` in `scripts/polish-bench.py`). The lead-in went in a `<before>` tag,
+with a system prompt rule never to copy it, and the layout was also tried
+with worked examples, with the tag after the transcript and with a longer
+tag name. Qwen3.5 0.8B copied the lead-in in one to three of the cases,
+depending on the layout, and Qwen3.5 2B in up to two. Where the 2B model did
+not copy it, it finished a fragment with a word that was not spoken. Neither
+model kept the lowercase continuation that the lead-in was meant to give. So
+the text around the cursor is used only deterministically: the desktop app
+repairs the edges of a pass with `transcript_cleanup::repair_fragment_edges`,
+and the transcription host's `POST /v1/polish` does the same with
+`surroundingText` and `afterText`.
+
 `validate_output` rejects any output containing `<transcript`, `<spelling`,
 `<format` or `<tone` (`polish_input::ECHO_MARKERS`).
 
