@@ -21,7 +21,7 @@ scripts/setup-signing.sh              # once per machine: a stable signing ident
 scripts/build.sh                      # Debug, both apps → build/Build/Products/Debug/{Bark,Bark Server}.app
 scripts/build.sh release              # Release, both apps
 scripts/build.sh --app server         # one app: client | server | all
-scripts/test.sh                       # unit tests: FairspokenCore (386), FairspokenHost (89), FairspokenUpdates (19), FairspokenSpeech (17)
+scripts/test.sh                       # unit tests: FairspokenCore (393), FairspokenHost (93), FairspokenUpdates (19), FairspokenSpeech (17)
 scripts/install.sh                    # Release Bark → ~/Applications, then launches it
 scripts/install.sh --app server       # the same for Bark Server (--app all for both)
 scripts/release.sh                    # Developer ID + notarized → build/release/Bark-<version>-macos-arm64.{zip,dmg}
@@ -309,18 +309,28 @@ Both apps find speech with [Silero VAD](https://github.com/snakers4/silero-vad),
 megabyte that gives the chance of speech in every 32 ms of audio. Loudness, which a fan, traffic
 or a busy room fools, used to decide on its own. The model now has a say in four places:
 
-- **The "no speech" gate.** A recording is "Nothing heard" on the Mac, and a part of a stream is
-  skipped by Bark Server, only when the model and the old loudness thresholds (`RecordingGate`)
-  both hear no speech in it. Losing a whispered dictation is worse than decoding some noise, so
-  when the model hears nothing but the thresholds hear sound, it is transcribed anyway and the
-  disagreement is logged. A microphone that heard nothing is still silent.
-- **Trimming.** Only the speech is decoded, with 250 ms kept before it and 400 ms after it. Bark
-  keeps the whole recording all the same, for retries and for post-training.
+- **The "no speech" gate.** A recording is "Nothing heard" on the Mac only when the model and the
+  old loudness thresholds (`RecordingGate`) both hear no speech in it. Losing a whispered
+  dictation is worse than decoding some noise, so when the model hears nothing but the thresholds
+  hear sound, it is transcribed anyway and the disagreement is logged. A microphone that heard
+  nothing is still silent.
+- **Trimming and skipping.** Only the speech is decoded, with 250 ms kept before it and 400 ms
+  after it. Bark keeps the whole recording all the same, for retries and for post-training. Once
+  the model has heard speech anywhere in a recording, it is trusted inside it: Bark Server skips
+  a segment without speech, such as the noise after the last word, though the thresholds hear
+  sound in it. A noisy room makes them hear sound everywhere, so they can't break the tie there,
+  and the speaker's voice has been found. They break it only when the model hears no speech in
+  the whole recording: Bark Server then decodes the segments that have sound, as a whisper.
+  `VoiceActivity.decision` holds this rule.
 - **Cutting long dictations.** The live text and Bark Server cut a segment in a pause, as soon as
-  one turns up after 7 s, instead of at the quietest 20 ms between 7 and 12 s.
-- **Lone fillers.** Noise that reaches Parakeet often comes back as a lone "Uh.", so a segment, a
-  live chunk or a whole dictation whose text is only "uh", "um", "er", "erm" or "hmm" (punctuation
-  ignored) is dropped (`FillerChunk`). "Yeah" is kept. The Rust app drops the same ones.
+  one turns up after 7 s, instead of at the quietest 20 ms between 7 and 12 s. The cut leaves the
+  250 ms and 400 ms pads with the speech when the pause is long enough, since a skipped segment
+  would take them with it.
+- **Text made up from noise.** A segment, a live chunk or a whole dictation is dropped when its
+  text is only "uh", "um", "er", "erm" or "hmm", or when it is a stock closing line such as
+  "Thank you." or "Thanks for watching." and its audio holds under 450 ms of voiced sound
+  (punctuation and case ignored). `PhantomChunk` is a port of the Rust app's filter, with the same
+  lists and thresholds, so both apps drop the same text. "Yeah" is kept, since people dictate it.
 
 `VoiceActivity` in FairspokenCore turns the per-frame chances into speech with hysteresis. Speech
 starts after two frames (64 ms) at 0.5 or above, dated back to the first of them. It ends once
@@ -328,7 +338,7 @@ starts after two frames (64 ms) at 0.5 or above, dated back to the first of them
 the two thresholds changes the state. The comments in `VoiceActivity.swift` say why each value was
 chosen. On the Mac the model runs on its own queue as the audio is captured, so the result is
 ready at release; Bark Server runs it on each frame as it arrives. Either way it costs about
-2–4 ms of CPU per second of audio (a median of 1.7 and 3.8 ms in the two runs below).
+2–4 ms of CPU per second of audio (a median of 1.8 and 1.7 ms in the two runs below).
 
 The model is `silero-vad-unified-v6.0.0.mlmodelc`, the 32 ms Core ML build from
 `FluidInference/silero-vad-coreml`. FluidAudio's own `VadManager` runs only the 256 ms build,
@@ -353,20 +363,22 @@ in two runs with different noise:
 |---|---|---|
 | Noise alone that the model calls silent (fan, traffic, hum, typing) | | 16 of 16 |
 | Noise alone skipped without decoding | 0 of 20 | 0 of 20 (the thresholds hear sound) |
+| Noise alone that came back with no text | 19 of 20 | 19 of 20 |
 | Words made up from noise alone | 0 and 6 | 0 and 4 |
 | Quiet speech wrongly judged "no speech" | 0 of 12 | 0 of 12 |
 | Segment cuts inside a word | 7 of 24 and 4 of 24 | 0 of 48 and 0 of 47 |
+| "Yeah" added to speech, in segments | 0 | 1 |
 | Word error rate, whole recording | 8.81% and 8.89% | 9.05% and 9.13% |
-| Word error rate, in segments | 8.97% and 8.89% | 9.29% and 9.29% |
+| Word error rate, in segments | 8.97% and 8.89% | 8.97% and 8.81% |
 
 The whole-recording rates differ by two or three words in about 1,240, in both directions from
 clip to clip, and larger pads (0.5 s and 1 s on each side) gave the same result, so this is what
-any change to the audio does to Parakeet's output rather than lost speech. The segmented rate is
-a little worse for one reason: the noise after the last word, which the model calls silent but
-the thresholds don't, is now its own segment, and in 3 of 12 long noisy recordings Parakeet heard
-"Yeah." in it. The gain is in cuts that no longer split words and in the silence trimmed around
-speech. Cafe chatter is voices, so Silero hears speech in it, and Parakeet sometimes makes a few
-words up from it either way. To repeat it:
+any change to the audio does to Parakeet's output rather than lost speech. Noise alone is never
+skipped unheard, because the thresholds hear sound in it, but Parakeet returns nothing for it
+except in one cafe recording. The one "Yeah" came after the last word of a recording with cafe
+chatter 5 dB below the speech. Cafe chatter is voices, so Silero hears speech in it and the
+segment is decoded. The gain is in cuts that no longer split words and in the silence trimmed
+around speech. To repeat it:
 
 ```sh
 python3 scripts/vad-clips.py /tmp/vad-clips

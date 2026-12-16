@@ -84,7 +84,7 @@ struct VoiceActivityMeasurementTests {
             let oldDecodeMs = Double((ContinuousClock.now - clock) / .microseconds(1)) / 1000
             clock = ContinuousClock.now
             var newWhole = newGate == .accept ? try await engine.transcribe(trimmed, options: .init()).text : ""
-            if FillerChunk.isLoneFiller(newWhole) { newWhole = "" }
+            if PhantomChunk.isPhantom(newWhole, audio: trimmed[...]) { newWhole = "" }
             let newDecodeMs = Double((ContinuousClock.now - clock) / .microseconds(1)) / 1000
             let (oldSegmented, oldCuts) = try await Self.segmented(samples, engine: engine, model: nil)
             let (newSegmented, newCuts) = try await Self.segmented(samples, engine: engine, model: model)
@@ -100,8 +100,10 @@ struct VoiceActivityMeasurementTests {
     }
 
     /// The segmented pass: audio arrives in 100 ms frames, segments are cut as Bark Server and
-    /// the live text cut them, and each is decoded. With a model, cuts go at pauses, a segment
-    /// with no speech is skipped and each one is trimmed to its speech.
+    /// the live text cut them, and each is decoded. With a model, it follows Bark Server: cuts go
+    /// at pauses, a segment is trimmed to its speech or skipped (`VoiceActivity.decision`), a
+    /// segment with sound from before the model has heard any speech waits for the end, and text
+    /// that noise decoded to is dropped (`PhantomChunk`).
     static func segmented(_ samples: [Float], engine: FluidAudioEngine, model: (any VoiceActivityModel)?) async throws -> (String, [Int]) {
         let analyzer = model.map { VoiceActivityAnalyzer(model: $0) }
         let segmenter = LiveSegmenter()
@@ -109,18 +111,20 @@ struct VoiceActivityMeasurementTests {
         var arrived = 0
         var cuts: [Int] = []
         var texts: [String] = []
-        func decode(_ range: Range<Int>, _ activity: VoiceActivity?) async throws {
-            var part = range
-            if let activity {
-                if let speech = activity.speechRange(in: range) {
-                    part = speech
-                } else if RecordingGate.isEnergySilent(AudioStats(samples: Array(samples[range]), sampleRate: 16_000)) {
-                    return
-                }
+        var undecided: [Range<Int>] = []
+        func decode(_ range: Range<Int>) async throws -> String {
+            guard !range.isEmpty else { return "" }
+            let text = try await engine.transcribe(Array(samples[range]), options: .init()).text
+            return model != nil && PhantomChunk.isPhantom(text, audio: samples[range]) ? "" : text
+        }
+        func part(_ range: Range<Int>, _ activity: VoiceActivity?, final: Bool) async throws {
+            guard let activity else { texts.append(try await decode(range)); return }
+            switch activity.decision(for: range, samples: samples[range]) {
+            case .decode(let speech): texts.append(try await decode(speech))
+            case .skip: break
+            case .undecided:
+                if final { texts.append(try await decode(range)) } else { undecided.append(range) }
             }
-            let text = try await engine.transcribe(Array(samples[part]), options: .init()).text
-            // Bark Server drops a segment that is a lone filler; the energy rules alone never did.
-            if !text.isEmpty, model == nil || !FillerChunk.isLoneFiller(text) { texts.append(text) }
         }
         while arrived < samples.count {
             let next = min(samples.count, arrived + 1_600)
@@ -128,13 +132,18 @@ struct VoiceActivityMeasurementTests {
             arrived = next
             let activity = analyzer?.result
             if let cut = segmenter.cutPoint(samples[start..<arrived], sampleRate: 16_000, activity: activity, offset: start) {
-                try await decode(start..<(start + cut), activity)
+                try await part(start..<(start + cut), activity, final: false)
                 start += cut
                 cuts.append(start)
             }
         }
-        try await decode(start..<samples.count, analyzer?.result)
-        return (texts.joined(separator: " "), cuts)
+        // The model heard no speech anywhere: the segments that waited are decoded, in order.
+        var waited: [String] = []
+        if analyzer?.result?.hasSpeech != true {
+            for range in undecided { waited.append(try await decode(range)) }
+        }
+        try await part(start..<samples.count, analyzer?.result, final: true)
+        return ((waited + texts).filter { !$0.isEmpty }.joined(separator: " "), cuts)
     }
 
     /// A cut is inside a word when the clean speech around it (±15 ms) is louder than -45 dBFS.
@@ -192,6 +201,18 @@ struct VoiceActivityMeasurementTests {
                 }
             }
         }
+        let noise = rows.filter { $0.clip.text.isEmpty }
+        func empty(_ text: String) -> Bool { words(text).isEmpty }
+        print("noise-only clips with no text: whole \(noise.filter { empty($0.oldWhole) }.count) -> \(noise.filter { empty($0.newWhole) }.count), "
+            + "segmented \(noise.filter { empty($0.oldSegmented) }.count) -> \(noise.filter { empty($0.newSegmented) }.count), of \(noise.count); "
+            + "gate says silent: \(noise.filter { $0.newGate == .silent }.count)")
+        // "Yeah" that a speech clip's reference doesn't hold: what trailing noise tends to decode to.
+        func yeahs(_ text: String, _ reference: String) -> Int {
+            max(0, words(text).filter { $0 == "yeah" }.count - words(reference).filter { $0 == "yeah" }.count)
+        }
+        let speech = rows.filter { !$0.clip.text.isEmpty }
+        print("inserted \"yeah\": whole \(speech.reduce(0) { $0 + yeahs($1.oldWhole, $1.clip.text) }) -> \(speech.reduce(0) { $0 + yeahs($1.newWhole, $1.clip.text) }), "
+            + "segmented \(speech.reduce(0) { $0 + yeahs($1.oldSegmented, $1.clip.text) }) -> \(speech.reduce(0) { $0 + yeahs($1.newSegmented, $1.clip.text) })")
         let vad = rows.map(\.vadMsPerSecond).sorted()
         print(String(format: "VAD cost: median %.2f ms per second of audio, longest %.2f; whole decode total %.0f ms -> %.0f ms",
                      vad[vad.count / 2], vad.last ?? 0, rows.reduce(0) { $0 + $1.oldDecodeMs }, rows.reduce(0) { $0 + $1.newDecodeMs }))
