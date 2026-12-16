@@ -8,7 +8,9 @@
 
 use super::events::{sse_frame, FrameWriter, SseWriter, HEARTBEAT_INTERVAL};
 use super::*;
-use crate::host_protocol::{is_live_id, LiveError, LiveEvent, LivePartial, TranscriptionAnswer};
+use crate::host_protocol::{
+    is_live_id, LiveCleaned, LiveError, LiveEvent, LivePartial, TranscriptionAnswer,
+};
 use std::sync::atomic::AtomicBool;
 
 /// How long an id waits for its stream, and how long a stream's end is kept.
@@ -40,6 +42,8 @@ struct LiveEntry {
     subscribers: Vec<(u64, SyncSender<LiveFrame>)>,
     /// The newest partial, for a `GET` that joins a running stream.
     last_partial: Option<Arc<str>>,
+    /// The `cleaned` event, once it has been sent. No partial follows it.
+    cleaned: Option<Arc<str>>,
 }
 
 enum Phase {
@@ -69,6 +73,7 @@ impl LiveEntry {
             phase,
             subscribers: Vec::new(),
             last_partial: None,
+            cleaned: None,
         }
     }
 
@@ -131,8 +136,8 @@ impl LiveRegistry {
                 "Too many listeners for this stream (limit {MAX_LIVE_SUBSCRIBERS})"
             ));
         }
-        if let Some(partial) = &entry.last_partial {
-            let _ = tx.try_send((Arc::clone(partial), false));
+        for frame in [&entry.last_partial, &entry.cleaned].into_iter().flatten() {
+            let _ = tx.try_send((Arc::clone(frame), false));
         }
         let subscriber = self.next_subscriber.fetch_add(1, Ordering::Relaxed);
         entry.subscribers.push((subscriber, tx));
@@ -209,8 +214,31 @@ impl LiveHandle {
         }
         let frame = live_frame(&LiveEvent::Partial(partial.clone()));
         if let Some(entry) = self.registry.lock().get_mut(&self.id) {
+            // Checked under the registry's lock, so that a partial that
+            // races the `cleaned` event can never follow it.
+            if entry.cleaned.is_some() {
+                return;
+            }
             entry.send(&frame, false);
             entry.last_partial = Some(frame);
+        }
+    }
+
+    /// The text without polish, once the upload has ended and the cleanup
+    /// is done, before the polish step at release. It is sent once, and the
+    /// partials stop with it.
+    pub(super) fn cleaned(&self, text: &str) {
+        if self.ended.load(Ordering::SeqCst) {
+            return;
+        }
+        let frame = live_frame(&LiveEvent::Cleaned(LiveCleaned {
+            text: text.to_string(),
+        }));
+        if let Some(entry) = self.registry.lock().get_mut(&self.id) {
+            if entry.cleaned.is_none() {
+                entry.send(&frame, false);
+                entry.cleaned = Some(frame);
+            }
         }
     }
 
@@ -238,6 +266,7 @@ impl LiveHandle {
         entry.send(&frame, true);
         entry.subscribers.clear();
         entry.last_partial = None;
+        entry.cleaned = None;
         entry.phase = Phase::Ended {
             at: Instant::now(),
             frame,
@@ -408,6 +437,33 @@ mod tests {
         // Within the 30 s, a late GET gets the end at once.
         let mut late = registry.subscribe(ID).unwrap();
         assert_eq!(pump(&mut late), vec![frames[1].clone()]);
+    }
+
+    #[test]
+    fn cleaned_comes_once_after_the_partials_and_a_late_get_hears_it_too() {
+        let registry = Arc::new(LiveRegistry::default());
+        let mut early = registry.subscribe(ID).unwrap();
+        let stream = registry.claim(ID).unwrap();
+        stream.partial(&partial(1, "so i think"));
+        stream.cleaned("So I think.");
+        // Neither a partial nor a second cleaned event follows it.
+        stream.partial(&partial(2, "so i think we"));
+        stream.cleaned("Something else.");
+        let mut joined = registry.subscribe(ID).unwrap();
+        stream.finish(&TranscriptionAnswer {
+            text: "So, I think.".to_string(),
+            ..TranscriptionAnswer::default()
+        });
+        for subscription in [&mut early, &mut joined] {
+            let frames = pump(subscription);
+            assert_eq!(frames.len(), 3, "{frames:?}");
+            assert!(frames[0].contains("\"revision\":1"));
+            assert_eq!(
+                frames[1],
+                "event: cleaned\ndata: {\"text\":\"So I think.\"}\n\n"
+            );
+            assert!(frames[2].starts_with("event: final\n"));
+        }
     }
 
     #[test]

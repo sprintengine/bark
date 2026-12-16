@@ -170,7 +170,7 @@ export const TERMINAL = new Set(['job_completed', 'job_failed']);
 
 export const EDIT_KINDS = ['filler', 'repetition', 'restart', 'selfCorrection', 'spokenCommand', 'punctuation', 'formatting', 'vocabulary'];
 export const SUPER_MODE_OUTCOMES = ['used', 'shed', 'unavailable', 'off'];
-export const ANSWER_KEYS = ['text', 'rawText', 'cleanedText', 'polishedText', 'html', 'edits', 'steps', 'timings', 'durationSeconds', 'backend', 'model', 'serverVersion'];
+export const ANSWER_KEYS = ['text', 'rawText', 'cleanedText', 'polishedText', 'html', 'edits', 'steps', 'polishFailed', 'timings', 'durationSeconds', 'backend', 'model', 'serverVersion'];
 const TIMINGS = { queueMs: t.uint, transcribeMs: t.uint, cleanupMs: t.uint, polishMs: t.uint, totalMs: t.uint };
 const EDIT = { kind: t.oneOf(EDIT_KINDS), removed: t.string, inserted: t.string };
 
@@ -200,6 +200,7 @@ export function validateAnswer(body, request = {}, path = 'answer') {
     html: t.stringOrNull,
     edits: t.array(itemOf(EDIT)),
     steps: t.array((v, p, pr) => { if (typeof v !== 'string') pr.push(`${p} should be a string`); }),
+    polishFailed: t.bool,
     timings: t.object(TIMINGS, { exact: true }),
     durationSeconds: t.number,
     backend: t.oneOf(BACKENDS),
@@ -238,6 +239,8 @@ export function validateAnswer(body, request = {}, path = 'answer') {
   if (request?.richText !== true && body.html !== null) problems.push(`${path}.html should be null when the request does not ask for richText, got ${JSON.stringify(body.html)}`);
   if (request?.polish !== true && body.polishedText !== null) problems.push(`${path}.polishedText should be null when the request does not ask for polish`);
   if (request?.style === 'verbatim' && body.polishedText !== null) problems.push(`${path}.polishedText should be null for the verbatim style`);
+  if (request?.polish !== true && body.polishFailed) problems.push(`${path}.polishFailed should be false when the request does not ask for polish`);
+  if (request?.style === 'verbatim' && body.polishFailed) problems.push(`${path}.polishFailed should be false for the verbatim style`);
   if (body.timings.polishMs > 0 && body.polishedText === null && request?.polish !== true) problems.push(`${path}.timings.polishMs is ${body.timings.polishMs} without a polish request`);
   return problems;
 }

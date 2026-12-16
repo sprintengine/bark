@@ -97,6 +97,8 @@ struct LiveTranscriptTests {
         #expect(LiveTextEvent(SSEEvent(type: "error", data: #"{"status":404,"error":"No stream with this id"}"#))
                 == .error(status: 404, message: "No stream with this id"))
         #expect(LiveTextEvent(SSEEvent(type: "something-new", data: "{}")) == nil)
+        // This app never asks for polish, so it has no use for the text without it, and skips the event.
+        #expect(LiveTextEvent(SSEEvent(type: "cleaned", data: #"{"text":"Hello."}"#)) == nil)
         #expect(LiveTextEvent(SSEEvent(type: "partial", data: "not json")) == nil)
         #expect(LiveTextEvent.final.text == nil)
     }

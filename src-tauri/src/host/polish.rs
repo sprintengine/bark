@@ -339,6 +339,16 @@ impl HostPolish {
         if !self.available() {
             return PolishDecision::Disabled;
         }
+        // A catalog model that is still being installed is not a failure:
+        // the text stays unpolished until it is ready.
+        let custom = !settings.polish_local_model_path.trim().is_empty();
+        if !custom
+            && self
+                .model()
+                .is_some_and(|model| !self.models.installed(model))
+        {
+            return PolishDecision::Skipped("the polish model is not installed yet");
+        }
         match self.passes.try_take() {
             Some(_pass) => self.models.polish(raw, settings, target, None, cancel),
             None => PolishDecision::Skipped("the polish model is busy"),

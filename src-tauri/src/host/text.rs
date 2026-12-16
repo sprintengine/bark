@@ -154,6 +154,14 @@ fn model_ran(decision: &PolishDecision) -> bool {
     )
 }
 
+/// Whether a pass failed or ran out of time, which the answer reports as
+/// `polishFailed`. A pass that a guard rejected, that was skipped because
+/// the model was busy or not installed yet, or that the host stopped itself,
+/// is not a failure.
+fn failed(decision: &PolishDecision) -> bool {
+    matches!(decision, PolishDecision::Failed(reason) if reason != "Cancelled")
+}
+
 /// What a pass contributes to a stream: the model's answer with its edges
 /// repaired against `lead_in` (a stretch may continue a sentence, and before
 /// release it may stop in the middle of one), or the raw stretch when the
@@ -168,24 +176,25 @@ fn pass_text(decision: &PolishDecision, job: &TailJob, lead_in: &str, is_final: 
 }
 
 /// One pass over a whole transcript, for a complete recording or a stream
-/// whose text was rebuilt at release. The model's text, or `None`, and
-/// whether the model ran.
+/// whose text was rebuilt at release. The model's text, or `None`, whether
+/// the model ran, and whether the pass failed.
 fn polish_whole(
     raw: &str,
     options: &TranscriptionOptions,
     polish: &HostPolish,
-) -> (Option<String>, bool) {
+) -> (Option<String>, bool, bool) {
     let settings = polish_settings(options, polish);
     let target = options.polish_target();
     let decision = polish.run_pass(raw, &settings, Some(&target), &AtomicBool::new(false));
     log_decision(&decision);
     let ran = model_ran(&decision);
+    let failed = failed(&decision);
     let text = match decision {
         PolishDecision::Polished(outcome) => Some(outcome.text),
         PolishDecision::Unchanged => Some(raw.trim().to_string()),
         _ => None,
     };
-    (text, ran)
+    (text, ran, failed)
 }
 
 /// Builds the answer from what the speech model heard. `stream` is the
@@ -217,7 +226,7 @@ pub(super) fn answer(
     };
     if raw.is_empty() {
         if let Some(stream) = stream {
-            stream.stop();
+            stream.cleaned("");
         }
         answer.timings = Timings {
             queue_ms: outcome.queue_ms,
@@ -232,26 +241,40 @@ pub(super) fn answer(
     let cleaned = clean(options, &outcome.model, &raw);
     let mut cleanup_ms = cleanup_started.elapsed().as_millis() as u64;
     answer.steps.push(STEP_CLEANUP.to_string());
+    let fits_edges = options.text_before().is_some() || options.text_after().is_some();
+    let fit = |text: String| {
+        if fits_edges {
+            bark_core::cursor::fit_to_cursor(&raw, &text, options.text_before(), options.text_after())
+        } else {
+            text
+        }
+    };
+    // What `text` is when the polish model's answer is not used, for a
+    // client that lets the person skip the polish.
+    if let Some(stream) = stream {
+        stream.cleaned(&fit(cleaned.plain_text.clone()));
+    }
 
     let polish_started = Instant::now();
     let wanted = polish_wanted(options, polish);
     // polishMs is the wait for the model after the upload ended, so it is 0
     // when every stretch was polished during the stream, or when no pass
     // reached the model.
-    let (polished_raw, ran) = match stream {
+    let (polished_raw, ran, polish_failed) = match stream {
         Some(stream) => match stream.finish(&raw) {
-            (StreamPolish::NotWanted, ran) => (None, ran),
-            (StreamPolish::Polished(text), ran) => (Some(text), ran),
-            (StreamPolish::Unpolished, ran) => (None, ran),
-            (StreamPolish::Rebuilt, ran) if wanted => {
-                let (text, whole) = polish_whole(&raw, options, polish);
-                (text, ran || whole)
+            (StreamPolish::NotWanted, ran, _) => (None, ran, false),
+            (StreamPolish::Polished(text), ran, failed) => (Some(text), ran, failed),
+            (StreamPolish::Unpolished, ran, failed) => (None, ran, failed),
+            (StreamPolish::Rebuilt, ran, _) if wanted => {
+                let (text, whole, failed) = polish_whole(&raw, options, polish);
+                (text, ran || whole, failed)
             }
-            (StreamPolish::Rebuilt, ran) => (None, ran),
+            (StreamPolish::Rebuilt, ran, failed) => (None, ran, failed),
         },
         None if wanted => polish_whole(&raw, options, polish),
-        None => (None, false),
+        None => (None, false, false),
     };
+    answer.polish_failed = polish_failed;
     let polish_ms = if ran {
         polish_started.elapsed().as_millis() as u64
     } else {
@@ -275,12 +298,10 @@ pub(super) fn answer(
         None => (cleaned.plain_text, cleaned.html),
     };
     answer.html = html.filter(|_| options.rich_text());
-    answer.text = if options.text_before().is_some() || options.text_after().is_some() {
+    if fits_edges {
         answer.steps.push(STEP_EDGES.to_string());
-        bark_core::cursor::fit_to_cursor(&raw, &text, options.text_before(), options.text_after())
-    } else {
-        text
-    };
+    }
+    answer.text = fit(text);
     answer.timings = Timings {
         queue_ms: outcome.queue_ms,
         transcribe_ms: outcome.transcribe_ms,
@@ -495,19 +516,29 @@ impl StreamText {
         }
     }
 
+    /// Ends the polish loop and sends the `cleaned` event, after which no
+    /// partial is sent.
+    pub(super) fn cleaned(&self, text: &str) {
+        self.stop();
+        if let Some(live) = &self.live {
+            live.cleaned(text);
+        }
+    }
+
     /// Polishes what the passes during the stream did not reach, at most the
     /// last stretch, once `raw` is the speech model's final text. A pass that
-    /// the stream already made for exactly this stretch is reused. The flag
-    /// says whether the model ran for the last stretch.
-    pub(super) fn finish(&self, raw: &str) -> (StreamPolish, bool) {
+    /// the stream already made for exactly this stretch is reused. The flags
+    /// say whether the model ran for the last stretch, and whether that pass
+    /// failed.
+    pub(super) fn finish(&self, raw: &str) -> (StreamPolish, bool, bool) {
         self.stop();
         let options = self.options();
         if !polish_wanted(&options, &self.polish) {
-            return (StreamPolish::NotWanted, false);
+            return (StreamPolish::NotWanted, false, false);
         }
         let mut state = lock_unpoisoned(&self.state);
         let Some(job) = state.stream.finish_job(SESSION, raw) else {
-            return (StreamPolish::Rebuilt, false);
+            return (StreamPolish::Rebuilt, false, false);
         };
         let decision = match &job.reuse {
             _ if job.raw.is_empty() => PolishDecision::Disabled,
@@ -524,6 +555,7 @@ impl StreamText {
         };
         log_decision(&decision);
         let ran = job.reuse.is_none() && model_ran(&decision);
+        let failed = failed(&decision);
         // With nothing sealed, the text before the cursor stands in for the
         // lead-in, as on the desktop.
         let lead_in = if job.context.is_empty() {
@@ -534,14 +566,14 @@ impl StreamText {
         let text = pass_text(&decision, &job, lead_in, true);
         state.answered |= answered(&decision);
         if !state.stream.apply(SESSION, &job, &text) {
-            return (StreamPolish::Rebuilt, ran);
+            return (StreamPolish::Rebuilt, ran, failed);
         }
         let polish = if state.answered || state.stream.changed() {
             StreamPolish::Polished(state.stream.composed())
         } else {
             StreamPolish::Unpolished
         };
-        (polish, ran)
+        (polish, ran, failed)
     }
 }
 
@@ -779,6 +811,108 @@ mod tests {
         assert_eq!(answer.text, "Hello there.");
         assert_eq!(answer.polished_text, None);
         assert_eq!(answer.steps, ["transcribe", "cleanup"]);
+        // A model that is still being installed has not failed.
+        assert!(!answer.polish_failed);
+    }
+
+    #[test]
+    fn only_a_pass_that_failed_or_ran_out_of_time_counts_as_a_failure() {
+        assert!(failed(&PolishDecision::Failed(
+            "Local polish failed: operation timed out".to_string()
+        )));
+        assert!(failed(&PolishDecision::Failed(
+            "The local polish model file was not found".to_string()
+        )));
+        // A pass that the host stopped itself is not the model failing.
+        assert!(!failed(&PolishDecision::Failed("Cancelled".to_string())));
+        assert!(!failed(&PolishDecision::Rejected(
+            "the reply dropped a word".to_string()
+        )));
+        assert!(!failed(&PolishDecision::Skipped("the polish model is busy")));
+        assert!(!failed(&PolishDecision::Disabled));
+        assert!(!failed(&PolishDecision::Unchanged));
+    }
+
+    #[test]
+    fn a_failed_polish_pass_is_reported_and_leaves_the_cleaned_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let polish = HostPolish::for_tests(dir.path().to_path_buf(), None);
+        // A model file that cannot be found makes every pass fail.
+        polish.set_overrides(super::super::polish::PolishOverrides {
+            local_model_path: dir.path().join("gone.gguf").display().to_string(),
+            ..Default::default()
+        });
+        let run = |json: &str| {
+            answer(
+                heard("Um, hello there."),
+                &options(json),
+                &polish,
+                None,
+                1.0,
+                super_mode::SuperModeRequest::NotRequested,
+                Instant::now(),
+            )
+        };
+        let asked = run(r#"{"language":"en","polish":true}"#);
+        assert!(asked.polish_failed);
+        assert_eq!(asked.text, "Hello there.");
+        assert_eq!(asked.polished_text, None);
+        // Without polish asked for, or for verbatim text, nothing failed.
+        assert!(!run(r#"{"language":"en"}"#).polish_failed);
+        assert!(!run(r#"{"language":"en","polish":true,"style":"verbatim"}"#).polish_failed);
+        // Nor without a polish model.
+        let answer = answer(
+            heard("Um, hello there."),
+            &options(r#"{"language":"en","polish":true}"#),
+            &no_model(),
+            None,
+            1.0,
+            super_mode::SuperModeRequest::NotRequested,
+            Instant::now(),
+        );
+        assert!(!answer.polish_failed);
+    }
+
+    #[test]
+    fn a_stream_sends_its_cleaned_text_with_the_edges_fitted_before_the_answer() {
+        let registry = Arc::new(super::super::live::LiveRegistry::default());
+        let id = "8f3c0e9a1b2d4c5e";
+        let mut watching = registry.subscribe(id).unwrap();
+        let live = registry.claim(id).unwrap();
+        let shared = Arc::new(Mutex::new(options(
+            r#"{"language":"en","textBefore":"We test it on Monday","polish":true}"#,
+        )));
+        let stream = StreamText::start(shared, no_model(), Some(Arc::clone(&live)));
+        let answer = answer(
+            heard("And then we ship it."),
+            &stream.options(),
+            &no_model(),
+            Some(&stream),
+            1.0,
+            super_mode::SuperModeRequest::NotRequested,
+            Instant::now(),
+        );
+        live.finish(&answer);
+        struct Frames(Vec<String>);
+        impl super::super::events::FrameWriter for Frames {
+            fn write_frame(&mut self, frame: &[u8]) -> std::io::Result<()> {
+                self.0.push(String::from_utf8_lossy(frame).into_owned());
+                Ok(())
+            }
+        }
+        let mut frames = Frames(Vec::new());
+        watching
+            .pump(&mut frames, Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(frames.0.len(), 2, "{:?}", frames.0);
+        assert_eq!(
+            frames.0[0],
+            "event: cleaned\ndata: {\"text\":\"and then we ship it.\"}\n\n"
+        );
+        assert!(frames.0[1].starts_with("event: final\n"));
+        // With no polish, the answer's text is the cleaned text.
+        assert_eq!(answer.text, "and then we ship it.");
+        assert!(!answer.polish_failed);
     }
 
     #[test]
@@ -830,7 +964,7 @@ mod tests {
         drop(sender);
         assert!(matches!(
             text.finish("hello there"),
-            (StreamPolish::NotWanted, false)
+            (StreamPolish::NotWanted, false, false)
         ));
         assert!(lock_unpoisoned(&text.polisher).is_none());
     }

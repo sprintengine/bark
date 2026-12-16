@@ -1,6 +1,6 @@
 // Live text (PROTOCOL.md "GET /v1/transcriptions/live"): the text of a stream
-// as it is heard, on a second connection, with `partial`, `final` and `error`
-// events. Checks that transcribe need the served model; the error, limit and
+// as it is heard, on a second connection, with `partial`, `cleaned`, `final`
+// and `error` events. Checks that transcribe need the served model; the error, limit and
 // id checks run without one.
 
 import { canonical, check, describe, eq, excerpt, expectError, fail, poll, skip } from '../lib/assert.mjs';
@@ -122,6 +122,37 @@ export default [
       } finally {
         live.close();
         events.close();
+      }
+    },
+  },
+  {
+    name: 'live.cleaned',
+    description: 'a stream that asks for polish gets exactly one cleaned event {text}, after the last partial and before the final, and its text is the answer\'s text when polishedText is null',
+    async run(ctx) {
+      await ctx.requireModel();
+      const speech = ctx.speech;
+      const liveId = newLiveId();
+      const request = { language: 'en', liveId, polish: true };
+      const live = await openLive(ctx, liveId);
+      try {
+        const res = await ctx.streamAudio(speech.samples, speech.sampleRate, { request, frameMs: 100, intervalMs: 25 });
+        noResponse(res, 'stream with a liveId that asks for polish');
+        const body = await checkTranscription(ctx, res, { seconds: speech.samples.length / speech.sampleRate, label: 'POST /v1/transcriptions/stream with polish', speech, request });
+        await awaitEnd(live, 'live text');
+        ctx.recordLive(live);
+        const kinds = live.events.map((e) => e.type).filter((type) => ['partial', 'cleaned', 'final'].includes(type));
+        const cleaned = live.events.filter((e) => e.type === 'cleaned');
+        eq(cleaned.length, 1, 'cleaned events');
+        const at = kinds.indexOf('cleaned');
+        check(at === kinds.length - 2 && kinds.at(-1) === 'final', `the cleaned event should come after every partial and just before the final; the events were ${kinds.join(', ')}`);
+        const data = cleaned[0].data;
+        check(data && typeof data === 'object' && !Array.isArray(data) && Object.keys(data).join() === 'text' && typeof data.text === 'string', () => `the cleaned event should be exactly {text}, got ${excerpt(cleaned[0].dataText, 200)}`);
+        if (body.polishedText === null) {
+          eq(data.text, body.text, 'the cleaned text when polishedText is null');
+        }
+        ctx.note(body.polishedText === null ? `polishedText null${body.polishFailed ? ', polishFailed' : ''}` : 'polished, so the cleaned text may differ');
+      } finally {
+        live.close();
       }
     },
   },

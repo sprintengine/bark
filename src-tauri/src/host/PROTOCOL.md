@@ -648,6 +648,7 @@ without the text.
   "html": null,                   // the layout as minimal HTML, or null
   "edits": [{ "kind": "filler", "removed": "um", "inserted": "" }],
   "steps": ["transcribe", "cleanup"],
+  "polishFailed": false,          // polish was asked for and the model failed or ran out of time
   "timings": { "queueMs": 0, "transcribeMs": 131, "cleanupMs": 1, "polishMs": 0, "totalMs": 133 },
   "durationSeconds": 3.2,
   "backend": "parakeet",
@@ -664,6 +665,12 @@ without the text.
   always, `polish` when `polishedText` is not null, and `edges` when the
   request had `textBefore` or `textAfter`, even an empty one. When the speech model heard
   nothing, `steps` is `["transcribe"]` and every text is empty.
+- `polishFailed` is `true` when the request asked for polish, the host has a
+  polish model, and the model's pass failed or ran out of time, so `text` is
+  the cleaned text instead. A client tells the person, because they asked
+  for polish and did not get it. It is `false` in every other case, among
+  them no polish model, a model that is still loading or busy, a destination
+  that is never polished, and an answer that a guard rejected.
 - `timings` are milliseconds. `queueMs` is how long the job waited for a
   worker. `transcribeMs` runs from the end of the upload (for a stream) or the
   start of the job (for a complete recording) until `rawText` was ready.
@@ -737,6 +744,7 @@ The answer is `200` with the headers, framing and `: ping` heartbeat of
 | Event | Data |
 | --- | --- |
 | `partial` | `{revision, committed, tentative}` |
+| `cleaned` | `{text}`: the text without polish, once the upload has ended and the cleanup is done |
 | `final` | the stream's answer, exactly as its `POST` answers it |
 | `error` | `{status, error}`: the status and message of the stream's error answer |
 
@@ -747,6 +755,13 @@ The answer is `200` with the headers, framing and `: ping` heartbeat of
   form. `tentative` is the rest, which may change with the next `partial`.
   Showing `committed` followed by `tentative` shows everything heard so
   far.
+- `cleaned` comes once, after the last `partial` and before the polish step
+  at release starts. Its `text` is `cleanedText` with its edges fitted, which
+  is what `text` will be if the polish model's answer is not used. A client
+  that lets the person skip the polish inserts this text and closes the
+  stream's connection without waiting for the answer. A host may stop the
+  polish pass when it notices that the connection has gone, but it need not.
+  The stream still counts as a finished job.
 - After `final` or `error` the host ends the answer.
 - The `GET` and the stream may arrive in either order. The host keeps the id
   for 30 s waiting for the other one. A `GET` whose stream has not started

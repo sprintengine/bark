@@ -72,6 +72,13 @@ struct LiveTextTests {
         #expect(partials.map { $0.json["revision"] as? Int ?? 0 } == Array(1...partials.count))
         #expect(partials.allSatisfy { $0.json["committed"] is String && $0.json["tentative"] is String })
         #expect((partials.last?.json["tentative"] as? String)?.hasPrefix("Stub transcript") == true)
+        // One cleaned event comes after the partials, with the answer's text: this host has no
+        // polish model, so the text without polish is the text.
+        let cleaned = seen.enumerated().filter { $0.element.type == "cleaned" }
+        #expect(cleaned.count == 1)
+        #expect(cleaned.first?.offset == seen.count - 2)
+        #expect(cleaned.first?.element.json["text"] as? String == response?.json["text"] as? String)
+        #expect(response?.json["polishFailed"] as? Bool == false)
         // The final event is exactly the stream's answer, and the GET ends after it.
         #expect(seen.last?.type == "final")
         #expect(seen.last?.json["rawText"] as? String == response?.json["rawText"] as? String)
@@ -160,6 +167,14 @@ struct LiveTextTests {
         let (_, late) = try registry.watch(Self.id)
         // A reader that joins late gets the newest partial first.
         #expect(await late.next(timeout: .seconds(1)) == .frame(LiveRegistry.partialFrame(revision: 1, committed: "one", tentative: "two")))
+        // The cleaned text is sent once, and no partial follows it, even to a reader that joins late.
+        stream.cleaned("One two.")
+        stream.cleaned("Something else.")
+        stream.publish(committed: "one two", tentative: "three")
+        #expect(await late.next(timeout: .seconds(1)) == .frame(LiveRegistry.cleanedFrame(text: "One two.")))
+        let (_, later) = try registry.watch(Self.id)
+        #expect(await later.next(timeout: .seconds(1)) == .frame(LiveRegistry.partialFrame(revision: 1, committed: "one", tentative: "two")))
+        #expect(await later.next(timeout: .seconds(1)) == .frame(LiveRegistry.cleanedFrame(text: "One two.")))
         stream.finish(.object([("text", .string("One two."))]))
         #expect(await late.next(timeout: .seconds(1)) == .frame(LiveRegistry.finalFrame(.object([("text", .string("One two."))]))))
         #expect(await late.next(timeout: .seconds(1)) == .closed)

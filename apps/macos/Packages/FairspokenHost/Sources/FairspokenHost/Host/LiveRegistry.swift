@@ -22,6 +22,8 @@ public final class LiveRegistry: Sendable {
         var watchers: [UInt64: EventSubscription] = [:]
         /// The newest `partial` frame, which a `GET` that joins late gets first.
         var latest: String?
+        /// The `cleaned` frame once it was sent, which a `GET` that joins late gets after `latest`.
+        var cleaned: String?
         var timer: Task<Void, Never>?
         /// Tells this entry's timer apart from the timer of an entry that replaced it.
         var generation: UInt64
@@ -83,6 +85,19 @@ public final class LiveRegistry: Sendable {
         }
     }
 
+    /// Sends the stream's `cleaned` frame once, and keeps it for a `GET` that joins late.
+    func publish(_ id: String, cleaned frame: String) {
+        let watchers = entries.withLock { all -> [EventSubscription] in
+            guard var entry = all[id], case .streaming = entry.phase, entry.cleaned == nil else { return [] }
+            entry.cleaned = frame
+            all[id] = entry
+            return Array(entry.watchers.values)
+        }
+        for watcher in watchers where !watcher.push(frame) {
+            watcher.close()
+        }
+    }
+
     /// Ends the stream's live text with its `final` or `error` frame, which is kept for late
     /// `GET`s for the retention time.
     func end(_ id: String, frame: String) {
@@ -92,6 +107,7 @@ public final class LiveRegistry: Sendable {
             entry.phase = .ended(frame)
             entry.generation = generation
             entry.latest = nil
+            entry.cleaned = nil
             let watchers = Array(entry.watchers.values)
             entry.watchers = [:]
             entry.timer = expiry(id, generation)
@@ -124,6 +140,7 @@ public final class LiveRegistry: Sendable {
             case .waiting, .streaming:
                 guard entry.watchers.count < Self.maxWatchers else { throw .tooMany }
                 if let latest = entry.latest { _ = subscription.push(latest) }
+                if let cleaned = entry.cleaned { _ = subscription.push(cleaned) }
                 entry.watchers[token] = subscription
                 all[id] = entry
             }
@@ -185,6 +202,10 @@ public final class LiveRegistry: Sendable {
         ]).serialized)
     }
 
+    static func cleanedFrame(text: String) -> String {
+        SSE.frame(event: "cleaned", data: HostJSON.object([("text", .string(text))]).serialized)
+    }
+
     static func finalFrame(_ answer: HostJSON) -> String { SSE.frame(event: "final", data: answer.serialized) }
 
     static func errorFrame(status: Int, message: String) -> String {
@@ -197,7 +218,8 @@ public final class LiveRegistry: Sendable {
 public final class LiveStream: Sendable {
     public let id: String
     private let registry: LiveRegistry
-    private let state = Mutex<(revision: Int, committed: String, tentative: String, ended: Bool)>((0, "", "", false))
+    private let state = Mutex<(revision: Int, committed: String, tentative: String, ended: Bool, cleaned: Bool)>(
+        (0, "", "", false, false))
 
     init(id: String, registry: LiveRegistry) {
         self.id = id
@@ -206,15 +228,24 @@ public final class LiveStream: Sendable {
 
     /// Sends a `partial` when the text changed.
     func publish(committed: String, tentative: String) {
-        let revision = state.withLock { s -> Int? in
-            guard !s.ended, s.committed != committed || s.tentative != tentative else { return nil }
+        // Published under the lock, so that a partial that races `cleaned` can never follow it.
+        state.withLock { s in
+            guard !s.ended, !s.cleaned, s.committed != committed || s.tentative != tentative else { return }
             s.revision += 1
             s.committed = committed
             s.tentative = tentative
-            return s.revision
+            registry.publish(id, partial: LiveRegistry.partialFrame(revision: s.revision, committed: committed, tentative: tentative))
         }
-        guard let revision else { return }
-        registry.publish(id, partial: LiveRegistry.partialFrame(revision: revision, committed: committed, tentative: tentative))
+    }
+
+    /// The text without polish, once the upload has ended and the cleanup is done. It is sent
+    /// once, and no partial follows it.
+    func cleaned(_ text: String) {
+        state.withLock { s in
+            guard !s.ended, !s.cleaned else { return }
+            s.cleaned = true
+            registry.publish(id, cleaned: LiveRegistry.cleanedFrame(text: text))
+        }
     }
 
     /// The stream's answer, exactly as its `POST` answers it.

@@ -22,3 +22,17 @@ assert.equal(deliveryNotice('copied', '⌘V', true), 'Transcribed on this comput
 assert.equal(deliveryNotice('insertFailed', '⌘V', true), 'Copied — press ⌘V to paste');
 assert.equal(deliveryNotice('notCopied', '⌘V', true), 'Not copied — saved in History');
 assert.equal(deliveryNotice(null, '⌘V', true), null);
+
+// A failed polish is mentioned, unless where the text went matters more.
+assert.equal(deliveryNotice('inserted', '⌘V', false, false), null);
+assert.equal(deliveryNotice('inserted', '⌘V', false, true), 'Pasted — polish failed');
+assert.equal(deliveryNotice('copied', '⌘V', false, true), 'Copied — polish failed');
+assert.equal(deliveryNotice('insertFailed', '⌘V', false, true), 'Copied — press ⌘V to paste');
+assert.equal(deliveryNotice('notCopied', '⌘V', false, true), 'Not copied — saved in History');
+assert.equal(deliveryNotice(null, '⌘V', false, true), null);
+
+// When this computer transcribed the dictation and its polish failed too,
+// the failed polish is the notice, because it explains the text.
+assert.equal(deliveryNotice('inserted', '⌘V', true, true), 'Pasted — polish failed');
+assert.equal(deliveryNotice('copied', '⌘V', true, true), 'Copied — polish failed');
+assert.equal(deliveryNotice('insertFailed', '⌘V', true, true), 'Copied — press ⌘V to paste');

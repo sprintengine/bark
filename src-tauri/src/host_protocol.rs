@@ -653,6 +653,10 @@ pub struct TranscriptionAnswer {
     pub html: Option<String>,
     pub edits: Vec<CleanupEdit>,
     pub steps: Vec<String>,
+    /// The request asked for polish, the host has a polish model, and the
+    /// model's pass failed or ran out of time, so `text` is not polished.
+    #[serde(default)]
+    pub polish_failed: bool,
     pub timings: Timings,
     pub duration_seconds: f32,
     pub backend: String,
@@ -690,6 +694,14 @@ pub struct LivePartial {
     pub tentative: String,
 }
 
+/// The text of a stream without polish, sent once after the last partial
+/// and before the polish step at release: `cleanedText` with its edges
+/// fitted. A client that lets the person skip the polish inserts it.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+pub struct LiveCleaned {
+    pub text: String,
+}
+
 /// How a stream ended when it did not answer `200`.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct LiveError {
@@ -701,6 +713,7 @@ pub struct LiveError {
 #[derive(Clone, Debug, PartialEq)]
 pub enum LiveEvent {
     Partial(LivePartial),
+    Cleaned(LiveCleaned),
     Final(Box<TranscriptionAnswer>),
     Error(LiveError),
 }
@@ -709,6 +722,7 @@ impl LiveEvent {
     pub fn name(&self) -> &'static str {
         match self {
             LiveEvent::Partial(_) => "partial",
+            LiveEvent::Cleaned(_) => "cleaned",
             LiveEvent::Final(_) => "final",
             LiveEvent::Error(_) => "error",
         }
@@ -718,6 +732,7 @@ impl LiveEvent {
     pub fn data(&self) -> String {
         let value = match self {
             LiveEvent::Partial(partial) => serde_json::to_string(partial),
+            LiveEvent::Cleaned(cleaned) => serde_json::to_string(cleaned),
             LiveEvent::Final(answer) => serde_json::to_string(answer),
             LiveEvent::Error(error) => serde_json::to_string(error),
         };
@@ -730,6 +745,7 @@ impl LiveEvent {
         let invalid = |err: serde_json::Error| format!("Invalid live {event} event: {err}");
         Ok(Some(match event {
             "partial" => LiveEvent::Partial(serde_json::from_str(data).map_err(invalid)?),
+            "cleaned" => LiveEvent::Cleaned(serde_json::from_str(data).map_err(invalid)?),
             "final" => LiveEvent::Final(Box::new(serde_json::from_str(data).map_err(invalid)?)),
             "error" => LiveEvent::Error(serde_json::from_str(data).map_err(invalid)?),
             _ => return Ok(None),
@@ -1241,6 +1257,15 @@ mod tests {
             LiveEvent::parse("partial", &partial.data()).unwrap(),
             Some(partial)
         );
+        let cleaned = LiveEvent::Cleaned(LiveCleaned {
+            text: "So I think we should.".to_string(),
+        });
+        assert_eq!(cleaned.name(), "cleaned");
+        assert_eq!(cleaned.data(), r#"{"text":"So I think we should."}"#);
+        assert_eq!(
+            LiveEvent::parse("cleaned", &cleaned.data()).unwrap(),
+            Some(cleaned)
+        );
         let error = LiveEvent::Error(LiveError {
             status: 404,
             error: "No stream with this id".to_string(),
@@ -1254,6 +1279,12 @@ mod tests {
             steps: vec![STEP_TRANSCRIBE.to_string(), STEP_CLEANUP.to_string()],
             ..TranscriptionAnswer::default()
         };
+        let data = LiveEvent::Final(Box::new(answer.clone())).data();
+        assert!(data.contains(r#""polishFailed":false"#));
+        // An answer from a host that does not send polishFailed reads as false.
+        let without: TranscriptionAnswer =
+            serde_json::from_str(&data.replace(r#""polishFailed":false,"#, "")).unwrap();
+        assert_eq!(without, answer);
         let final_event = LiveEvent::Final(Box::new(answer));
         assert_eq!(
             LiveEvent::parse("final", &final_event.data()).unwrap(),

@@ -58,12 +58,19 @@ pub enum Expiry {
 #[derive(Clone, Debug, Default)]
 pub struct DictationSignals {
     cancel: Arc<AtomicBool>,
+    skip: Arc<AtomicBool>,
 }
 
 impl DictationSignals {
     /// Set when the dictation is cancelled or timed out: everything stops.
     pub fn cancel_flag(&self) -> &AtomicBool {
         &self.cancel
+    }
+
+    /// Set when the person pressed Skip while the server polished the
+    /// text: the text without polish is wanted now.
+    pub fn skip_flag(&self) -> &AtomicBool {
+        &self.skip
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -217,6 +224,23 @@ impl DictationLifecycle {
         active.ended_by = Some(EndReason::Cancelled);
         active.signals.cancel();
         decision
+    }
+
+    /// The person pressed Skip while dictation `id` was being polished.
+    /// Returns `false`, and changes nothing, unless `id` is the current
+    /// dictation, it is finishing, and it has not been ended.
+    pub fn skip_polish(&mut self, id: u64) -> bool {
+        match self.current.as_ref() {
+            Some(active)
+                if active.id == id
+                    && active.phase == Phase::Finishing
+                    && active.ended_by.is_none() =>
+            {
+                active.signals.skip.store(true, Ordering::SeqCst);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The finishing deadline for dictation `id` has passed, which ends it.
@@ -579,5 +603,30 @@ mod tests {
             Duration::from_secs(45)
         );
         assert_eq!(finishing_deadline(false, 30, 1.0e9), FINISHING_MAX);
+    }
+
+    #[test]
+    fn skip_reaches_only_the_dictation_that_is_finishing() {
+        let mut lifecycle = DictationLifecycle::default();
+        let (id, _) = lifecycle.begin_recording();
+        // Nothing to skip while recording.
+        assert!(!lifecycle.skip_polish(id));
+        let finishing = lifecycle.begin_finishing();
+        // A Skip for an earlier dictation does nothing.
+        assert!(!lifecycle.skip_polish(id - 1));
+        assert!(!finishing.signals.skip_flag().load(Ordering::SeqCst));
+
+        assert!(lifecycle.skip_polish(id));
+        assert!(finishing.signals.skip_flag().load(Ordering::SeqCst));
+        assert!(!finishing.signals.is_cancelled());
+        // Too late once the text is being delivered.
+        assert_eq!(lifecycle.begin_delivery(id), Ok(()));
+        assert!(!lifecycle.skip_polish(id));
+
+        // A cancelled dictation is not skipped.
+        let (next, _) = lifecycle.begin_recording();
+        lifecycle.begin_finishing();
+        lifecycle.request_cancel(Some(next));
+        assert!(!lifecycle.skip_polish(next));
     }
 }

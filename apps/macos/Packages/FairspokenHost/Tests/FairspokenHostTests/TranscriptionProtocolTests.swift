@@ -193,13 +193,15 @@ struct TranscriptionRequestTests {
         let response = await h.request("POST", "/v1/transcriptions", headers: ["Content-Type": "application/vnd.fairspoken.transcription"], body: body)
         #expect(response.status == 200)
         // The fields come in the documented order.
-        let order = ["text", "rawText", "cleanedText", "polishedText", "html", "edits", "steps", "timings", "durationSeconds",
-                     "backend", "model", "serverVersion"].map { response.body.range(of: "\"\($0)\":")?.lowerBound }
+        let order = ["text", "rawText", "cleanedText", "polishedText", "html", "edits", "steps", "polishFailed", "timings",
+                     "durationSeconds", "backend", "model", "serverVersion"].map { response.body.range(of: "\"\($0)\":")?.lowerBound }
         #expect(order.allSatisfy { $0 != nil } && order.compactMap { $0 } == order.compactMap { $0 }.sorted())
         #expect(response.body.hasPrefix(#"{"text":"#))
         let json = response.json
         #expect(json["rawText"] as? String == "um so we ship it on friday")
         #expect(json["polishedText"] is NSNull && json["html"] is NSNull)
+        // This host has no polish model, so its polish never fails.
+        #expect(json["polishFailed"] as? Bool == false)
         #expect((json["text"] as? String)?.lowercased().hasPrefix("so we ship") == true)
         #expect(json["steps"] as? [String] == ["transcribe", "cleanup", "edges"])
         #expect((json["edits"] as? [[String: Any]])?.first?["kind"] as? String == "filler")

@@ -129,7 +129,7 @@ struct RemoteProtocolTests {
         {"text":"So I think we should go with the second option.","rawText":"um so i think we should uh go with the second option",
          "cleanedText":"So I think we should go with the second option.","polishedText":null,"html":null,
          "edits":[{"kind":"filler","removed":"um","inserted":""},{"kind":"somethingNew","removed":"x","inserted":"y"}],
-         "steps":["transcribe","cleanup"],"timings":{"queueMs":0,"transcribeMs":131,"cleanupMs":1,"polishMs":0,"totalMs":133},
+         "steps":["transcribe","cleanup"],"polishFailed":false,"timings":{"queueMs":0,"transcribeMs":131,"cleanupMs":1,"polishMs":0,"totalMs":133},
          "durationSeconds":3.2,"backend":"whisper","model":"large-v3-turbo","serverVersion":"0.4.0"}
         """#
         let output = try RemoteTranscriptionError.interpret(status: 200, body: Data(json.utf8), elapsedMs: 140, placement: .remoteHost)

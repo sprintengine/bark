@@ -209,6 +209,7 @@ export class Context {
   recordLive(sub) {
     for (const e of sub.events) {
       if (e.type === 'partial' && e.data) this.transcripts.push(String(e.data.committed ?? ''), String(e.data.tentative ?? ''), `${e.data.committed ?? ''}${e.data.tentative ?? ''}`);
+      if (e.type === 'cleaned' && e.data) this.transcripts.push(String(e.data.text ?? ''));
       if (e.type === 'final') this.recordAnswer({ status: 200, json: e.data });
     }
   }

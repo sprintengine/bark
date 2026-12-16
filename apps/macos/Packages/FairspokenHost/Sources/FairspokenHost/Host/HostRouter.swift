@@ -302,11 +302,14 @@ public final class HostRouter: Sendable {
     }
 
     /// The answer of both transcription routes: the text steps on the speech model's text, and
-    /// the timings. `uploadEnded` is when the body was read in full.
+    /// the timings. `uploadEnded` is when the body was read in full. A stream's `live` text gets
+    /// its `cleaned` event as soon as the cleanup is done. This host has no polish model, so that
+    /// is the answer's text.
     func answer(_ outcome: TranscriptionOutcome, options: TranscriptionOptions, uploadEnded: ContinuousClock.Instant,
-                streamed: Bool) -> HostJSON {
+                streamed: Bool, live: LiveStream? = nil) -> HostJSON {
         let cleanupStarted = ContinuousClock.now
         let result = HostTextPipeline.run(raw: outcome.rawText, options: options, model: outcome.model)
+        live?.cleaned(result.text)
         let done = ContinuousClock.now
         // For a stream the speech model was busy while the client spoke; what counts is the wait
         // after the client stopped.
@@ -459,7 +462,7 @@ public final class HostRouter: Sendable {
         feed.finish()
         switch await result.wait() {
         case .success(let outcome):
-            let body = answer(outcome, options: frames.options, uploadEnded: uploadEnded, streamed: true)
+            let body = answer(outcome, options: frames.options, uploadEnded: uploadEnded, streamed: true, live: live)
             live?.finish(body)
             await request.respondJSON(200, body)
         case .failure(let error):

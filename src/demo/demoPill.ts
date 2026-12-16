@@ -7,6 +7,9 @@
 //   starting      a start the backend hasn't confirmed yet
 //   recording     listening, with a voice moving the waveform
 //   transcribing  after finishing, while the words come back
+//   polishing     after the server sent the text without polish, while it
+//                 polishes, with Skip
+//   polishFailed  pasted without polish, because the polish failed
 //   fellBack      pasted after this computer transcribed it, because the
 //                 chosen server did not
 //   inserted | copied | insertFailed | notCopied   where the words went
@@ -23,7 +26,7 @@ const never = () => new Promise<never>(() => {});
 export function pillDemo(params: URLSearchParams): { respond: (fallback: Respond) => Respond } | null {
   const state = params.get("pill");
   if (state === null) return null;
-  const startsRecording = ["recording", "transcribing", "fellBack", "inserted", "copied", "insertFailed", "notCopied"].includes(state);
+  const startsRecording = ["recording", "transcribing", "polishing", "polishFailed", "fellBack", "inserted", "copied", "insertFailed", "notCopied"].includes(state);
 
   const respond = (fallback: Respond): Respond => (cmd, args) => {
     switch (cmd) {
@@ -34,10 +37,19 @@ export function pillDemo(params: URLSearchParams): { respond: (fallback: Respond
         return never();
       case "stop_and_transcribe":
         if (state === "transcribing") return never();
-        if (state === "fellBack") {
-          return { transcript: "Running ten minutes late, start without me.", delivery: "inserted", fellBack: true };
+        if (state === "polishing") {
+          setTimeout(() => void emit("dictation-polishing", { dictationId: 1, active: true }), 50);
+          return never();
         }
-        return { transcript: "Running ten minutes late, start without me.", delivery: state, fellBack: false };
+        if (state === "polishFailed") {
+          return { transcript: "Running ten minutes late, start without me.", delivery: "inserted", fellBack: false, polishFailed: true };
+        }
+        if (state === "fellBack") {
+          return { transcript: "Running ten minutes late, start without me.", delivery: "inserted", fellBack: true, polishFailed: false };
+        }
+        return { transcript: "Running ten minutes late, start without me.", delivery: state, fellBack: false, polishFailed: false };
+      case "skip_polish":
+        return null;
       case "copy_original_transcript":
         return null;
       default:

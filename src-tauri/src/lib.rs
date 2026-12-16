@@ -66,10 +66,10 @@ use dictation_lifecycle::{
     CancelDecision, DictationLifecycle, DictationSignals, EndReason, Expiry, Phase,
 };
 use host::embedded::{EmbeddedHost, EmbeddedOptions, PolishOverrides};
-use host_client::{ServerTarget, StreamSession};
+use host_client::{ServerTarget, StreamFinish, StreamSession};
 use host_protocol::{
-    AppOption, CorrectionOption, Health as RemoteHealth, LivePartial, SnippetOption, Tone,
-    TranscriptionAnswer, TranscriptionOptions,
+    AppOption, CorrectionOption, Health as RemoteHealth, LiveEvent, LivePartial, SnippetOption,
+    Timings, Tone, TranscriptionAnswer, TranscriptionOptions, STEP_CLEANUP, STEP_TRANSCRIBE,
 };
 use models::{ModelPrepareProgress, ModelService, ModelStatus, SttModel};
 use notes::{NewNote, Note, NotesService};
@@ -1138,6 +1138,8 @@ fn pill_window_bounds(state: &str) -> Option<(f64, f64)> {
         // "Copied — press ⌘V to paste" and the other delivery notices.
         "notice" => Some((248.0, 46.0)),
         "polished" => Some((204.0, 46.0)),
+        // Cancel, the spinner, "Polishing…" and Skip.
+        "polishing" => Some((220.0, 46.0)),
         "error" => Some((280.0, 46.0)),
         _ => None,
     }
@@ -1617,28 +1619,136 @@ fn send_format_when_settled(
         });
 }
 
-/// Ends the dictation's stream with `last` and returns the server's answer,
-/// and whether this computer's server gave it in place of the tailnet
-/// server. A tailnet server that fails is replaced by this computer's
+/// The pill offers Skip for dictation `dictation_id` while `active`: from the
+/// server's `cleaned` text until the answer, when polish was asked for.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DictationPolishingEvent {
+    dictation_id: u64,
+    active: bool,
+}
+
+/// The live text of a dictation's stream: partials go to the preview box,
+/// and the `cleaned` text, when the dictation asked for polish, lets the pill
+/// offer Skip while the server polishes.
+fn on_live_event(
+    app: &AppHandle,
+    session: u64,
+    sent: &Mutex<TranscriptionOptions>,
+    event: LiveEvent,
+) {
+    match event {
+        LiveEvent::Partial(partial) => show_live_text(app, session, partial),
+        LiveEvent::Cleaned(_) if lock_unpoisoned(sent).polish() => {
+            let services = app.state::<AppServices>();
+            if let Some((dictation, Phase::Finishing)) =
+                services.lifecycle(|lifecycle| lifecycle.active())
+            {
+                let _ = app.emit(
+                    "dictation-polishing",
+                    DictationPolishingEvent {
+                        dictation_id: dictation,
+                        active: true,
+                    },
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Offers Skip no longer for dictation `dictation`.
+fn end_polishing(app: &AppHandle, dictation: u64) {
+    let _ = app.emit(
+        "dictation-polishing",
+        DictationPolishingEvent {
+            dictation_id: dictation,
+            active: false,
+        },
+    );
+}
+
+/// The person pressed Skip while the server polished dictation
+/// `dictation_id`: its stream's `cleaned` text is delivered instead of the
+/// answer.
+#[tauri::command]
+async fn skip_polish(app: AppHandle, dictation_id: u64) -> Result<(), String> {
+    run_blocking(app, move |app, services| {
+        if services.lifecycle(|lifecycle| lifecycle.skip_polish(dictation_id)) {
+            emit_backend_event(
+                app,
+                "info",
+                format!("Dictation {dictation_id}: polish skipped"),
+            );
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// How the server finished a dictation.
+struct ServerFinish {
+    answer: TranscriptionAnswer,
+    /// This computer's server gave the answer in place of the tailnet server.
+    fell_back: bool,
+    /// The person skipped the polish, so the answer holds only the stream's
+    /// `cleaned` text.
+    skipped: bool,
+}
+
+/// The answer for a dictation whose polish was skipped: the stream's
+/// `cleaned` text, which is all that the app has. The speech model's own
+/// words never came, so the cleaned text stands in for them.
+fn skipped_answer(text: String) -> TranscriptionAnswer {
+    TranscriptionAnswer {
+        raw_text: text.clone(),
+        cleaned_text: text.clone(),
+        text,
+        steps: vec![STEP_TRANSCRIBE.to_string(), STEP_CLEANUP.to_string()],
+        timings: Timings::default(),
+        ..TranscriptionAnswer::default()
+    }
+}
+
+/// Ends the dictation's stream with `last` and returns how the server
+/// finished it. A tailnet server that fails is replaced by this computer's
 /// server, which transcribes the whole recording. Audio never goes the other
 /// way: when this computer's server fails, the dictation fails.
 fn finish_on_server(
     app: &AppHandle,
     services: &AppServices,
+    dictation: u64,
     settings: &Settings,
     recording: &Recording,
     last: TranscriptionOptions,
     signals: &DictationSignals,
-) -> Result<(TranscriptionAnswer, bool), String> {
+) -> Result<ServerFinish, String> {
     let active = lock_unpoisoned(&services.dictation_stream)
         .take()
         .ok_or("The dictation's stream to the server was lost. Please try again.")?;
     let remote = active.session.target().remote;
+    // The live text reads whether the dictation asked for polish from here.
+    lock_unpoisoned(&active.sent).merge_later(last.clone());
     let mut request = lock_unpoisoned(&active.sent).clone();
-    request.merge_later(last.clone());
     let wait = remote.then(|| Duration::from_secs(u64::from(settings.remote_timeout_seconds)));
-    let err = match active.session.finish(last, signals.cancel_flag(), wait) {
-        Ok(answer) => return Ok((answer, false)),
+    let err = match active
+        .session
+        .finish(last, signals.cancel_flag(), signals.skip_flag(), wait)
+    {
+        Ok(StreamFinish::Answer(answer)) => {
+            return Ok(ServerFinish {
+                answer: *answer,
+                fell_back: false,
+                skipped: false,
+            })
+        }
+        Ok(StreamFinish::Skipped(text)) => {
+            return Ok(ServerFinish {
+                answer: skipped_answer(text),
+                fell_back: false,
+                skipped: true,
+            })
+        }
         Err(err) => err,
     };
     if signals.is_cancelled() {
@@ -1647,6 +1757,9 @@ fn finish_on_server(
     if !remote {
         return Err(err);
     }
+    // This computer starts again from the audio, so there is nothing to skip
+    // to until it answers.
+    end_polishing(app, dictation);
     emit_backend_event(
         app,
         "warning",
@@ -1660,7 +1773,11 @@ fn finish_on_server(
         signals.cancel_flag(),
     )
     .map_err(|local| format!("{err}, and this computer could not transcribe it either: {local}"))?;
-    Ok((answer, true))
+    Ok(ServerFinish {
+        answer,
+        fell_back: true,
+        skipped: false,
+    })
 }
 
 #[tauri::command]
@@ -1793,12 +1910,12 @@ fn start_recording_inner(
         format!("Streaming the dictation to {}", target.display_name()),
     );
     let preview_app = app.clone();
-    let (session, stream_sink) =
-        host_client::start_stream(&target, first.clone(), move |partial| {
-            show_live_text(&preview_app, cursor_session, partial)
-        })
-        .inspect_err(|_| invalidate_previews(&services))?;
-    let sent = Arc::new(Mutex::new(first));
+    let sent = Arc::new(Mutex::new(first.clone()));
+    let live_sent = Arc::clone(&sent);
+    let (session, stream_sink) = host_client::start_stream(&target, first, move |event| {
+        on_live_event(&preview_app, cursor_session, &live_sent, event)
+    })
+    .inspect_err(|_| invalidate_previews(&services))?;
     send_format_when_settled(
         &session,
         Arc::clone(&sent),
@@ -1951,6 +2068,9 @@ struct RecordingAutoStoppedEvent {
     delivery: Option<DictationDelivery>,
     /// The tailnet server failed, so this computer transcribed the text.
     fell_back: bool,
+    /// Polish was asked for, and the server's polish model failed or ran
+    /// out of time, so the text went in unpolished.
+    polish_failed: bool,
 }
 
 /// Where a finished dictation went, so the pill can say what the user has to do.
@@ -1974,6 +2094,9 @@ struct DictationOutcome {
     delivery: DictationDelivery,
     /// The tailnet server failed, so this computer transcribed the text.
     fell_back: bool,
+    /// Polish was asked for, and the server's polish model failed or ran
+    /// out of time, so the text went in unpolished.
+    polish_failed: bool,
 }
 
 /// Backend enforcement of the recording cap. The frontend stops recordings on
@@ -2033,6 +2156,7 @@ fn start_max_duration_watchdog(app: AppHandle, dictation: u64, max_recording_sec
                         message: "Recording hit the maximum duration and was transcribed".to_string(),
                         delivery: Some(outcome.delivery),
                         fell_back: outcome.fell_back,
+                        polish_failed: outcome.polish_failed,
                     },
                     Err(err) => RecordingAutoStoppedEvent {
                         dictation_id: dictation,
@@ -2042,6 +2166,7 @@ fn start_max_duration_watchdog(app: AppHandle, dictation: u64, max_recording_sec
                         ),
                         delivery: None,
                         fell_back: false,
+                        polish_failed: false,
                     },
                 };
                 let _ = app.emit("recording-auto-stopped", event);
@@ -2098,6 +2223,7 @@ fn start_max_duration_watchdog(app: AppHandle, dictation: u64, max_recording_sec
                         ),
                     },
                     fell_back: result.as_ref().is_ok_and(|outcome| outcome.fell_back),
+                    polish_failed: result.as_ref().is_ok_and(|outcome| outcome.polish_failed),
                     delivery: result.ok().map(|outcome| outcome.delivery),
                 },
             );
@@ -2291,8 +2417,11 @@ fn commit_dictation(
             location_id(settings.transcription_location)
         ),
     );
-    let (answer, fell_back) =
-        finish_on_server(app, services, &settings, &recording, last, signals)?;
+    let ServerFinish {
+        answer,
+        fell_back,
+        skipped,
+    } = finish_on_server(app, services, dictation, &settings, &recording, last, signals)?;
     if signals.is_cancelled() {
         return Err(host_client::CANCELLED.into());
     }
@@ -2301,25 +2430,41 @@ fn commit_dictation(
     } else {
         settings.transcription_location
     };
+    if skipped {
+        emit_backend_event(
+            app,
+            "info",
+            format!("Dictation {dictation}: polish skipped; inserting the text without it"),
+        );
+    }
     let raw_transcript = answer.raw_text.clone();
     if raw_transcript.trim().is_empty() {
         emit_backend_event(app, "warning", "The server heard no words");
         return Err("No speech detected".to_string());
     }
     if let Some(trace) = &trace {
-        trace.event("server-answer", serde_json::json!({"rawText":answer.raw_text,"cleanedText":answer.cleaned_text,"polishedText":answer.polished_text,"text":answer.text,"steps":answer.steps,"timings":answer.timings,"backend":answer.backend,"model":answer.model,"superMode":answer.super_mode,"fellBack":fell_back,"droppedStreamFrames":stats.dropped_stream_frames}));
+        trace.event("server-answer", serde_json::json!({"rawText":answer.raw_text,"cleanedText":answer.cleaned_text,"polishedText":answer.polished_text,"text":answer.text,"steps":answer.steps,"timings":answer.timings,"backend":answer.backend,"model":answer.model,"superMode":answer.super_mode,"fellBack":fell_back,"polishFailed":answer.polish_failed,"polishSkipped":skipped,"droppedStreamFrames":stats.dropped_stream_frames}));
     }
-    emit_backend_event(
-        app,
-        "info",
-        format!(
-            "Dictation {dictation}: answered by {} ({}) in {} ms: {}",
-            answer.model,
-            answer.backend,
-            answer.timings.total_ms,
-            answer.steps.join(", ")
-        ),
-    );
+    if !skipped {
+        emit_backend_event(
+            app,
+            "info",
+            format!(
+                "Dictation {dictation}: answered by {} ({}) in {} ms: {}",
+                answer.model,
+                answer.backend,
+                answer.timings.total_ms,
+                answer.steps.join(", ")
+            ),
+        );
+    }
+    if answer.polish_failed {
+        emit_backend_event(
+            app,
+            "warning",
+            format!("Dictation {dictation}: polish failed; the text went in without it"),
+        );
+    }
     let polished = answer.polished_text.is_some();
     let transcript = answer.text.clone();
     // Written after the text is delivered, but timed now: total_ms ends when
@@ -2350,7 +2495,8 @@ fn commit_dictation(
         app_name: destination
             .as_ref()
             .map(|destination| destination.name.clone()),
-        model: Some(answer.model.clone()),
+        // A skipped dictation never got the answer that names the model.
+        model: (!answer.model.is_empty()).then(|| answer.model.clone()),
     };
 
     #[cfg(target_os = "macos")]
@@ -2382,20 +2528,26 @@ fn commit_dictation(
     }
     // Only the macOS edit watcher attaches edits to the kept dictation.
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
-    let capture_id = training_capture::capture_dictation(
-        app,
-        &settings,
-        &recording,
-        training_capture::DictationTexts {
-            speech_model: &answer.model,
-            raw: &raw_transcript,
-            polished: answer.polished_text.as_deref(),
-            final_text: clipboard_text.trim_end(),
-        },
-        destination
-            .as_ref()
-            .map_or("other", |destination| destination.category.id()),
-    );
+    // A skipped dictation is not kept for training: the speech model's own
+    // words never came, so its texts would be wrong.
+    let capture_id = if skipped {
+        None
+    } else {
+        training_capture::capture_dictation(
+            app,
+            &settings,
+            &recording,
+            training_capture::DictationTexts {
+                speech_model: &answer.model,
+                raw: &raw_transcript,
+                polished: answer.polished_text.as_deref(),
+                final_text: clipboard_text.trim_end(),
+            },
+            destination
+                .as_ref()
+                .map_or("other", |destination| destination.category.id()),
+        )
+    };
     // A clipboard failure must not lose the dictation: it skips insertion (a paste would
     // insert whatever was on the clipboard before) and the stores below still keep it.
     let delivery = match services.clipboard.write_text(&clipboard_text) {
@@ -2558,6 +2710,7 @@ fn commit_dictation(
         transcript,
         delivery,
         fell_back,
+        polish_failed: answer.polish_failed,
     })
 }
 
@@ -2739,14 +2892,16 @@ mod tests {
                 transcript: "Hello.".to_string(),
                 delivery,
                 fell_back: delivery == DictationDelivery::Copied,
+                polish_failed: delivery == DictationDelivery::Inserted,
             })
             .unwrap()
         };
         assert_eq!(
             outcome(DictationDelivery::InsertFailed),
-            serde_json::json!({"transcript": "Hello.", "delivery": "insertFailed", "fellBack": false})
+            serde_json::json!({"transcript": "Hello.", "delivery": "insertFailed", "fellBack": false, "polishFailed": false})
         );
         assert_eq!(outcome(DictationDelivery::Copied)["fellBack"], true);
+        assert_eq!(outcome(DictationDelivery::Inserted)["polishFailed"], true);
         assert_eq!(
             outcome(DictationDelivery::NotCopied)["delivery"],
             "notCopied"
@@ -2910,7 +3065,9 @@ fn finish_test_capture(
         polish: Some(false),
         ..TranscriptionOptions::default()
     };
-    let (answer, _) = finish_on_server(app, services, &settings, &recording, last, signals)?;
+    // Nothing is polished, so the pill never offers Skip here.
+    let ServerFinish { answer, .. } =
+        finish_on_server(app, services, dictation, &settings, &recording, last, signals)?;
     let transcribe_ms = started.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
 
     Ok(build_capture_result(
@@ -3617,6 +3774,7 @@ pub fn run() {
             start_recording,
             stop_and_transcribe,
             cancel_transcription,
+            skip_polish,
             preview_interaction_sound,
             stop_speed_test_capture,
             stop_voice_test_capture,

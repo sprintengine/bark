@@ -8,8 +8,8 @@
 
 use crate::audio::{AudioFrame, Downsampler, Recording, STREAM_SAMPLE_RATE};
 use crate::host_protocol::{
-    encode_audio_frame, encode_request_frame, encode_wav, Health, LiveEvent, LivePartial,
-    TranscriptionAnswer, TranscriptionOptions, PROTOCOL_VERSION, TRANSCRIPTION_CONTENT_TYPE,
+    encode_audio_frame, encode_request_frame, encode_wav, Health, LiveEvent, TranscriptionAnswer,
+    TranscriptionOptions, PROTOCOL_VERSION, TRANSCRIPTION_CONTENT_TYPE,
 };
 use reqwest::blocking::{Client, RequestBuilder, Response};
 use reqwest::header::CONTENT_TYPE;
@@ -240,22 +240,37 @@ fn read_answer(target: &ServerTarget, response: Response) -> Result<Transcriptio
         .map_err(|err| format!("{}'s answer was invalid: {err}", target.display_name()))
 }
 
+/// How a streamed dictation ended.
+#[derive(Clone, Debug, PartialEq)]
+pub enum StreamFinish {
+    /// The server's answer, boxed because it is much larger than the text.
+    Answer(Box<TranscriptionAnswer>),
+    /// The person skipped the polish, so this is the stream's `cleaned`
+    /// text, and the answer was not waited for.
+    Skipped(String),
+}
+
 /// Waits for a worker's answer until it comes, `cancel` is set or `wait`
-/// has passed. The worker is left to finish on its own after a cancel or a
-/// timeout, so that a server that stopped answering cannot hold the app.
+/// has passed, or until `skipped` has the text to use instead. The worker is
+/// left to finish on its own after a cancel, a skip or a timeout, so that a
+/// server that stopped answering cannot hold the app.
 fn wait_for_answer(
     target: &ServerTarget,
     answers: &Receiver<Result<TranscriptionAnswer, String>>,
     cancel: &AtomicBool,
     wait: Option<Duration>,
-) -> Result<TranscriptionAnswer, String> {
+    skipped: impl Fn() -> Option<String>,
+) -> Result<StreamFinish, String> {
     let deadline = wait.map(|wait| Instant::now() + wait);
     loop {
         if cancel.load(Ordering::SeqCst) {
             return Err(CANCELLED.to_string());
         }
+        if let Some(text) = skipped() {
+            return Ok(StreamFinish::Skipped(text));
+        }
         match answers.recv_timeout(CANCEL_POLL) {
-            Ok(answer) => return answer,
+            Ok(answer) => return answer.map(|answer| StreamFinish::Answer(Box::new(answer))),
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
                     return Err(format!(
@@ -303,7 +318,10 @@ pub fn transcribe(
             let _ = answer_tx.send(answer);
         })
         .map_err(|err| format!("Failed to start the transcription upload: {err}"))?;
-    wait_for_answer(target, &answer_rx, cancel, None)
+    match wait_for_answer(target, &answer_rx, cancel, None, || None)? {
+        StreamFinish::Answer(answer) => Ok(*answer),
+        StreamFinish::Skipped(_) => Err(CANCELLED.to_string()),
+    }
 }
 
 /// The recording brought down to 16 kHz, the rate that servers transcribe
@@ -350,16 +368,19 @@ pub struct StreamSession {
     probe: Arc<AtomicU8>,
     /// Ends the live text follower.
     live_stop: Arc<AtomicBool>,
+    /// The stream's `cleaned` text, once the live text has brought it.
+    cleaned: Arc<Mutex<Option<String>>>,
 }
 
 /// Starts a streaming dictation on `target`. `first` is the first request
 /// frame, which sets the language, the hints, super mode and the live text's
-/// id. `on_partial` hears the live text while the person speaks, when
-/// `first` has a `liveId`. The returned sender takes the captured audio.
+/// id. When `first` has a `liveId`, `on_live` hears the live text's
+/// `partial` events while the person speaks, and its `cleaned` event after
+/// release. The returned sender takes the captured audio.
 pub fn start_stream(
     target: &ServerTarget,
     first: TranscriptionOptions,
-    on_partial: impl FnMut(LivePartial) + Send + 'static,
+    on_live: impl FnMut(LiveEvent) + Send + 'static,
 ) -> Result<(StreamSession, SyncSender<AudioFrame>), String> {
     let (capture_tx, capture_rx) = mpsc::sync_channel::<AudioFrame>(CAPTURE_CHANNEL_DEPTH);
     // The capture callback drops frames when its bounded channel is full,
@@ -380,8 +401,15 @@ pub fn start_stream(
         .map_err(|err| format!("Failed to start the audio relay: {err}"))?;
 
     let live_stop = Arc::new(AtomicBool::new(false));
+    let cleaned = Arc::new(Mutex::new(None));
     if let Some(live_id) = first.live_id.clone() {
-        follow_live(target, &live_id, Arc::clone(&live_stop), on_partial);
+        follow_live(
+            target,
+            &live_id,
+            Arc::clone(&live_stop),
+            Arc::clone(&cleaned),
+            on_live,
+        );
     }
 
     let probe = Arc::new(AtomicU8::new(PROBE_ANSWERED));
@@ -439,6 +467,7 @@ pub fn start_stream(
             answers,
             probe,
             live_stop,
+            cleaned,
         },
         capture_tx,
     ))
@@ -456,14 +485,21 @@ impl StreamSession {
 
     /// Ends the body with `last`, once the captured audio has gone, and
     /// waits for the answer: for at most `wait` (none for no limit), and
-    /// only until `cancel` is set. A tailnet server that did not answer its
-    /// quick check at the start is not waited for at all.
+    /// only until `cancel` is set. Once `skip` is set and the stream's
+    /// `cleaned` text has come, that text is returned without waiting for
+    /// the answer. A tailnet server that did not answer its quick check at
+    /// the start is not waited for at all.
+    ///
+    /// After a skip the request is dropped, but its connection stays open
+    /// until the server answers, because the blocking client cannot abort a
+    /// request that it is waiting on.
     pub fn finish(
         self,
         last: TranscriptionOptions,
         cancel: &AtomicBool,
+        skip: &AtomicBool,
         wait: Option<Duration>,
-    ) -> Result<TranscriptionAnswer, String> {
+    ) -> Result<StreamFinish, String> {
         if let Ok(mut closing) = self.closing.lock() {
             *closing = Some(last);
         }
@@ -487,7 +523,13 @@ impl StreamSession {
                 ));
             }
         }
-        let answer = wait_for_answer(&self.target, &self.answers, cancel, wait);
+        let skipped = || {
+            if !skip.load(Ordering::SeqCst) {
+                return None;
+            }
+            lock_cleaned(&self.cleaned).clone()
+        };
+        let answer = wait_for_answer(&self.target, &self.answers, cancel, wait, skipped);
         if answer.is_err() {
             self.abort.store(true, Ordering::SeqCst);
         }
@@ -644,14 +686,22 @@ impl Read for StreamBody {
     }
 }
 
+fn lock_cleaned(cleaned: &Mutex<Option<String>>) -> std::sync::MutexGuard<'_, Option<String>> {
+    cleaned
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// Follows `GET /v1/transcriptions/live` for `live_id` on a thread of its
-/// own, handing each partial to `on_partial`, until the stream ends or
-/// `stop` is set.
+/// own, handing each `partial` and the `cleaned` event to `on_live`, until
+/// the stream ends or `stop` is set. The `cleaned` text is kept in
+/// `cleaned` before `on_live` hears of it, so that a skip can use it.
 fn follow_live(
     target: &ServerTarget,
     live_id: &str,
     stop: Arc<AtomicBool>,
-    mut on_partial: impl FnMut(LivePartial) + Send + 'static,
+    cleaned: Arc<Mutex<Option<String>>>,
+    mut on_live: impl FnMut(LiveEvent) + Send + 'static,
 ) {
     let target = target.clone();
     let live_id = live_id.to_string();
@@ -672,8 +722,13 @@ fn follow_live(
                 return;
             }
             read_live_events(BufReader::new(response), &stop, |event| match event {
-                LiveEvent::Partial(partial) => {
-                    on_partial(partial);
+                LiveEvent::Partial(_) => {
+                    on_live(event);
+                    true
+                }
+                LiveEvent::Cleaned(ref text) => {
+                    *lock_cleaned(&cleaned) = Some(text.text.clone());
+                    on_live(event);
                     true
                 }
                 LiveEvent::Final(_) | LiveEvent::Error(_) => false,
@@ -917,16 +972,17 @@ mod tests {
 
     #[test]
     fn live_events_are_read_until_the_stream_ends() {
-        let stream = "event: partial\ndata: {\"revision\":1,\"committed\":\"Hello\",\"tentative\":\" wor\"}\n\n: ping\n\nevent: mystery\ndata: {}\n\nevent: partial\ndata: {\"revision\":2,\"committed\":\"Hello world\",\"tentative\":\"\"}\n\nevent: error\ndata: {\"status\":500,\"error\":\"boom\"}\n\nevent: partial\ndata: {\"revision\":3,\"committed\":\"never\",\"tentative\":\"\"}\n\n";
+        let stream = "event: partial\ndata: {\"revision\":1,\"committed\":\"Hello\",\"tentative\":\" wor\"}\n\n: ping\n\nevent: mystery\ndata: {}\n\nevent: partial\ndata: {\"revision\":2,\"committed\":\"Hello world\",\"tentative\":\"\"}\n\nevent: cleaned\ndata: {\"text\":\"Hello world.\"}\n\nevent: error\ndata: {\"status\":500,\"error\":\"boom\"}\n\nevent: partial\ndata: {\"revision\":3,\"committed\":\"never\",\"tentative\":\"\"}\n\n";
         let mut seen = Vec::new();
         read_live_events(stream.as_bytes(), &AtomicBool::new(false), |event| {
-            let go_on = matches!(event, LiveEvent::Partial(_));
+            let go_on = matches!(event, LiveEvent::Partial(_) | LiveEvent::Cleaned(_));
             seen.push(event);
             go_on
         });
-        assert_eq!(seen.len(), 3);
+        assert_eq!(seen.len(), 4);
         assert!(matches!(&seen[1], LiveEvent::Partial(p) if p.committed == "Hello world"));
-        assert!(matches!(&seen[2], LiveEvent::Error(e) if e.status == 500));
+        assert!(matches!(&seen[2], LiveEvent::Cleaned(c) if c.text == "Hello world."));
+        assert!(matches!(&seen[3], LiveEvent::Error(e) if e.status == 500));
     }
 
     #[test]
@@ -940,7 +996,7 @@ mod tests {
             setter.store(true, Ordering::SeqCst);
         });
         let started = Instant::now();
-        let err = wait_for_answer(&target, &answers, &cancel, None).unwrap_err();
+        let err = wait_for_answer(&target, &answers, &cancel, None, || None).unwrap_err();
         assert_eq!(err, CANCELLED);
         assert!(started.elapsed() < Duration::from_secs(2));
         let timed_out = wait_for_answer(
@@ -948,9 +1004,38 @@ mod tests {
             &answers,
             &AtomicBool::new(false),
             Some(Duration::from_millis(200)),
+            || None,
         )
         .unwrap_err();
         assert!(timed_out.contains("did not answer"), "{timed_out}");
+    }
+
+    #[test]
+    fn a_skip_returns_the_cleaned_text_once_it_has_come() {
+        let target = ServerTarget::this_computer("http://127.0.0.1:9", "t").unwrap();
+        let (answer_tx, answers) = mpsc::channel();
+        let cleaned = Arc::new(Mutex::new(None::<String>));
+        let skip = AtomicBool::new(true);
+        let skipped = || {
+            skip.load(Ordering::SeqCst)
+                .then(|| lock_cleaned(&cleaned).clone())
+                .flatten()
+        };
+        // Skip was pressed, but the cleaned text has not come: the answer wins.
+        answer_tx
+            .send(Ok(TranscriptionAnswer {
+                text: "Polished.".to_string(),
+                ..TranscriptionAnswer::default()
+            }))
+            .unwrap();
+        let answered = wait_for_answer(&target, &answers, &AtomicBool::new(false), None, skipped);
+        assert!(matches!(answered, Ok(StreamFinish::Answer(a)) if a.text == "Polished."));
+        // Once it has come, the skip returns it without waiting.
+        *lock_cleaned(&cleaned) = Some("Cleaned.".to_string());
+        let started = Instant::now();
+        let skipped = wait_for_answer(&target, &answers, &AtomicBool::new(false), None, skipped);
+        assert_eq!(skipped, Ok(StreamFinish::Skipped("Cleaned.".to_string())));
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]
@@ -964,6 +1049,7 @@ mod tests {
         let err = session
             .finish(
                 TranscriptionOptions::default(),
+                &AtomicBool::new(false),
                 &AtomicBool::new(false),
                 Some(Duration::from_secs(60)),
             )

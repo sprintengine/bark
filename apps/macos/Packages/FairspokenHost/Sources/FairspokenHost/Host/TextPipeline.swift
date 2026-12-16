@@ -4,7 +4,7 @@ import Foundation
 /// What the host does with the speech model's text (PROTOCOL.md, "What the host does"), with
 /// bark-core: the dictionary, the cleanup that the style and the switches allow, the
 /// corrections and snippets, the style's layout and the fit to the cursor. This host has no
-/// polish model, so `polishedText` is always null.
+/// polish model, so `polishedText` is always null and `polishFailed` is always false.
 public enum HostTextPipeline {
     public struct Result: Sendable, Equatable {
         public var text: String
@@ -66,6 +66,7 @@ public enum HostTextPipeline {
                 .object([("kind", .string(edit.kind.rawValue)), ("removed", .string(edit.removed)), ("inserted", .string(edit.inserted))])
             })),
             ("steps", .array(result.steps.map { .string($0) })),
+            ("polishFailed", .bool(false)),
             ("timings", .object([
                 ("queueMs", .int(Int64(timings.queueMs))), ("transcribeMs", .int(Int64(timings.transcribeMs))),
                 ("cleanupMs", .int(Int64(timings.cleanupMs))), ("polishMs", .int(0)), ("totalMs", .int(Int64(timings.totalMs))),
