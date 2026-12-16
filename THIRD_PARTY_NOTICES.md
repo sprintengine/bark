@@ -63,6 +63,30 @@ model cache.
 - Downloaded on demand from the app's Models library into
   `~/Library/Application Support/Fairspoken/Models/WhisperKit/`.
 
+## Speech detection model
+
+### Silero VAD v6.3 (desktop app and transcription-host)
+
+- Model: [snakers4/silero-vad](https://github.com/snakers4/silero-vad),
+  © Silero Team.
+- License: MIT.
+- The desktop app and `transcription-host` download the unmodified
+  `silero_vad.onnx` from the repository at commit
+  `63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01` (the `v6.3` release tag), with a
+  pinned SHA-256, together with the speech model. It tells speech from
+  background noise; without it, Bark falls back to a volume threshold.
+
+### Silero VAD v6.0.0 (native macOS apps)
+
+- Original model: [snakers4/silero-vad](https://github.com/snakers4/silero-vad)
+  v6.0.0, © Silero Team.
+- License: MIT.
+- The native macOS apps download the unmodified Core ML conversion
+  `silero-vad-unified-v6.0.0.mlmodelc` from
+  [FluidInference/silero-vad-coreml](https://huggingface.co/FluidInference/silero-vad-coreml)
+  (MIT) at revision `b419383c55c110e2c9271fa6ee0ea83d03c70d96`, with pinned file
+  hashes, into `~/Library/Application Support/Fairspoken/Models/silero-vad/`.
+
 ## Local polish (cleanup) models
 
 Optional; downloaded on demand from Hugging Face at a pinned revision and

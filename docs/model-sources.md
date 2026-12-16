@@ -73,6 +73,13 @@ Text polish also needs a small runtime, which the desktop app downloads from
 GitHub (`github.com/ggml-org/llama.cpp`) the first time; a link covers the
 model file only.
 
+The desktop app and `transcription-host` also download a 2 MB speech detection
+model from GitHub (`raw.githubusercontent.com/snakers4/silero-vad`) together
+with the speech model. A link doesn't cover it. Where GitHub can't be reached,
+dictation still works and Bark tells speech from silence by volume instead.
+To install it by hand, save `silero_vad.onnx` from the commit that
+`THIRD_PARTY_NOTICES.md` names as `silero-vad-v6.3.onnx` in the model folder.
+
 ### Transcription hosts
 
 `transcription-host` takes a link per model from, highest first:

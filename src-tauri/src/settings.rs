@@ -184,6 +184,12 @@ pub struct Settings {
     /// (Metal on macOS). Off forces CPU inference on the next model load.
     #[serde(default = "default_use_gpu")]
     pub use_gpu: bool,
+    /// Tell speech from background noise with the Silero speech detection
+    /// model, which decides where chunks end, trims silence and rejects a
+    /// recording with no speech in it. Off, or while the model is missing or
+    /// broken, the volume threshold does this instead.
+    #[serde(default = "default_voice_activity_detection")]
+    pub voice_activity_detection: bool,
     #[serde(default = "default_recording_shortcut")]
     pub recording_shortcut: String,
     #[serde(default, deserialize_with = "or_default")]
@@ -366,6 +372,7 @@ impl Default for Settings {
             max_recording_seconds: 120,
             note_retention_minutes: 0,
             use_gpu: default_use_gpu(),
+            voice_activity_detection: default_voice_activity_detection(),
             recording_shortcut: default_recording_shortcut(),
             recording_shortcut_mode: RecordingShortcutMode::Toggle,
             transcript_stack_shortcut: default_transcript_stack_shortcut(),
@@ -612,6 +619,10 @@ fn normalize_learned_hints(learned: Vec<String>, vocabulary: &[String]) -> Vec<S
 }
 
 fn default_interaction_sounds() -> bool {
+    true
+}
+
+fn default_voice_activity_detection() -> bool {
     true
 }
 

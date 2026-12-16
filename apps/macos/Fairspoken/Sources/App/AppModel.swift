@@ -146,6 +146,7 @@ final class AppModel {
         hotkeys = HotkeyController()
         dictation.hotkeys = hotkeys
         dictation.editWatcher = editWatcher
+        dictation.voiceActivityModel = { SileroVAD.shared.modelOrPrepare() }
         editWatcher.onFix = { [weak learned] fix, model in learned?.learn(fix, model: model) }
         learned.onLearned = { [weak dictation] change in dictation?.announceLearned(change) }
         dictation.onUndoLearned = { [weak learned] changes in changes.forEach { learned?.undo($0) } }
@@ -185,6 +186,8 @@ final class AppModel {
             models.use(settings.settings.model)
         }
         applyFnSetting()
+        // Silero VAD is under a megabyte: fetched once per Mac, loaded in the background.
+        if settings.settings.voiceActivityDetection { SileroVAD.shared.prepareInBackground() }
         pending.start()
         if settings.settings.transcriptionLocation == .remoteHost { hostStatus.refresh() }
         #if DEBUG

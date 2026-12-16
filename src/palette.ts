@@ -118,6 +118,7 @@ const SETTINGS: Array<{ page: Page; title: string; anchor: string; keywords: str
   { page: "transcription", title: "Context awareness", anchor: "contextAwareness", keywords: "screen app context accessibility polish", macOnly: true },
   { page: "transcription", title: "Super mode", anchor: "superModeSelect", keywords: "accuracy second model ensemble" },
   { page: "transcription", title: "GPU acceleration", anchor: "useGpu", keywords: "graphics card speed" },
+  { page: "transcription", title: "Speech detection", anchor: "voiceActivityDetection", keywords: "voice activity noise silence vad" },
   { page: "app-styles", title: "Messaging", anchor: "polishToneMessaging", keywords: "style tone chat apps casual formal" },
   { page: "app-styles", title: "Email", anchor: "polishToneEmail", keywords: "style tone mail apps casual formal" },
   { page: "app-styles", title: "Documents", anchor: "polishToneDocs", keywords: "style tone docs apps casual formal" },

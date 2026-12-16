@@ -53,6 +53,7 @@ mod transcript_history;
 mod transcription;
 mod updates;
 mod usage_stats;
+mod vad;
 mod vocabulary_packs;
 
 pub use host::run_transcription_host;
@@ -2647,6 +2648,34 @@ fn validate_stopped_recording(
         );
         cancel_transcription_for_location(services, settings.transcription_location)?;
         return Err("No speech detected - raise input gain or change microphone".to_string());
+    }
+
+    // The volume check above only catches a dead microphone. The speech
+    // detection model also rejects a recording that holds nothing but
+    // background sound, such as a fan or a room, but only when the volume
+    // threshold hears no speech in it either: losing a whispered dictation is
+    // worse than decoding some noise, which the phantom phrase filter then
+    // catches. The model stops at the first speech it hears, so a normal
+    // dictation costs little. When the model is off, missing or broken, the
+    // recording goes on to be transcribed.
+    if settings.voice_activity_detection
+        && transcription::reject_as_no_speech(
+            vad::has_speech_with_model(
+                &recording.pcm_i16,
+                recording.sample_rate,
+                &services.models.vad_model_path(),
+            ),
+            &recording.pcm_i16,
+            recording.sample_rate,
+        )
+    {
+        emit_backend_event(
+            app,
+            "warning",
+            "Recording rejected: the speech detection model heard no speech",
+        );
+        cancel_transcription_for_location(services, settings.transcription_location)?;
+        return Err("No speech detected. Only background sound was heard.".to_string());
     }
 
     Ok(recording)

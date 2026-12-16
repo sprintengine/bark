@@ -35,6 +35,12 @@ public struct HostConfiguration: Codable, Sendable, Equatable {
     public var displayName = ""
     /// Hold an IOPM assertion against idle sleep while serving.
     public var preventSleep = true
+    /// Find speech with Silero VAD: a part of a stream in which it and the loudness thresholds
+    /// both hear no speech isn't decoded, the silence around the speech is trimmed before
+    /// decoding, and long streams are cut at its pauses. Off, or without the model, the server decodes everything as before. The
+    /// same key as the Rust host's (`voice_activity_detection`), and `FAIRSPOKEN_HOST_VAD` seeds
+    /// it on a first boot.
+    public var voiceActivityDetection = true
     /// Download links for models, by model id: an archive of the model's Core ML files
     /// (`ModelLink`). A model without one uses the standard download. `FAIRSPOKEN_MODEL_LINKS`
     /// sets links for a run, over these.
@@ -44,7 +50,7 @@ public struct HostConfiguration: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case maxActiveStreams, maxRecordingSeconds, useGpu, workerModels, workerCount, queueCapacity
-        case bindAddress, port, token, pairingPassword, preventSleep, modelLinks
+        case bindAddress, port, token, pairingPassword, preventSleep, voiceActivityDetection, modelLinks
         case displayName = "name"
     }
 
@@ -63,6 +69,7 @@ public struct HostConfiguration: Codable, Sendable, Equatable {
         pairingPassword = try c.decodeIfPresent(String.self, forKey: .pairingPassword) ?? d.pairingPassword
         displayName = try c.decodeIfPresent(String.self, forKey: .displayName) ?? d.displayName
         preventSleep = try c.decodeIfPresent(Bool.self, forKey: .preventSleep) ?? d.preventSleep
+        voiceActivityDetection = try c.decodeIfPresent(Bool.self, forKey: .voiceActivityDetection) ?? d.voiceActivityDetection
         modelLinks = try c.decodeIfPresent([String: String].self, forKey: .modelLinks) ?? d.modelLinks
     }
 
@@ -82,6 +89,7 @@ public struct HostConfiguration: Codable, Sendable, Equatable {
         if !pairingPassword.isEmpty { try c.encode(pairingPassword, forKey: .pairingPassword) }
         if !displayName.isEmpty { try c.encode(displayName, forKey: .displayName) }
         try c.encode(preventSleep, forKey: .preventSleep)
+        try c.encode(voiceActivityDetection, forKey: .voiceActivityDetection)
         if !modelLinks.isEmpty { try c.encode(modelLinks, forKey: .modelLinks) }
     }
 
@@ -295,6 +303,11 @@ public enum HostConfigurationStore {
             if let v = int("MAX_RECORDING_SECONDS") { config.maxRecordingSeconds = v }
             if let v = string("USE_GPU")?.trimmingCharacters(in: .whitespaces).lowercased() {
                 if v == "1" || v == "true" { config.useGpu = true } else if v == "0" || v == "false" { config.useGpu = false }
+            }
+            // `FAIRSPOKEN_HOST_VAD`, as in the Rust host: it seeds a first boot, and the saved file
+            // wins afterwards.
+            if let v = string("VAD")?.trimmingCharacters(in: .whitespaces).lowercased() {
+                if v == "1" || v == "true" { config.voiceActivityDetection = true } else if v == "0" || v == "false" { config.voiceActivityDetection = false }
             }
             if let raw = string("MODEL")?.trimmingCharacters(in: .whitespaces), !raw.isEmpty {
                 let ids = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }

@@ -41,6 +41,7 @@ export interface Settings {
   maxRecordingSeconds: number;
   noteRetentionMinutes: number;
   useGpu: boolean;
+  voiceActivityDetection: boolean;
   audioDevice?: string;
   noiseSuppression?: boolean;
   echoCancellation?: boolean;
@@ -124,6 +125,7 @@ export const DEFAULTS: Settings = {
   maxRecordingSeconds: 120,
   noteRetentionMinutes: 0,
   useGpu: true,
+  voiceActivityDetection: true,
   audioDevice: "",
   noiseSuppression: true,
   echoCancellation: true,
@@ -203,6 +205,7 @@ export function normalizeSettings(settings: Partial<Settings>): Settings {
     accessibilityInsert: settings.accessibilityInsert ?? DEFAULTS.accessibilityInsert,
     fnPushToTalk: settings.fnPushToTalk ?? DEFAULTS.fnPushToTalk,
     useGpu: settings.useGpu ?? DEFAULTS.useGpu,
+    voiceActivityDetection: settings.voiceActivityDetection ?? DEFAULTS.voiceActivityDetection,
     superMode: settings.superMode === "auto" || settings.superMode === "on" ? settings.superMode : "off",
     superModeModel: settings.superModeModel && SUPER_MODE_MODELS.includes(settings.superModeModel)
       ? settings.superModeModel

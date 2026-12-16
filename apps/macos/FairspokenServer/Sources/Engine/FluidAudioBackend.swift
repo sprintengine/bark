@@ -41,6 +41,10 @@ nonisolated final class FluidAudioBackend: HostSpeechBackend {
         }
     }
 
+    /// Silero VAD once it is loaded. Until then each job is decoded whole, and asking starts
+    /// the download or load in the background (at most once every few minutes after a failure).
+    var voiceActivity: (any VoiceActivityModel)? { SileroVAD.shared.modelOrPrepare() }
+
     func delete(_ model: String) throws {
         try ParakeetModels.delete(model)
         Task { await pool.forget(model: model) }
