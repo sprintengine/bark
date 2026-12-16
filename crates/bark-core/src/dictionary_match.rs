@@ -2,16 +2,19 @@
 //! the user spells it when the words heard are that term or one of its listed
 //! misspellings (`shared/cleanup-conformance/README.md`, "Stage 1").
 //!
-//! Only exact matching is built. The joined and close matches that the corpus
-//! describes ("tide well" for "Tidewell") are not built yet, so their cases are
-//! expected failures in the corpus test. `phonetic_key` is built, because the
-//! close match will need it.
+//! A run of words matches a term in one of three ways, strongest first. An
+//! exact match is a listed misspelling, or the term itself in any case when the
+//! term is long enough. A joined match has the same letters and digits as the
+//! term ("tide well" for "Tidewell", "siobhan" for "Siobhán"). A close match is
+//! near the term in spelling, or for English in sound (`phonetic_key`), within
+//! the corpus thresholds. The thresholds keep ordinary words out: one word has
+//! to be close to a term of at least eight letters in both spelling and sound.
 
 use serde::{Deserialize, Serialize};
 
 use crate::lexicon;
 use crate::text::{self, Token};
-use crate::transcript_cleanup::{self, StageOptions};
+use crate::transcript_cleanup::{self, is_code_like, StageOptions};
 
 /// A term in the user's dictionary and the ways that the speech model has
 /// been seen to misspell it.
@@ -38,7 +41,7 @@ const MIN_TERM_LENGTH: usize = 4;
 /// Writes the user's dictionary terms into `text`. Lines that nothing matched
 /// come back byte for byte.
 pub fn apply_dictionary(text: &str, options: &StageOptions) -> String {
-    let matcher = Matcher::new(&options.dictionary);
+    let matcher = Matcher::new(&options.dictionary, options.is_english());
     if matcher.entries.is_empty() {
         return text.to_string();
     }
@@ -55,9 +58,9 @@ pub fn apply_dictionary(text: &str, options: &StageOptions) -> String {
 /// cleanup's.
 pub(crate) fn apply_to_tokens(
     tokens: &mut Vec<Token>,
-    dictionary: &[DictionaryEntry],
+    options: &StageOptions,
 ) -> Vec<transcript_cleanup::PositionedEdit> {
-    Matcher::new(dictionary).apply(tokens)
+    Matcher::new(&options.dictionary, options.is_english()).apply(tokens)
 }
 
 struct Entry {
@@ -65,12 +68,55 @@ struct Entry {
     /// The term's words in lowercase, joined with single spaces.
     lower: String,
     normal: String,
+    /// The number of characters in `normal`.
+    normal_length: usize,
+    key: String,
     misspellings: Vec<String>,
 }
 
 struct Matcher {
     entries: Vec<Entry>,
     longest: usize,
+    english: bool,
+}
+
+/// The kinds of match, strongest first (`shared/cleanup-conformance/README.md`,
+/// "Matching, in order of strength").
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Strength {
+    Exact,
+    Joined,
+    Close,
+}
+
+/// One way that a run of words can match an entry, for ranking.
+struct Candidate {
+    strength: Strength,
+    /// The distance as a fraction of the longer normal form, in thousandths.
+    ratio: usize,
+    length: usize,
+    entry: usize,
+    possessive: String,
+    /// The run is already written exactly as the term, so nothing changes.
+    written: bool,
+}
+
+impl Candidate {
+    /// Whether this candidate beats `other`: the stronger kind, then the lower
+    /// ratio, then the longer run, then the entry that comes first.
+    fn beats(&self, other: &Candidate) -> bool {
+        (
+            self.strength,
+            self.ratio,
+            std::cmp::Reverse(self.length),
+            self.entry,
+        ) < (
+            other.strength,
+            other.ratio,
+            std::cmp::Reverse(other.length),
+            other.entry,
+        )
+    }
 }
 
 fn words_lower(text: &str) -> String {
@@ -82,7 +128,7 @@ fn words_lower(text: &str) -> String {
 }
 
 impl Matcher {
-    fn new(dictionary: &[DictionaryEntry]) -> Self {
+    fn new(dictionary: &[DictionaryEntry], english: bool) -> Self {
         let mut longest = 4;
         let entries: Vec<Entry> = dictionary
             .iter()
@@ -100,15 +146,22 @@ impl Matcher {
                 {
                     longest = longest.max(words);
                 }
+                let normal = normal_form(&term);
                 Entry {
                     lower: words_lower(&term),
-                    normal: normal_form(&term),
+                    normal_length: normal.chars().count(),
+                    normal,
+                    key: phonetic_key(&term),
                     term,
                     misspellings,
                 }
             })
             .collect();
-        Self { entries, longest }
+        Self {
+            entries,
+            longest,
+            english,
+        }
     }
 
     fn apply(&self, tokens: &mut Vec<Token>) -> Vec<transcript_cleanup::PositionedEdit> {
@@ -116,52 +169,64 @@ impl Matcher {
         let mut sequence = 0;
         let mut i = 0;
         while i < tokens.len() {
-            match self.best_match(tokens, i) {
-                Some(Found::Written(length)) => i += length,
-                Some(Found::Replace {
-                    length,
-                    entry,
-                    possessive,
-                }) => {
-                    let end = i + length - 1;
-                    let removed = text::join(&tokens[i..=end]);
-                    let mut token = tokens[i].clone();
-                    token.set_core(format!("{}{}", self.entries[entry].term, possessive));
-                    token.trail = tokens[end].trail.clone();
-                    let inserted = token.text();
-                    let origin = token.origin;
-                    tokens.splice(i..=end, [token]);
-                    sequence += 1;
-                    edits.push(transcript_cleanup::PositionedEdit {
-                        position: origin,
-                        sequence,
-                        edit: transcript_cleanup::CleanupEdit::new(
-                            transcript_cleanup::EditKind::Vocabulary,
-                            &removed,
-                            &inserted,
-                        ),
-                    });
-                    i += 1;
-                }
-                None => i += 1,
+            let Some(found) = self.best_match(tokens, i) else {
+                i += 1;
+                continue;
+            };
+            if found.written {
+                i += found.length;
+                continue;
             }
+            let end = i + found.length - 1;
+            let removed = text::join(&tokens[i..=end]);
+            let mut token = tokens[i].clone();
+            token.set_core(format!(
+                "{}{}",
+                self.entries[found.entry].term, found.possessive
+            ));
+            token.trail = tokens[end].trail.clone();
+            let inserted = token.text();
+            let origin = token.origin;
+            tokens.splice(i..=end, [token]);
+            sequence += 1;
+            edits.push(transcript_cleanup::PositionedEdit {
+                position: origin,
+                sequence,
+                edit: transcript_cleanup::CleanupEdit::new(
+                    transcript_cleanup::EditKind::Vocabulary,
+                    &removed,
+                    &inserted,
+                ),
+            });
+            i += 1;
         }
         edits
     }
 
-    /// The strongest match of a run that starts at word `i`: the lowest ratio,
-    /// then the longest run, then the entry that comes first.
-    fn best_match(&self, tokens: &[Token], i: usize) -> Option<Found> {
-        // The rank, the run's length, the entry and the possessive.
-        let mut best: Option<(usize, usize, usize, String)> = None;
+    /// The best match of a run that starts at word `i`, if any.
+    fn best_match(&self, tokens: &[Token], i: usize) -> Option<Candidate> {
+        let mut best: Option<Candidate> = None;
+        let mut offer = |candidate: Candidate| {
+            if best.as_ref().is_none_or(|b| candidate.beats(b)) {
+                best = Some(candidate);
+            }
+        };
         for length in 1..=self.longest.min(tokens.len() - i) {
             let run = &tokens[i..i + length];
             if !run_is_candidate(run) {
                 break;
             }
             let written = text::join_cores(run);
-            if self.entries.iter().any(|e| e.term == written) {
-                return Some(Found::Written(length));
+            if let Some(entry) = self.entries.iter().position(|e| e.term == written) {
+                offer(Candidate {
+                    strength: Strength::Exact,
+                    ratio: 0,
+                    length,
+                    entry,
+                    possessive: String::new(),
+                    written: true,
+                });
+                continue;
             }
             let mut words: Vec<String> = run.iter().map(|t| t.lower().to_string()).collect();
             let mut possessive = String::new();
@@ -176,38 +241,94 @@ impl Matcher {
                 }
             }
             let joined = words.join(" ");
+            let normal = normal_form(&joined);
+            // The joined and close matches never take a run that starts or
+            // ends with a function word ("in sight"), or that has a word of
+            // code in it.
+            let inexact_allowed = !run.iter().any(|t| is_code_like(t.core()))
+                && (length == 1
+                    || !(lexicon::is_function_word(&words[0])
+                        || lexicon::is_function_word(&words[length - 1])));
+            let mut key: Option<String> = None;
             for (index, entry) in self.entries.iter().enumerate() {
                 let exact = entry.misspellings.contains(&joined)
-                    || (entry.lower == joined && entry.normal.chars().count() >= MIN_TERM_LENGTH);
-                if !exact {
-                    continue;
-                }
-                let rank = ratio_rank(&normal_form(&joined), &entry.normal);
-                let better = match &best {
-                    None => true,
-                    Some((r, l, _, _)) => rank < *r || (rank == *r && length > *l),
+                    || (entry.lower == joined && entry.normal_length >= MIN_TERM_LENGTH);
+                let strength = if exact {
+                    Some(Strength::Exact)
+                } else if inexact_allowed
+                    && entry.normal_length >= MIN_TERM_LENGTH
+                    && !is_plural_of(&normal, &entry.normal)
+                {
+                    if normal == entry.normal {
+                        Some(Strength::Joined)
+                    } else if self.is_close(&normal, &joined, length, entry, &mut key) {
+                        Some(Strength::Close)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
                 };
-                if better {
-                    best = Some((rank, length, index, possessive.clone()));
-                }
+                let Some(strength) = strength else {
+                    continue;
+                };
+                offer(Candidate {
+                    strength,
+                    ratio: ratio_rank(&normal, &entry.normal),
+                    length,
+                    entry: index,
+                    possessive: possessive.clone(),
+                    written: false,
+                });
             }
         }
-        best.map(|(_, length, entry, possessive)| Found::Replace {
-            length,
-            entry,
-            possessive,
-        })
+        best
+    }
+
+    /// The close match: one word of a long term that is close in spelling and
+    /// sound, or two to four words that are close in spelling, or in sound for
+    /// English. `key` caches the run's phonetic key.
+    fn is_close(
+        &self,
+        normal: &str,
+        joined: &str,
+        length: usize,
+        entry: &Entry,
+        key: &mut Option<String>,
+    ) -> bool {
+        if length > 4 || normal.is_empty() {
+            return false;
+        }
+        let run_length = normal.chars().count();
+        let longer = run_length.max(entry.normal_length);
+        // The distance is at least the difference in length, so most terms
+        // are ruled out before the distance is computed.
+        if run_length.abs_diff(entry.normal_length) * 5 > longer * 2 {
+            return false;
+        }
+        let mut key_matches = || key.get_or_insert_with(|| phonetic_key(joined)) == &entry.key;
+        let distance = || {
+            let a: Vec<char> = normal.chars().collect();
+            let b: Vec<char> = entry.normal.chars().collect();
+            levenshtein(&a, &b)
+        };
+        if length == 1 {
+            // Only long terms are far enough from every ordinary word, and
+            // sound alone never joins one word to a term.
+            return entry.normal_length >= 8 && distance() * 5 < longer && key_matches();
+        }
+        let distance = distance();
+        distance * 5 < longer || (self.english && distance * 5 <= longer * 2 && key_matches())
     }
 }
 
-enum Found {
-    /// The run is already written exactly as a term.
-    Written(usize),
-    Replace {
-        length: usize,
-        entry: usize,
-        possessive: String,
-    },
+/// The run is the term's plural: its normal form is the term's plus "s" or
+/// "es", and the term does not end in "s" itself.
+fn is_plural_of(run: &str, term: &str) -> bool {
+    !term.ends_with('s')
+        && run
+            .strip_prefix(term)
+            .is_some_and(|rest| rest == "s" || rest == "es")
 }
 
 /// Only the first word of a run may have leading punctuation and only the last
@@ -358,6 +479,58 @@ mod tests {
         );
         assert_eq!(apply_dictionary("is it on", &o), "is it on");
         assert_eq!(apply_dictionary("Ask IT now", &o), "Ask IT now");
+    }
+
+    #[test]
+    fn joins_split_words_and_matches_close_spellings() {
+        let o = options(&[("Tidewell", &[]), ("Quorvantis", &[]), ("Kwikbase", &[])]);
+        assert_eq!(
+            apply_dictionary("move tide well's logs", &o),
+            "move Tidewell's logs"
+        );
+        assert_eq!(
+            apply_dictionary("we run quorvantes", &o),
+            "we run Quorvantis"
+        );
+        assert_eq!(
+            apply_dictionary("back up quick base", &o),
+            "back up Kwikbase"
+        );
+        // Sound is English only.
+        let mut german = o.clone();
+        german.language = "de".into();
+        assert_eq!(
+            apply_dictionary("back up quick base", &german),
+            "back up quick base"
+        );
+    }
+
+    #[test]
+    fn ordinary_words_stay() {
+        let o = options(&[
+            ("Insight", &[]),
+            ("Pontainer", &[]),
+            ("Datahound", &[]),
+            ("Hypercube", &[]),
+        ]);
+        for text in [
+            "it's in sight now",
+            "the container started",
+            "the data hounds are fine",
+            "open hyper cube2 now",
+        ] {
+            assert_eq!(apply_dictionary(text, &o), text);
+        }
+    }
+
+    #[test]
+    fn the_longer_written_term_wins() {
+        let o = options(&[("Klaud", &[]), ("Klaud Kode", &[])]);
+        assert_eq!(
+            apply_dictionary("Klaud kode is fast", &o),
+            "Klaud Kode is fast"
+        );
+        assert_eq!(apply_dictionary("Klaud is fast", &o), "Klaud is fast");
     }
 
     #[test]

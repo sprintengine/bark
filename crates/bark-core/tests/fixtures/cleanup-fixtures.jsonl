@@ -180,8 +180,8 @@
 {"raw": "I called Aoife, I called Niamh and I called Siobhan.", "expected": "I called Aoife, I called Niamh and I called Siobhan.", "category": "mustNotChange", "note": "parallel clauses with names"}
 {"raw": "I like it.", "expected": "I like it.", "category": "mustNotChange", "note": "'like' as a verb"}
 {"raw": "It looks like rain over Galway.", "expected": "It looks like rain over Galway.", "category": "mustNotChange", "note": "'like' as a preposition"}
-{"raw": "He was like ten minutes late.", "expected": "He was like ten minutes late.", "category": "mustNotChange", "note": "'like' meaning approximately"}
-{"raw": "There were about, like, ten people at the meeting.", "expected": "There were about, like, ten people at the meeting.", "category": "mustNotChange", "note": "', like,' before a number is ambiguous, keep it"}
+{"raw": "He was like five minutes late.", "expected": "He was like five minutes late.", "category": "mustNotChange", "note": "'like' meaning approximately"}
+{"raw": "There were about, like, five people at the meeting.", "expected": "There were about, like, five people at the meeting.", "category": "mustNotChange", "note": "', like,' before a number is ambiguous, keep it"}
 {"raw": "I'd like a table for 4 at 8 pm, please.", "expected": "I'd like a table for 4 at 8 pm, please.", "category": "mustNotChange", "note": "'would like' as a verb"}
 {"raw": "She sings like her mother.", "expected": "She sings like her mother.", "category": "mustNotChange", "note": "'like' as a preposition"}
 {"raw": "Like I said, the forms are on the front desk.", "expected": "Like I said, the forms are on the front desk.", "category": "mustNotChange", "note": "'Like I said' with no comma after 'Like'"}
@@ -335,7 +335,7 @@
 {"raw": "I can't make 5, sorry. 6?", "expected": "I can't make 5, sorry. 6?", "category": "mustNotChange", "note": "sorry ending its sentence before a number"}
 {"raw": "If you need it, it is in the drawer.", "expected": "If you need it, it is in the drawer.", "category": "mustNotChange", "note": "a comma closing an if clause separates two words"}
 {"raw": "If you like this, this one is better.", "expected": "If you like this, this one is better.", "category": "mustNotChange", "note": "a comma closing an if clause separates two words"}
-{"raw": "They cost five euros each. The total is ten.", "expected": "They cost €5 each. The total is ten.", "category": "punctuation", "note": "each can end a sentence"}
+{"raw": "They cost five euros each. The total is ten.", "expected": "They cost €5 each. The total is 10.", "category": "punctuation", "note": "each can end a sentence"}
 {"raw": "That's all I can think of. The rest is fine.", "expected": "That's all I can think of. The rest is fine.", "category": "mustNotChange", "note": "of can end a sentence"}
 {"raw": "Take vitamin A. The dose is small.", "expected": "Take vitamin A. The dose is small.", "category": "mustNotChange", "note": "a capital A is a letter, not the article"}
 {"raw": "We need new line items in the budget.", "expected": "We need new line items in the budget.", "category": "mustNotChange", "note": "new line items is a noun phrase"}

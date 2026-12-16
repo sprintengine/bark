@@ -11,10 +11,6 @@
 //! speech: a reparandum (what is taken back), an optional interregnum (a filler
 //! or an editing term such as "I mean", "sorry" or "no wait") and the repair.
 
-// The corpus lists for the number grammar and casing cues are here so that
-// the lexicon test compares every list, before the rules that use them exist.
-#![allow(dead_code)]
-
 use std::collections::HashSet;
 use std::sync::OnceLock;
 

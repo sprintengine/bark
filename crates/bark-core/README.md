@@ -17,7 +17,7 @@ what the model returns, and the caller runs the model in between.
 | --- | --- |
 | `dictionary_match` | The dictionary stage: `apply_dictionary`, `phonetic_key`, `DictionaryEntry`. |
 | `transcript_cleanup` | Spoken commands, the deletions stage (`remove_disfluencies`), the punctuation tidy, sentence case, `clean` with edits, and `tidy` for the polish model and the host. |
-| `spoken_forms` | The spoken forms stage: `write_spoken_forms` (addresses, file names, paths, email addresses, amounts and per cent). |
+| `spoken_forms` | The spoken forms stage: `write_spoken_forms`. The code forms (addresses, file names, paths, email addresses, flags, underscores and casing cues) and the number grammar (numbers, ordinals, decimals, amounts, per cent, units, times and years). |
 | `corrections` | The user's corrections and snippets, and the dictionary that they add to. |
 | `style` | Dictation styles, destinations, the rules that pick a style for each app and site, and Bark's built-in defaults. |
 | `layout` | A style's layout: email greetings and sign-offs, lists, headings and paragraphs, as plain text and minimal HTML. |
@@ -36,12 +36,8 @@ text, and the English rules run only when the language starts with "en".
 ## Tests
 
 - `tests/conformance.rs` runs the shared corpus in
-  `shared/cleanup-conformance`. Cases for rules that are not built yet are
-  listed in `tests/conformance-expected-failures.txt`: the joined and close
-  dictionary matches, the deletion guard for dictionary terms, and the number
-  grammar of the spoken forms stage. The test fails when any other case fails,
-  and also when a listed case starts to pass, so the list always says what is
-  left to build.
+  `shared/cleanup-conformance`, and every case must pass. There is no list of
+  cases to skip.
 - `lexicon.rs` has a test that compares every list with
   `shared/cleanup-conformance/lexicon.json`.
 - `tests/fixtures.rs` runs the realistic dictations in

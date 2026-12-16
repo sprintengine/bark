@@ -295,7 +295,7 @@ fn structured_styles_leave_ordinary_words_alone() {
         "Add a bullet point here.",
         "She is my number one priority.",
         "First of all, thanks for coming.",
-        "The first patient is at nine and the second at ten.",
+        "The first patient is at nine and the second at four.",
         "Use bullet points for the summary.",
         "We should use bullet points here and keep it short.",
         "Put it in bullet point form.",
@@ -904,6 +904,11 @@ fn spoken_symbols_are_written() {
         ("It costs twenty two dollars", "It costs $22"),
         ("We raised a hundred euros", "We raised €100"),
         ("We raised one hundred dollars", "We raised $100"),
+        ("We had one hundred twenty euros", "We had €120"),
+        (
+            "The meeting is at ten fifteen am",
+            "The meeting is at 10:15 am",
+        ),
         ("Five euros each", "€5 each"),
         ("Growth was 5 percent last year", "Growth was 5% last year"),
         ("Growth was twelve per cent.", "Growth was 12%."),
@@ -935,7 +940,6 @@ fn ordinary_uses_of_symbol_words_stay() {
         "Euros are fine",
         "Five people came",
         "Pay in pounds",
-        "We had one hundred twenty euros",
         "The percent sign",
         "He said \"slash landing\" twice",
     ] {

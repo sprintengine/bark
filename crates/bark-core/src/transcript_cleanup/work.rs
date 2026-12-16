@@ -1,8 +1,11 @@
 //! The words of one line while the cleanup works on them, and the removal
 //! that every deletion rule shares.
 
+use std::collections::HashSet;
+
 use super::{EditKind, PositionedEdit, StageOptions};
 use crate::lexicon::{self, has};
+use crate::polish_input::Format;
 use crate::text::{self, Token, CLOSERS};
 
 pub(crate) struct Work {
@@ -10,8 +13,18 @@ pub(crate) struct Work {
     pub edits: Vec<PositionedEdit>,
     sequence: usize,
     pub english: bool,
+    /// The text goes to code, which turns on the code-only spoken forms.
+    pub code: bool,
+    /// The origins of the words that the spoken forms stage may not change:
+    /// quoted words, code and dictionary terms. The stage fills it in.
+    pub frozen: HashSet<usize>,
     /// Dictionary terms written in lowercase. A capital never moves onto one.
     lowercase_terms: Vec<String>,
+    /// Every dictionary term and misspelling as its words in lowercase, for
+    /// finding where they occur.
+    term_words: Vec<Vec<String>>,
+    /// The dictionary's terms as they are written.
+    terms: Vec<String>,
 }
 
 impl Work {
@@ -21,13 +34,69 @@ impl Work {
             edits: Vec::new(),
             sequence: 0,
             english: options.is_english(),
+            code: options.format == Format::Code,
+            frozen: HashSet::new(),
             lowercase_terms: options
                 .dictionary
                 .iter()
                 .map(|e| e.term.trim().to_string())
                 .filter(|t| t.chars().next().is_some_and(char::is_lowercase))
                 .collect(),
+            terms: options
+                .dictionary
+                .iter()
+                .map(|e| e.term.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .collect(),
+            term_words: options
+                .dictionary
+                .iter()
+                .flat_map(|e| std::iter::once(&e.term).chain(&e.misspellings))
+                .map(|phrase| {
+                    text::tokenize(phrase)
+                        .iter()
+                        .map(|t| t.lower().to_string())
+                        .collect::<Vec<_>>()
+                })
+                .filter(|words| !words.is_empty() && words.iter().all(|w| !w.is_empty()))
+                .collect(),
         }
+    }
+
+    /// Where the dictionary's terms and misspellings occur in the line, as
+    /// whole words ignoring case: each occurrence as `(start, end)` with `end`
+    /// exclusive.
+    pub fn term_occurrences(&self) -> Vec<(usize, usize)> {
+        let mut found = Vec::new();
+        for words in &self.term_words {
+            if words.len() > self.len() {
+                continue;
+            }
+            for start in 0..=self.len() - words.len() {
+                if words
+                    .iter()
+                    .enumerate()
+                    .all(|(k, w)| self.lower(start + k) == w)
+                {
+                    found.push((start, start + words.len()));
+                }
+            }
+        }
+        found
+    }
+
+    /// `written` is a dictionary term exactly as the dictionary writes it.
+    pub fn is_written_term(&self, written: &str) -> bool {
+        self.terms.iter().any(|t| t == written)
+    }
+
+    /// For each word of the line, whether it is part of a term occurrence.
+    pub fn term_mask(&self) -> Vec<bool> {
+        let mut mask = vec![false; self.len()];
+        for (start, end) in self.term_occurrences() {
+            mask[start..end].fill(true);
+        }
+        mask
     }
 
     pub fn len(&self) -> usize {

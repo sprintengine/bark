@@ -690,6 +690,14 @@
       "why": "A number replaced by a number after a cue."
     },
     {
+      "id": "deletion.cue-number-with-and",
+      "stage": "deletions",
+      "input": "We sold one hundred and five copies, sorry, one hundred and six copies.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We sold one hundred and six copies.",
+      "why": "An \"and\" between a scale word and a cardinal is part of the number on both sides of the cue."
+    },
+    {
       "id": "deletion.not-is-not-a-cue",
       "stage": "deletions",
       "input": "make it 42, not 24",

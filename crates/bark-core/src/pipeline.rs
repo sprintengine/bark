@@ -75,7 +75,7 @@ pub fn process(raw: &str, dictation: &Dictation) -> Processed {
     };
     let mut lines = transcript_cleanup::lines(trimmed);
     for line in lines.iter_mut() {
-        let edits = dictionary_match::apply_to_tokens(&mut line.tokens, &options.dictionary);
+        let edits = dictionary_match::apply_to_tokens(&mut line.tokens, &options);
         line.edits.extend(edits);
     }
     let mut options = options;

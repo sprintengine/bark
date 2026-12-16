@@ -34,7 +34,7 @@ use crate::dictionary_match::DictionaryEntry;
 use crate::polish_input::Format;
 use crate::text::{self, Token};
 use serde::{Deserialize, Serialize};
-pub(crate) use work::Work;
+pub(crate) use work::{is_code_like, Work};
 
 /// What every cleanup stage is given besides the text
 /// (`shared/cleanup-conformance/README.md`, "Options").
