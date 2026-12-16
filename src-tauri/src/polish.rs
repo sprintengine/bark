@@ -2,7 +2,9 @@
 //! Worker's `/v1/polish` between ASR and the user's deterministic
 //! post-processing rules. Polish failure is never a dictation failure — any
 //! error, timeout, or suspicious response falls back to the raw transcript
-//! and the pipeline continues exactly as if polish were off.
+//! and the pipeline continues exactly as if polish were off. A pass that is
+//! stopped (the user skipped it, or the dictation was cancelled) hangs up on
+//! the Worker at once.
 
 use crate::settings::{cloud_url, Settings, CLOUD_UNAVAILABLE};
 use bark_core::app_categories::AppCategory;
@@ -11,6 +13,7 @@ use bark_core::polish_input::Format;
 use reqwest::blocking::Client;
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION};
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 /// Matches the Worker's POLISH_MAX_CHARS; longer dictations skip polish
@@ -34,6 +37,52 @@ pub fn shared_client() -> Result<&'static Client, String> {
         })
         .as_ref()
         .map_err(Clone::clone)
+}
+
+/// The asynchronous client for the polish call. A blocking request cannot be
+/// abandoned halfway, and an asynchronous one can: dropping it closes the
+/// connection.
+fn polish_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> =
+        std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .build()
+                .map_err(|err| format!("HTTP client failed: {err}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+/// What a stopped polish call returns.
+pub const POLISH_STOPPED: &str = "Cancelled";
+
+/// Runs `request` on the async runtime and waits for it, unless `stop` is set
+/// first. Then the request is aborted, which hangs up on the server, and the
+/// call returns `POLISH_STOPPED` straight away.
+fn send_unless_stopped<F>(request: F, stop: &AtomicBool) -> Result<serde_json::Value, String>
+where
+    F: std::future::Future<Output = Result<serde_json::Value, String>> + Send + 'static,
+{
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let task = tauri::async_runtime::spawn(async move {
+        let _ = sender.send(request.await);
+    });
+    match crate::dictation_lifecycle::recv_unless_cancelled(
+        &receiver,
+        stop,
+        Duration::from_millis(10),
+    ) {
+        Ok(result) => result,
+        Err(crate::dictation_lifecycle::WaitError::Cancelled) => {
+            task.abort();
+            Err(POLISH_STOPPED.to_string())
+        }
+        Err(crate::dictation_lifecycle::WaitError::Disconnected) => {
+            Err("polish request ended without an answer".to_string())
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -111,21 +160,31 @@ pub fn maybe_polish(
     target: Option<&PolishTargetApp>,
     caret_context: Option<&str>,
 ) -> PolishDecision {
-    maybe_polish_traced(raw, settings, target, None, caret_context, None)
+    maybe_polish_traced(
+        raw,
+        settings,
+        target,
+        None,
+        caret_context,
+        &AtomicBool::new(false),
+        None,
+    )
 }
 /// `lead_in` is this dictation's own polished text before `raw` (a streamed
 /// tail's sealed prefix); `caret_context` is the field's text before the
 /// caret, read through Accessibility. Only the latter is screen content.
+/// Setting `stop` abandons the request.
 pub fn maybe_polish_traced(
     raw: &str,
     settings: &Settings,
     target: Option<&PolishTargetApp>,
     lead_in: Option<&str>,
     caret_context: Option<&str>,
+    stop: &AtomicBool,
     span: Option<&crate::note_debug::Span>,
 ) -> PolishDecision {
     let surrounding = surrounding_text(settings, lead_in, caret_context);
-    let result = maybe_polish_impl(raw, settings, target, surrounding, span);
+    let result = maybe_polish_impl(raw, settings, target, surrounding, stop, span);
     if let Some(span) = span {
         span.finish(raw, &result);
     }
@@ -155,6 +214,7 @@ fn maybe_polish_impl(
     settings: &Settings,
     target_app: Option<&PolishTargetApp>,
     surrounding: Option<&str>,
+    stop: &AtomicBool,
     span: Option<&crate::note_debug::Span>,
 ) -> PolishDecision {
     if !settings.polish_enabled {
@@ -185,6 +245,7 @@ fn maybe_polish_impl(
         category,
         tone,
         surrounding,
+        stop,
         span,
     ) {
         Ok(response) => {
@@ -238,6 +299,7 @@ impl From<GateRefusal> for PolishDecision {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn polish_transcript(
     raw_transcript: &str,
     settings: &Settings,
@@ -245,6 +307,7 @@ fn polish_transcript(
     category: AppCategory,
     tone: String,
     surrounding_text: Option<&str>,
+    stop: &AtomicBool,
     span: Option<&crate::note_debug::Span>,
 ) -> Result<PolishResponse, String> {
     let base_url = reqwest::Url::parse(&cloud_url().ok_or_else(|| CLOUD_UNAVAILABLE.to_string())?)
@@ -287,19 +350,27 @@ fn polish_transcript(
     if let Some(span) = span {
         span.event("polish-request", serde_json::json!({"provider":"cloud","body":request,"prompt":"The cloud service owns its system prompt; it is not available to this client."}));
     }
-    let response = shared_client()?
+    let request = polish_client()?
         .post(url)
         .timeout(POLISH_TIMEOUT)
         .headers(headers)
-        .json(&request)
-        .send()
-        .map_err(|err| format!("polish request failed: {err}"))?;
-    if !response.status().is_success() {
-        return Err(format!("polish returned {}", response.status()));
-    }
-    let value = response
-        .json::<serde_json::Value>()
-        .map_err(|err| format!("polish response was invalid: {err}"))?;
+        .json(&request);
+    let value = send_unless_stopped(
+        async move {
+            let response = request
+                .send()
+                .await
+                .map_err(|err| format!("polish request failed: {err}"))?;
+            if !response.status().is_success() {
+                return Err(format!("polish returned {}", response.status()));
+            }
+            response
+                .json::<serde_json::Value>()
+                .await
+                .map_err(|err| format!("polish response was invalid: {err}"))
+        },
+        stop,
+    )?;
     if let Some(span) = span {
         span.event("polish-response", value.clone());
     }
@@ -452,6 +523,56 @@ mod tests {
             surrounding_text(&settings, Some("Okay."), Some("Dear Sam,")),
             Some("Okay.")
         );
+    }
+
+    #[test]
+    fn a_stopped_request_returns_at_once_and_hangs_up() {
+        use std::io::Read;
+        use std::sync::atomic::Ordering;
+        use std::sync::Arc;
+        // A server that takes the request and never answers it.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1/polish", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut buffer = [0u8; 4096];
+            // Read until the client hangs up; a timeout would mean it never did.
+            loop {
+                match stream.read(&mut buffer) {
+                    Ok(0) => return true,
+                    Ok(_) => {}
+                    Err(_) => return false,
+                }
+            }
+        });
+        let stop = Arc::new(AtomicBool::new(false));
+        let setter = {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                stop.store(true, Ordering::SeqCst);
+            })
+        };
+        let request = polish_client()
+            .unwrap()
+            .post(url)
+            .timeout(Duration::from_secs(30))
+            .json(&serde_json::json!({"text": "um hello"}));
+        let started = std::time::Instant::now();
+        let result = send_unless_stopped(
+            async move {
+                let response = request.send().await.map_err(|err| err.to_string())?;
+                response.json().await.map_err(|err| err.to_string())
+            },
+            &stop,
+        );
+        assert_eq!(result.unwrap_err(), POLISH_STOPPED);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        setter.join().unwrap();
+        assert!(server.join().unwrap(), "the request was not hung up");
     }
 
     #[test]

@@ -918,7 +918,18 @@ impl LocalModels {
         let result = (|| {
             let _gate = {
                 let _waiting = WaitingForRuntime::new(&self.polish_waiting);
-                self.inference.lock().map_err(|e| e.to_string())?
+                // Another pass may hold the runtime; a stopped pass stops
+                // waiting for it.
+                loop {
+                    match self.inference.try_lock() {
+                        Ok(gate) => break gate,
+                        Err(std::sync::TryLockError::WouldBlock) => {
+                            check_cancel(cancel)?;
+                            std::thread::sleep(Duration::from_millis(15));
+                        }
+                        Err(std::sync::TryLockError::Poisoned(e)) => return Err(e.to_string()),
+                    }
+                }
             };
             let (url, token, adapters) = self.ensure_runtime(&model, &requests, cancel, span)?;
             check_cancel(cancel)?;
