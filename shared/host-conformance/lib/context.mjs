@@ -90,8 +90,11 @@ export class Context {
   async postConfig(body, opts) {
     this.configDirty = true;
     if (body && typeof body === 'object' && 'pairingPassword' in body) this.pairingDirty = true;
-    if (body && typeof body === 'object' && 'polishModel' in body) this.polishModelDirty = true;
-    return this.host.post('/v1/config', body, opts);
+    const res = await this.host.post('/v1/config', body, opts);
+    // Only a change that the host took needs undoing: a refused polishModel
+    // (400, or 409 while the environment sets it) changed nothing.
+    if (res.status === 200 && body && typeof body === 'object' && 'polishModel' in body) this.polishModelDirty = true;
+    return res;
   }
 
   async setConfig(body) {

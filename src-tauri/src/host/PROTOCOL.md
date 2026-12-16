@@ -779,7 +779,7 @@ gains:
 
 | Field | Value |
 | --- | --- |
-| `superMode` | `"used"` both engines ran and were merged · `"shed"` skipped for capacity · `"unavailable"` the host lacks a loaded Parakeet or Whisper engine · `"off"` the operator turned super mode off |
+| `superMode` | `"used"` both engines ran and were merged · `"shed"` skipped for capacity, or because the request had no `vocabularyHints` for Whisper to check · `"unavailable"` the host lacks a loaded Parakeet or Whisper engine · `"off"` the operator turned super mode off |
 | `secondaryModel` | Only with `"used"`: the model id of the Whisper side. |
 
 With `"used"`, `backend` and `model` name the Parakeet side of the pair

@@ -8,7 +8,9 @@ import { check, eq, poll, skip } from '../lib/assert.mjs';
 import { framesFor, tone, wav16, wordHitRate } from '../lib/audio.mjs';
 import { validateAnswer } from '../lib/schema.mjs';
 
-const ASK = { superMode: true };
+// Super mode merges only where Whisper spells a vocabulary hint, so a request
+// without one has nothing for Whisper to check and is shed.
+const ASK = { superMode: true, vocabularyHints: ['Brown'] };
 
 /** A 200 answer whose fields fit a request that asked for super mode (or not). */
 function expectAnswer(res, request, label) {
