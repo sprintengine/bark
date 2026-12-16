@@ -163,13 +163,13 @@ struct AudioGateTests {
     }
 }
 
-/// The plain post-processor goes through bark-core with the verbatim style. The dictionary
-/// rules themselves are tested in crates/bark-core.
-@Suite("Basic post-processor")
-struct BasicPostProcessorTests {
-    @Test func basicPostProcessorTrimsAndCases() async {
-        let out = await BasicPostProcessor().process("  the patient takes amoxicillin  ",
-                                                     context: PostProcessContext(appBundleID: nil, vocabulary: ["Amoxicillin"]))
-        #expect(out == "the patient takes Amoxicillin")
+/// The verbatim style through bark-core: the dictionary and nothing else. The dictionary rules
+/// themselves are tested in crates/bark-core.
+@Suite("Verbatim pipeline")
+struct VerbatimPipelineTests {
+    @Test func verbatimTrimsAndCases() {
+        let out = DictationPipeline.process("  the patient takes amoxicillin  ",
+                                            context: PostProcessContext(appBundleID: nil, vocabulary: ["Amoxicillin"], style: .verbatim))
+        #expect(out.plainText == "the patient takes Amoxicillin")
     }
 }

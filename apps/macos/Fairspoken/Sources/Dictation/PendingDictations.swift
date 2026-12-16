@@ -1,6 +1,5 @@
 import AppKit
 import FairspokenCore
-import FairspokenWhisper
 import Observation
 import OSLog
 import UniformTypeIdentifiers
@@ -8,7 +7,7 @@ import UniformTypeIdentifiers
 /// Dictations not transcribed yet. Every recording is written to `Pending Dictations/` in
 /// Application Support as it is captured (`PendingDictationStore`) and deleted once its
 /// transcript is delivered. One that every attempt failed on stays there: it is retried on its
-/// own (at launch, when the host answers again, then at growing intervals) and from Home, where
+/// own (at launch, when the server answers again, then at growing intervals) and from Home, where
 /// it can also be exported or moved to the Trash. With "Save recordings to improve models" on, a
 /// delivered dictation's audio moves on to the post-training folder instead of being written
 /// there a second time.
@@ -27,17 +26,17 @@ final class PendingDictations {
 
     @ObservationIgnored let store: PendingDictationStore
     @ObservationIgnored private let settings: SettingsStore
-    @ObservationIgnored private let models: ModelLibrary
+    /// This Mac's own server, when it is running.
+    @ObservationIgnored var thisMac: () -> TranscriptionServer? = { nil }
     @ObservationIgnored private let history: HistoryStore
     @ObservationIgnored private let training: TrainingLibrary?
     @ObservationIgnored private var loop: Task<Void, Never>?
     private static let log = Logger(subsystem: AppInfo.bundleID, category: "pending")
 
-    init(settings: SettingsStore, models: ModelLibrary, history: HistoryStore, training: TrainingLibrary? = nil,
+    init(settings: SettingsStore, history: HistoryStore, training: TrainingLibrary? = nil,
          directory: URL = AppInfo.isDemo ? FileManager.default.temporaryDirectory.appendingPathComponent("fairspoken-demo-pending")
              : AppInfo.supportDirectory.appendingPathComponent("Pending Dictations", isDirectory: true)) {
         self.settings = settings
-        self.models = models
         self.history = history
         self.training = training
         store = PendingDictationStore(directory: directory)
@@ -114,21 +113,26 @@ final class PendingDictations {
 
     // MARK: Retrying
 
-    /// Where a kept dictation can be transcribed now: the host (when one is in use), then this
-    /// Mac (when the model is installed).
-    func routes(for s: AppSettings) -> TranscriptionRoutes {
-        let hints = VocabularyPacks.hints(userTerms: s.vocabularyHints, enabledPacks: s.enabledPacks)
-        var routes = TranscriptionRoutes()
-        if s.transcriptionLocation == .remoteHost, let base = try? RemoteURLPolicy.validateBaseURL(s.remoteUrl) {
-            let client = RemoteBatchClient(baseURL: base, options: .init(token: settings.remoteToken, model: s.model,
-                                                                         language: s.language, vocabularyHints: hints))
-            routes.remote = { wav, timeout in try await client.transcribe(wav: wav, timeout: timeout) }
+    /// Where a recording can be sent again: the chosen server, then `fallback` (this Mac's own
+    /// server, when the chosen one is a host on the network). `request` is the request that goes
+    /// with the audio.
+    func routes(chosen: TranscriptionServer?, fallback: TranscriptionServer?,
+                request: @escaping @Sendable () -> TranscriptionRequest) -> TranscriptionRoutes {
+        func send(_ server: TranscriptionServer) -> TranscriptionRoutes.Send {
+            { wav, timeout in try await RemoteBatchClient(server: server, request: request()).transcribe(wav: wav, timeout: timeout) }
         }
-        if SpeechModels.isInstalled(s.model) {
-            let options = TranscriptionRequestOptions(language: s.language, vocabularyHints: hints)
-            routes.local = { [models] samples in try await models.transcribeOnThisMac(samples, model: s.model, options: options) }
-        }
-        return routes
+        return TranscriptionRoutes(remote: chosen.map(send), fallback: fallback.map(send))
+    }
+
+    /// Where a kept dictation can be transcribed now, with the person's settings as they are now
+    /// and the style that its app's rule gives.
+    private func routes(for item: PendingDictation, settings s: AppSettings) -> TranscriptionRoutes {
+        let chosen = try? ServerRouting.chosen(settings: s, remoteToken: settings.remoteToken, thisMac: thisMac())
+        let fallback = chosen.flatMap { ServerRouting.fallback(for: $0, thisMac: thisMac()) }
+        let destination = DictationDestination(bundleID: item.appBundleId, appName: item.appName)
+        let request = TranscriptionRequest.dictation(settings: s, resolution: s.styleRules.resolve(destination),
+                                                     destination: item.appBundleId == nil ? nil : destination)
+        return routes(chosen: chosen, fallback: fallback, request: { request })
     }
 
     /// Every failed dictation whose pause is over (`DictationRetryPolicy.backoff`).
@@ -151,9 +155,10 @@ final class PendingDictations {
     func retry(_ id: String, manual: Bool) async {
         guard !retrying.contains(id), let item = store.item(id), item.state == .failed else { return }
         let s = settings.settings
-        let routes = routes(for: s)
-        // Nothing to try with (no host set, no model on this Mac): wait without counting a failure.
-        guard routes.remote != nil || routes.local != nil else { return }
+        let routes = routes(for: item, settings: s)
+        // Nothing to send it to (no valid host, and this Mac's server isn't running): wait
+        // without counting a failure.
+        guard routes.remote != nil || routes.fallback != nil else { return }
         retrying.insert(id)
         defer {
             retrying.remove(id)
@@ -172,28 +177,22 @@ final class PendingDictations {
         }
     }
 
-    /// False when post-processing left no words, so nothing was delivered.
+    /// False when the answer has no words, so nothing was delivered.
     private func deliver(_ output: TranscriptionOutput, for item: PendingDictation, copy: Bool) async -> Bool {
         let s = settings.settings
+        let answer = output.answer
         // Only the app is known by now: its rule (or Bark's default for it) picks the style.
-        let destination = DictationDestination(bundleID: item.appBundleId, appName: item.appName)
-        let resolution = s.styleRules.resolve(destination)
-        let started = ContinuousClock.now
-        let processed = DictationPipeline.process(output.text, context: PostProcessContext(settings: s, appBundleID: item.appBundleId,
-                                                                                            resolution: resolution))
-        let cleanupMs = Int((ContinuousClock.now - started) / .milliseconds(1))
-        let text = processed.plainText
-        guard !text.isEmpty else { return false }
-        if copy { TextInserter.copy(text, html: processed.html) }
-        let recordingID = keepForTraining(item.id, samples: nil, rawText: output.text, finalText: text, model: output.model,
+        let resolution = s.styleRules.resolve(DictationDestination(bundleID: item.appBundleId, appName: item.appName))
+        let text = answer.text
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        if copy { TextInserter.copy(text, html: resolution.allowsRichText ? answer.html : nil) }
+        let recordingID = keepForTraining(item.id, samples: nil, rawText: answer.rawText, finalText: text, model: output.model,
                                           appBundleID: item.appBundleId)
-        history.add(TranscriptHistoryItem(
-            id: "transcript-\(item.createdAt)", createdAt: item.createdAt, text: text, backend: output.backend,
-            location: output.placement == .remoteHost ? "remote-host" : "local", durationSeconds: item.durationSeconds,
-            timings: DictationTimings(transcribeMs: output.modelMs, speechModelMs: output.modelMs, totalMs: 0),
-            model: output.model, appName: item.appName, appBundleId: item.appBundleId, rawText: output.text,
-            cleanupEdits: processed.edits, style: resolution.style.rawValue, styleReason: resolution.reason, cleanupMs: cleanupMs,
-            recordingID: recordingID))
+        var entry = TranscriptHistoryItem(output, id: "transcript-\(item.createdAt)", createdAt: item.createdAt,
+                                          durationSeconds: item.durationSeconds, appName: item.appName, appBundleId: item.appBundleId,
+                                          style: resolution, roundTripMs: output.roundTripMs, totalMs: 0)
+        entry.recordingID = recordingID
+        history.add(entry)
         onRecovered?(WordCounter.count(text), copy, output.placement)
         return true
     }

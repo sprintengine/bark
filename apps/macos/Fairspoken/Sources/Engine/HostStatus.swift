@@ -72,7 +72,7 @@ final class HostStatus {
         task = Task { [weak self] in
             let result: State
             do {
-                let health = try await RemoteHostClient.health(baseURL: url, token: token)
+                let health = try await HostHealthClient.health(baseURL: url, token: token)
                 result = health.ok ? .connected(version: health.serverVersion) : .failed("The server says it isn't ready")
             } catch is CancellationError {
                 return

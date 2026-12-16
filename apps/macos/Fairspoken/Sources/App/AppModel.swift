@@ -107,6 +107,9 @@ final class AppModel {
     @ObservationIgnored let editWatcher: EditWatcher
     let permissions: Permissions
     let models: ModelLibrary
+    /// This Mac's own transcription server, which every dictation goes to unless a host on the
+    /// network is chosen.
+    let server: ThisMacServer
     let dictation: DictationController
     let micTest: MicTest
     let speedTest: SpeedTestController
@@ -128,16 +131,22 @@ final class AppModel {
         editWatcher = EditWatcher(settings: settings)
         permissions = Permissions()
         models = ModelLibrary()
-        pending = PendingDictations(settings: settings, models: models, history: history, training: training)
+        server = ThisMacServer()
+        pending = PendingDictations(settings: settings, history: history, training: training)
         dictation = DictationController(settings: settings, models: models, history: history, permissions: permissions,
                                         pending: pending)
         micTest = MicTest(capture: dictation.capture)
         speedTest = SpeedTestController(dictation: dictation, history: history)
         hostStatus = HostStatus(settings: settings)
-        // A model that failed to load leaves the previous one in use; the saved choice follows it.
-        models.onFallback = { [weak settings] id in settings?.update { $0.model = id } }
+        // The model is loaded by this Mac's server, which says when it is ready.
+        models.onLoad = { [weak server] id in server?.useModel(id) }
+        server.onModelStatus = { [weak models] id, status in models?.serverReported(id, status) }
+        dictation.thisMac = { [weak server] in server?.server }
+        pending.thisMac = { [weak server] in server?.server }
         models.isDictating = { [weak dictation] in dictation?.phase.isActive ?? false }
         hostFinder = HostFinder(settings: settings, hostStatus: hostStatus)
+        // This Mac's own server is not a host to choose.
+        hostFinder.ownServer = { [weak server] in server?.address }
         var updateConfig = UpdateController.Configuration(appName: AppInfo.displayName, version: AppInfo.version, build: AppInfo.build)
         #if DEBUG
         updateConfig.feedOverride = UpdateController.Configuration.debugFeedOverride()
@@ -180,11 +189,17 @@ final class AppModel {
         }
     }
 
-    /// Launch-time work: warm the engine so the first dictation is instant, start Fn if enabled.
+    /// Launch-time work: start this Mac's server, which loads the model so that the first
+    /// dictation is quick, and start Fn if it is enabled.
     func startServices() {
-        if settings.settings.transcriptionLocation != .remoteHost || SpeechModels.isInstalled(settings.settings.model) {
-            models.use(settings.settings.model)
+        let s = settings.settings
+        let model = SpeechModelCatalog.resolve(s.model).id
+        Task {
+            await server.start(sharing: s.shareThisMacServer, model: model, voiceActivityDetection: s.voiceActivityDetection)
+            // A kept dictation can go to the server now.
+            await pending.retryDue()
         }
+        models.use(model)
         applyFnSetting()
         // Silero VAD is under a megabyte: fetched once per Mac, loaded in the background.
         if settings.settings.voiceActivityDetection { SileroVAD.shared.prepareInBackground() }
@@ -218,6 +233,19 @@ final class AppModel {
         guard SpeechModelCatalog.model(id: id) != nil else { return }
         settings.update { $0.model = id }
         models.use(id)
+    }
+
+    /// Speech detection belongs to this Mac's server: it is saved, and sent to the server.
+    func setVoiceActivityDetection(_ on: Bool) {
+        settings.update { $0.voiceActivityDetection = on }
+        server.setVoiceActivityDetection(on)
+        if on { SileroVAD.shared.prepareInBackground() }
+    }
+
+    /// Whether other apps on this Mac may use its server, with its token or pairing password.
+    func setSharing(_ on: Bool) {
+        settings.update { $0.shareThisMacServer = on }
+        Task { await server.setSharing(on) }
     }
 
     /// Stars or unstars a model in the Models library (favourites are listed first).
@@ -282,8 +310,7 @@ final class AppModel {
         let chosen = SpeechModelCatalog.resolve(settings.settings.model).id
         let engine: SetupGuide.EngineStatus = switch models.engineState {
         case .idle: .idle
-        case .downloading(let f): .downloading(f)
-        case .unpacking, .compiling, .loading, .warming: .busy
+        case .loading: .busy
         case .ready: .ready
         case .failed(let message): .failed(message)
         }
@@ -319,6 +346,6 @@ final class AppModel {
             let host = URL(string: settings.settings.remoteUrl)?.host() ?? "your host"
             return ("Your transcription host", host, .remoteHost)
         }
-        return (models.activeModel.name, "\(models.activeModel.engine.runtime) · Neural Engine · on this device", .neuralEngine)
+        return (models.activeModel.name, "\(models.activeModel.engine.runtime) · Neural Engine · on this Mac", .neuralEngine)
     }
 }

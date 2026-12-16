@@ -29,6 +29,9 @@ final class HostFinder {
     /// A host chosen that takes a token: its URL is saved and the token field waits.
     private(set) var needsToken: DiscoveredHost?
 
+    /// The address of Bark's own server on this Mac, which the scan finds on loopback but which
+    /// is not a host to choose.
+    @ObservationIgnored var ownServer: () -> URL? = { nil }
     @ObservationIgnored private let settings: SettingsStore
     @ObservationIgnored private let hostStatus: HostStatus
     @ObservationIgnored private let discovery = TailnetDiscovery()
@@ -61,6 +64,8 @@ final class HostFinder {
             switch result {
             case .success(let found):
                 // Keep hosts looked up by name that the scan didn't see.
+                let own = ownServer()
+                let found = found.filter { !Self.isOwn($0, own) }
                 let foundIDs = Set(found.map(\.id))
                 hosts = found + hosts.filter { typedIDs.contains($0.id) && !foundIDs.contains($0.id) }
                 scan = .done
@@ -120,6 +125,11 @@ final class HostFinder {
                 pairingError = error.localizedDescription
             }
         }
+    }
+
+    private static func isOwn(_ host: DiscoveredHost, _ own: URL?) -> Bool {
+        guard let own else { return false }
+        return host.url.host() == own.host() && host.url.port == own.port
     }
 
     func cancelPairing() {

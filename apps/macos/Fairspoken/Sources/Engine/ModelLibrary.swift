@@ -5,36 +5,25 @@ import FairspokenCore
 import Observation
 import OSLog
 
-/// State of the local speech engine and the Models library: which models are on this Mac,
-/// downloads in flight, and the model loaded for dictation (Parakeet or Whisper).
+/// The Models library: which models are on this Mac, downloads in flight, and the model that
+/// this Mac's own server runs (Parakeet or Whisper). The files are shared with the server, which
+/// loads them; this only downloads, deletes and chooses.
 @Observable
 final class ModelLibrary {
+    /// The model on this Mac's server: loading, ready, or why not.
     enum EngineState: Equatable {
         case idle
-        case downloading(Double)
-        case unpacking
-        case compiling
         case loading
-        case warming
         case ready
         case failed(String)
 
         var isReady: Bool { self == .ready }
-        var isBusy: Bool {
-            switch self {
-            case .downloading, .unpacking, .compiling, .loading, .warming: true
-            default: false
-            }
-        }
+        var isBusy: Bool { self == .loading }
 
         var label: String {
             switch self {
             case .idle: "Not loaded"
-            case .downloading(let f): "Downloading \(Int(f * 100))%"
-            case .unpacking: "Unpacking…"
-            case .compiling: "Optimising for this device…"
-            case .loading: "Loading onto the Neural Engine…"
-            case .warming: "Warming up…"
+            case .loading: "Loading…"
             case .ready: "Ready"
             case .failed(let m): m
             }
@@ -68,16 +57,13 @@ final class ModelLibrary {
     /// Why the last download of a model failed (says what and where), until the next try.
     private(set) var downloadErrors: [String: String] = [:]
 
-    /// Runs whichever engine the active model needs; dictation transcribes through it.
-    let engine = LocalSpeechRouter()
-    /// Called when a model failed to load and the previous one was put back (its id), so the
-    /// saved choice can follow what is really in use.
-    @ObservationIgnored var onFallback: ((String) -> Void)?
+    /// Gives this Mac's server the model to load (`ThisMacServer.useModel`).
+    @ObservationIgnored var onLoad: ((String) -> Void)?
+    @ObservationIgnored private var loadStarted: Date?
     /// True while a dictation is recording or transcribing (set by the app); a model chosen then
     /// is loaded when it ends.
     @ObservationIgnored var isDictating: () -> Bool = { false }
     @ObservationIgnored private var activation = ModelActivation()
-    @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var downloads: [String: Task<Void, Never>] = [:]
     private static let log = Logger(subsystem: AppInfo.bundleID, category: "models")
 
@@ -107,94 +93,38 @@ final class ModelLibrary {
         }
     }
 
-    /// Download if needed, load and warm up. Safe to call repeatedly. An id the catalogue
-    /// doesn't know loads the default model instead.
+    /// Asks this Mac's server to load `requested` (it must be installed). Safe to call
+    /// repeatedly. An id that the catalogue doesn't know loads the default model instead. The
+    /// server's workers say when it is ready (`serverReported`).
     func prepare(_ requested: String) {
         let id = SpeechModelCatalog.resolve(requested).id
-        guard !(activeModelID == id && (engineState.isReady || engineState.isBusy)) else { return }
+        guard !(activeModelID == id && (engineState.isReady || engineState == .loading)) else { return }
         activeModelID = id
-        loadTask?.cancel()
         engineState = .loading
         downloadErrors[id] = nil
-        let started = Date()
-        let report: @Sendable (ModelStage) -> Void = { [weak self] stage in
-            Task { @MainActor in self?.apply(stage, for: id) }
-        }
-        loadTask = Task { [weak self, engine] in
-            do {
-                try await engine.load(id, progress: report)
-                await MainActor.run {
-                    guard let self, self.activeModelID == id else { return }
-                    self.engineState = .ready
-                    self.lastLoadSeconds = Date().timeIntervalSince(started)
-                    self.refresh()
-                }
-            } catch is CancellationError {
-                // A newer choice replaced this one; it reports for itself.
-            } catch {
-                // The router puts the previous model back when it can.
-                let fallback = await engine.loadedModelID
-                await MainActor.run {
-                    guard let self, self.activeModelID == id else { return }
-                    Self.log.error("Model load failed: \(error.localizedDescription, privacy: .public)")
-                    let message = "Couldn't load the model: \(error.localizedDescription)"
-                    // The model's row says why, whether or not it arrived.
-                    self.downloadErrors[id] = message
-                    if let fallback, fallback != id {
-                        self.activeModelID = fallback
-                        self.engineState = .ready
-                        self.onFallback?(fallback)
-                    } else {
-                        self.engineState = .failed(message)
-                    }
-                    if self.items[id] != .installed { self.items[id] = nil }
-                    self.refresh()
-                }
-            }
-        }
+        loadStarted = Date()
+        onLoad?(id)
     }
 
-    /// Transcribes on this Mac with `requested`, an installed model: the fallback for a dictation
-    /// the host couldn't transcribe, and for retrying a kept one. The model is chosen through
-    /// `use`, so it never replaces one a dictation is using; if it can't be loaded now this
-    /// throws at once, and the dictation stays kept.
-    func transcribeOnThisMac(_ samples16k: [Float], model requested: String, options: TranscriptionRequestOptions) async throws -> TranscriptionOutput {
-        let id = SpeechModelCatalog.resolve(requested).id
-        if !(activeModelID == id && engineState.isReady) {
-            use(id)
-            guard activeModelID == id else {
-                throw NSError(domain: "engine", code: 3, userInfo: [NSLocalizedDescriptionKey: "\(SpeechModelCatalog.resolve(id).shortName) isn't loaded yet"])
-            }
-        }
-        let deadline = ContinuousClock.now + .seconds(120)
-        while !(activeModelID == id && engineState.isReady) {
-            if activeModelID != id { throw NSError(domain: "engine", code: 3, userInfo: [NSLocalizedDescriptionKey: "Another speech model was chosen"]) }
-            if case .failed(let message) = engineState { throw NSError(domain: "engine", code: 1, userInfo: [NSLocalizedDescriptionKey: message]) }
-            if ContinuousClock.now > deadline { throw NSError(domain: "engine", code: 2, userInfo: [NSLocalizedDescriptionKey: "The speech model is still loading"]) }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        return try await engine.transcribe(samples16k, options: options)
-    }
-
-    private func apply(_ stage: ModelStage, for id: String) {
-        guard activeModelID == id, engineState != .ready else { return }
-        // A late report after the load failed would leave the row looking busy.
-        if case .failed = engineState { return }
-        switch stage {
-        case .downloading(let f):
-            engineState = .downloading(f)
-            items[id] = .downloading(f)
-        case .unpacking:
-            engineState = .unpacking
-            items[id] = .unpacking
-        case .compiling:
-            engineState = .compiling
-            items[id] = .compiling
+    /// What this Mac's server says about the model that its workers were given.
+    func serverReported(_ id: String, _ status: ThisMacServer.ModelStatus) {
+        guard id == activeModelID else { return }
+        switch status {
+        case .ready:
+            guard engineState != .ready else { return }
+            engineState = .ready
+            if let loadStarted { lastLoadSeconds = Date().timeIntervalSince(loadStarted) }
+            loadStarted = nil
+            refresh()
+        case .unavailable(let why):
+            // Only once it was asked to load: before that the model may still be downloading.
+            guard engineState == .loading || engineState == .ready else { return }
+            Self.log.error("The server couldn't load \(id, privacy: .public): \(why, privacy: .public)")
+            let message = "Couldn't load the model: \(why)"
+            downloadErrors[id] = message
+            engineState = .failed(message)
         case .loading:
-            engineState = .loading
-            items[id] = .installed
-        case .warming:
-            engineState = .warming
+            if engineState == .ready { engineState = .loading }
         }
     }
 
@@ -268,6 +198,9 @@ final class ModelLibrary {
     func isDownloading(_ id: String) -> Bool { downloads[id] != nil }
 
     func clearDownloadError(_ id: String) { downloadErrors[id] = nil }
+
+    /// Screenshot mode: shows the model in use as ready, with no server.
+    func showcaseReady() { engineState = .ready }
 
     /// Screenshot mode: shows `id` in `state` (a download in progress, say) without doing it.
     func showcase(_ id: String, _ state: ItemState) { items[id] = state }

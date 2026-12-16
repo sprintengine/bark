@@ -68,7 +68,7 @@ enum GeneralSettings {
                         .disabled(!s.insertAtCursor)
                 },
                 Row("Show text while speaking",
-                    detail: s.transcriptionLocation == .remoteHost ? "This doesn't work when Bark Server is doing the transcribing." : nil,
+                    detail: "The words appear in the pill as the server hears them.",
                     keywords: "live transcript pill preview words") {
                     SettingSwitch(label: "Show text while speaking", isOn: model.setting(\.showTextWhileSpeaking))
                 },

@@ -10,8 +10,9 @@ enum JobAudio: Sendable {
 
 enum StreamInput: Sendable {
     /// What the first request frame says, before any audio: the language the speech model
-    /// hears in, and the live text to publish, if the client asked for it.
-    case options(language: String, live: LiveStream?)
+    /// hears in and the words it is primed with, and the live text to publish, if the client
+    /// asked for it.
+    case options(speech: SpeechHints, live: LiveStream?)
     case frame([Int16], sampleRate: Int)
     /// The upload failed part-way; the request handler already answered the client.
     case abort
@@ -81,7 +82,7 @@ final class JobResult: Sendable {
 struct TranscriptionJob: Sendable {
     var id: UInt64
     var audio: JobAudio
-    var language: String
+    var speech: SpeechHints
     var source: String
     var client: String?
     var acceptedAt: ContinuousClock.Instant

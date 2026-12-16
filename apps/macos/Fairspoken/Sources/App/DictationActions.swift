@@ -144,51 +144,62 @@ extension AppModel {
 
     func canRetry(_ item: TranscriptHistoryItem) -> Bool { keptRecordingID(for: item) != nil }
 
-    /// Transcribes the kept recording again with the model in use on this Mac, and replaces the
-    /// dictation's text (it isn't pasted anywhere).
+    /// Sends the kept recording to the chosen server again (and to this Mac's own server if a
+    /// chosen host fails), and replaces the dictation's text. It isn't pasted anywhere.
     func retry(_ item: TranscriptHistoryItem) {
         guard !retryingDictations.contains(item.id) else { return }
         guard let recordingID = keptRecordingID(for: item) else {
             notify("No recording was kept for this one")
             return
         }
-        guard let data = try? Data(contentsOf: training.audioURL(for: recordingID)), let wav = try? WAVFile.decode(data), wav.sampleRate == 16_000 else {
+        guard let wav = try? Data(contentsOf: training.audioURL(for: recordingID)) else {
             notify("The kept recording couldn't be read")
             return
         }
-        let samples = wav.samples.map { Float($0) / 32_768 }
         let s = settings.settings
+        let chosen: TranscriptionServer
+        do {
+            chosen = try ServerRouting.chosen(settings: s, remoteToken: settings.remoteToken, thisMac: server.server)
+        } catch {
+            notify(error.localizedDescription)
+            return
+        }
+        // The style it had, or what the rules give its app now. Nothing is pasted, so only the
+        // text changes (a note keeps the notes style).
+        let destination = DictationDestination(bundleID: item.appBundleId, appName: item.appName)
+        let resolution = item.styleID.map { StyleResolution(style: $0, reason: item.styleReason ?? "As before", source: .dictation) }
+            ?? s.styleRules.resolve(destination)
+        let request = TranscriptionRequest.dictation(settings: s, resolution: resolution,
+                                                     destination: item.appBundleId == nil ? nil : destination)
+        let fallback = ServerRouting.fallback(for: chosen, thisMac: server.server)
+        let timeout = Duration.seconds(s.remoteTimeoutSeconds + 30)
         retryingDictations.insert(item.id)
         Task { @MainActor in
             defer { retryingDictations.remove(item.id) }
             do {
-                let options = TranscriptionRequestOptions(
-                    language: s.language, vocabularyHints: VocabularyPacks.hints(userTerms: s.vocabularyHints, enabledPacks: s.enabledPacks))
-                let output = try await models.transcribeOnThisMac(samples, model: s.model, options: options)
-                // The style it had, or what the rules give its app now; nothing is pasted, so only the
-                // text changes (a note keeps the notes style).
-                let resolution = item.styleID.map { StyleResolution(style: $0, reason: item.styleReason ?? "As before", source: .dictation) }
-                    ?? s.styleRules.resolve(DictationDestination(bundleID: item.appBundleId, appName: item.appName))
-                let started = ContinuousClock.now
-                let processed = DictationPipeline.process(output.text, context: PostProcessContext(settings: s, appBundleID: item.appBundleId,
-                                                                                                    resolution: resolution))
-                let cleanupMs = Int((ContinuousClock.now - started) / .milliseconds(1))
-                let text = processed.plainText
-                guard !text.isEmpty else { notify("No words this time"); return }
+                let output: TranscriptionOutput
+                do {
+                    output = try await RemoteBatchClient(server: chosen, request: request).transcribe(wav: wav, timeout: timeout)
+                } catch where fallback != nil && DictationRetryPolicy.isRetryable(error) {
+                    output = try await RemoteBatchClient(server: fallback!, request: request).transcribe(wav: wav, timeout: timeout)
+                }
+                let answer = output.answer
                 history.update(item.id) { entry in
                     entry.recordingID = recordingID
-                    entry.rawText = output.text
-                    entry.text = text
+                    entry.rawText = answer.rawText
+                    entry.text = answer.text
                     entry.model = output.model
                     entry.backend = output.backend
-                    entry.location = "local"
-                    entry.timings = DictationTimings(transcribeMs: output.modelMs, speechModelMs: output.modelMs, totalMs: 0)
-                    entry.cleanupEdits = processed.edits
-                    entry.cleanupMs = cleanupMs
+                    entry.location = output.placement == .remoteHost ? "remote-host" : "local"
+                    entry.timings = DictationTimings(transcribeMs: output.roundTripMs, speechModelMs: answer.timings.transcribeMs, totalMs: 0)
+                    entry.cleanupEdits = answer.edits
+                    entry.cleanupMs = answer.timings.cleanupMs
                     entry.style = resolution.style.rawValue
                     entry.styleReason = resolution.reason
                 }
-                notify("Transcribed again with \(models.activeModel.shortName)")
+                notify("Transcribed again with \(SpeechModelCatalog.model(id: output.model)?.shortName ?? output.model)")
+            } catch RemoteTranscriptionError.noSpeech {
+                notify("No words this time")
             } catch {
                 notify(error.localizedDescription)
             }

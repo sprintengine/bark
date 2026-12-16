@@ -147,8 +147,8 @@ public struct DictationLifecycle<Session> {
     }
 
     /// The longest a dictation may be transcribing before it is given up on and kept to retry:
-    /// the decode on this Mac (generous for a long recording), the model still loading, and with
-    /// a host the live answer's timeout plus the quick re-sends before this Mac takes over.
+    /// the server's decode (generous for a long recording), this Mac's model still loading, and
+    /// the answer's timeout plus the quick re-sends before another server is tried.
     public static func transcribingDeadline(recordingSeconds: Double, engineReady: Bool,
                                             remoteTimeoutSeconds: Int?) -> Duration {
         var seconds = 30 + recordingSeconds / 2

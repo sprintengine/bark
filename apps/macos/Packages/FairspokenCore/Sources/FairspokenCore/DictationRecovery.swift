@@ -1,17 +1,19 @@
 import Foundation
 
-/// The ways to transcribe a kept recording, in the order they are tried.
+/// The ways to transcribe a kept recording, in the order they are tried. Each one sends the
+/// whole recording (a WAV file's bytes) to a server, within the timeout.
 public struct TranscriptionRoutes: Sendable {
-    /// Sends the whole recording (a WAV file's bytes) to the host, within the timeout.
-    /// Nil when no host is in use.
-    public var remote: (@Sendable (_ wav: Data, _ timeout: Duration) async throws -> TranscriptionOutput)?
-    /// The on-device engine. Nil when no model is installed.
-    public var local: (@Sendable (_ samples16k: [Float]) async throws -> TranscriptionOutput)?
+    public typealias Send = @Sendable (_ wav: Data, _ timeout: Duration) async throws -> TranscriptionOutput
 
-    public init(remote: (@Sendable (Data, Duration) async throws -> TranscriptionOutput)? = nil,
-                local: (@Sendable ([Float]) async throws -> TranscriptionOutput)? = nil) {
+    /// The server that the person chose. Nil when it can't be reached at all (no address).
+    public var remote: Send?
+    /// This Mac's own server, when the chosen server is another machine: the audio then stays
+    /// on this Mac (`ServerRouting`). Nil otherwise.
+    public var fallback: Send?
+
+    public init(remote: Send? = nil, fallback: Send? = nil) {
         self.remote = remote
-        self.local = local
+        self.fallback = fallback
     }
 }
 
@@ -19,7 +21,7 @@ public struct TranscriptionRoutes: Sendable {
 public struct DictationRetryPolicy: Sendable, Equatable {
     /// The wait before each re-send to the host.
     public var delays: [Duration]
-    /// The longest all the re-sends may take together before falling back to this Mac.
+    /// The longest all the re-sends may take together before falling back to this Mac's server.
     public var budget: Duration
     /// The longest one re-send may take.
     public var attemptTimeout: Duration
@@ -31,7 +33,7 @@ public struct DictationRetryPolicy: Sendable, Equatable {
     }
 
     /// Right after the live attempt failed, while the user waits: two quick re-sends (a host
-    /// that is restarting or briefly busy answers within seconds), then this Mac.
+    /// that is restarting or briefly busy answers within seconds), then this Mac's own server.
     public static func live(timeoutSeconds: Int) -> DictationRetryPolicy {
         DictationRetryPolicy(delays: [.seconds(1), .seconds(3)], budget: .seconds(30), attemptTimeout: .seconds(max(5, timeoutSeconds)))
     }
@@ -76,9 +78,10 @@ public enum DictationOutcome: Sendable, Equatable {
 }
 
 /// Gets a kept recording transcribed without ever losing it: the live attempt (the stream that
-/// ran while the user spoke), then re-sends of the whole recording from disk, then the
-/// on-device engine. The audio is deleted only after `deliver` took the transcript; if
-/// everything fails it stays on disk as a failed dictation.
+/// ran while the user spoke), then re-sends of the whole recording from disk to the chosen
+/// server, then this Mac's own server when the chosen one is another machine. The audio is
+/// deleted only after `deliver` took the transcript; if everything fails it stays on disk as a
+/// failed dictation.
 public struct DictationRecovery: Sendable {
     public enum Progress: Sendable, Equatable {
         /// Re-sending to the host, `attempt` of `of`.
@@ -209,10 +212,10 @@ public struct DictationRecovery: Sendable {
             }
         }
 
-        if let local = routes.local, !silentButKept, !withdrawn, !Task.isCancelled {
+        if let fallback = routes.fallback, !silentButKept, !withdrawn, !Task.isCancelled {
             progress(.transcribingOnThisMac)
             do {
-                if let outcome = await finish(try await local(try store.samples(id))) { return outcome }
+                if let outcome = await finish(try await fallback(try store.wav(id), policy.attemptTimeout)) { return outcome }
             } catch {
                 if let outcome = failed(error, onThisMac: true) { return outcome }
             }

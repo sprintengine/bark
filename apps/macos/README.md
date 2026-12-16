@@ -5,7 +5,7 @@ Swift packages:
 
 | App | Bundle id (Release / Debug) | What it is |
 |---|---|---|
-| **Bark** (`Bark.app`, scheme `Fairspoken`) | `ie.fairspoken.mac` / `.dev` | Menu-bar dictation: speech recognition on the Apple Neural Engine (Parakeet through FluidAudio, Whisper through WhisperKit; Core ML), a main window with the dictation history as a thread list down the left and each dictation opened as a conversation (true-black, one blue), a setup guide, a floating recording pill, and optional transcription on your own host |
+| **Bark** (`Bark.app`, scheme `Fairspoken`) | `ie.fairspoken.mac` / `.dev` | Menu-bar dictation: it records, shows the text as you speak and inserts it. The text comes from a transcription server that runs inside the app, on the Apple Neural Engine (Parakeet through FluidAudio, Whisper through WhisperKit; Core ML), or from a Bark Server that you choose. It has a main window with the dictation history as a thread list down the left and each dictation opened as a conversation (true-black, one blue), a setup guide and a floating recording pill |
 | **Bark Server** (`Bark Server.app`, scheme `FairspokenServer`) | `ie.fairspoken.server` / `.dev` | A transcription server for a practice or a team: the host protocol of `src-tauri/src/host/PROTOCOL.md` on Parakeet and the Neural Engine, with a live view of who is dictating, models, configuration and the address clients need |
 
 Bark (Mac), the Windows and Linux desktop app and the web dashboard all talk to Bark
@@ -21,7 +21,7 @@ scripts/setup-signing.sh              # once per machine: a stable signing ident
 scripts/build.sh                      # Debug, both apps → build/Build/Products/Debug/{Bark,Bark Server}.app
 scripts/build.sh release              # Release, both apps
 scripts/build.sh --app server         # one app: client | server | all
-scripts/test.sh                       # unit tests: BarkCore (9), FairspokenCore (339), FairspokenHost (121), FairspokenUpdates (19), FairspokenSpeech (17)
+scripts/test.sh                       # unit tests: BarkCore (9), FairspokenCore (343), FairspokenHost (124), FairspokenUpdates (19), FairspokenSpeech (11)
 scripts/install.sh                    # Release Bark → ~/Applications, then launches it
 scripts/install.sh --app server       # the same for Bark Server (--app all for both)
 scripts/release.sh                    # Developer ID + notarized → build/release/Bark-<version>-macos-arm64.{zip,dmg}
@@ -201,13 +201,16 @@ real HTTP server, queue and workers over a stub engine, for protocol work withou
 ### The host inside an app
 
 `EmbeddedHost` in `Packages/FairspokenHost` runs the same host inside an app's own process, on
-`127.0.0.1`, so that the app can be a client of its own host. `FluidAudioBackend`, the speech
-engine, is in the `FairspokenSpeechHost` library of `Packages/FairspokenSpeech`, which both apps
-link.
+`127.0.0.1`, so that the app can be a client of its own host. Bark does this at launch
+(`ThisMacServer`). `FluidAudioBackend`, the Parakeet engine, is in the `FairspokenSpeechHost`
+library of `Packages/FairspokenSpeech`, which both apps link. Bark's own server also serves the
+Whisper models: `ThisMacSpeech.backend()` in `FairspokenWhisper` is a `RoutingSpeechBackend` that
+gives each model to the engine whose catalogue lists it (`FluidAudioBackend` or
+`WhisperHostBackend`). A worker that moves to a model of the other engine lets go of the first.
 
 ```swift
 let host = try await EmbeddedHost.start(configURL: supportDirectory.appendingPathComponent("host-config.json"),
-                                        sharing: true, backend: FluidAudioBackend(), serverVersion: version)
+                                        sharing: true, backend: ThisMacSpeech.backend(), serverVersion: version)
 host.baseURL     // http://127.0.0.1:48173, or a free port when another host has that one
 host.token       // the bearer token for the app's own requests
 try await host.setSharing(false)    // a new listener on a free port and a new token; the model stays loaded
@@ -222,6 +225,46 @@ requests that are in flight on the old listener. The embedded host ignores the `
 variables, which belong to Bark Server.
 
 ## Bark (dictation client)
+
+### Where dictation is transcribed
+
+Bark only records, shows the text and inserts it. Every dictation goes to a transcription server
+by the host protocol (`src-tauri/src/host/PROTOCOL.md`), and the server does all of the text work
+with bark-core: cleanup, the person's vocabulary, corrections and snippets, and the style's layout.
+
+- **This Mac** is the default. Bark starts the host inside its own process at launch
+  (`ThisMacServer`, with its settings in `host-config.json` in the app's support folder) and talks
+  to it by its loopback address and token, like any other client. It runs two workers on the
+  chosen model.
+- **A Bark Server on your network** is used only when you choose it in Settings › Bark Server, from
+  the servers that a scan of your Tailscale network finds or by typing its address. Its token, or the
+  one that pairing gets, is kept in the Keychain. Audio never goes to another machine unless you
+  chose it.
+
+A dictation streams its audio to `POST /v1/transcriptions/stream` while you speak. The first request
+frame carries your settings: the language, your words (as `vocabulary` and as hints for the speech
+model), the vocabulary packs, your corrections and snippets, the cleanup switches, the style that the
+rules give, the app (bundle id, name and kind), whether the field takes more than one line and rich
+text, and the id of its live text. Later frames send the field and the website once they have been
+read, the text either side of the cursor, and a style chosen on the pill. The last frame goes at
+release. A stream may carry eight request frames, so Bark keeps one for the last. Bark inserts the
+answer's `text`, with its `html` for a style that allows rich text, and keeps the words as heard
+(`rawText`), the cleanup's edits, the style and why, the timings, the model and the engine in history.
+
+If the chosen server fails, the whole recording is sent to it again with `POST /v1/transcriptions`.
+When the chosen server is a host on the network, this Mac's own server then tries, and the pill says
+"Transcribing on this Mac". A dictation never moves the other way, from this Mac to another machine.
+
+Settings that belong to the server, the speech model and **Detect speech**, are sent to this Mac's
+server with `POST /v1/config`. A host on the network keeps the settings that it was given, and Bark
+doesn't change them. Settings › Transcription › **Share with other apps on this Mac**
+(`shareThisMacServer`, on by default) lets other apps use this Mac's server on port 48173, or a free
+port when another server has that one, with its token (Copy Token) or a pairing password that you
+set there. With it off, the server listens on a private port with a token that only Bark knows.
+
+Restyling a dictation from history, and the previews in Settings › App styles, still run bark-core
+in the app. They change text that is already in history, so there is no audio to send, and a server
+on the network may not be reachable when you do it.
 
 ### The window
 
@@ -278,8 +321,10 @@ Increase Contrast variant, and every text colour holds 4.5:1 on the surfaces it 
   the longest recording, paste and clipboard, text while speaking, sounds, launch at login
   (`SMAppService`), permissions, the setup guide, and post-training recordings. **History**: how many
   dictations to keep (100 to 1,000, a Mac-only preference in the app's defaults) and Delete all.
-  **Transcription**: this Mac or Bark Server, Detect speech (`voiceActivityDetection`), the model (the one in use, the others on this Mac and
-  the recommended ones), and the three cleanup switches, each with a worked example. **App styles**: a
+  **Transcription**: this Mac or Bark Server; for this Mac, sharing its server with other apps (its
+  address, Copy Token and a pairing password), Detect speech (`voiceActivityDetection`) and the model
+  (the one in use, the others on this Mac and the recommended ones); and the three cleanup switches,
+  each with a worked example. **App styles**: a
   style per kind of app (Email, Chat, Notes, Documents, Code; `StyleRules.categories`) and for
   everything else, then every app and site with its own rule or seen in history, with the app's
   icon, why it gets its style, a picker, and a before-and-after preview of a sample dictation made by
@@ -296,8 +341,8 @@ host is Bark Server's job (or the web dashboard at the host's `/`); the client h
 An opaque capsule floating above the app you're typing in: a solid card with a hairline ring and a soft
 shadow, nothing behind it showing through. While listening: cancel (×) with an "esc to cancel" hint, the
 red recording dot, a timer, the style this dictation will get and why ("Email · Mail rule"), a waveform
-that follows the microphone, and finish (✓). Then "Transcribing…" (with cancel; "Transcribing on this
-Mac" after the server failed), and what happened: "Pasted into Mail · 38 words" (with "via build-box"
+that follows the microphone, and finish (✓). Then "Transcribing…" (with cancel; "Trying again" when
+the answer failed, and "Transcribing on this Mac" after a host on the network failed), and what happened: "Pasted into Mail · 38 words" (with "via build-box"
 after a dictation on Bark Server), "Copied to the clipboard ⌘V to paste" with the reason when there is
 one, "Nothing heard", "Too short", "Couldn't transcribe · saved to retry", or, in red, "Microphone
 unavailable" with Retry (`PillPresentation`).
@@ -324,32 +369,21 @@ The pill's dot and bars follow the microphone: `MicLevelTracker` (FairspokenCore
 windows on a dBFS scale (-52 dBFS and below reads as silence, -20 dBFS fills the meter), smooths them
 with a fast attack and a slower release, and replays one value per 30 Hz tick a buffer behind the
 clock, so the meter moves smoothly even though capture arrives in 100 ms buffers. With Reduce Motion
-the bars stay put and light up with the level, and the dot's glow follows it instead of its halo. It works with on-device transcription
-(`LiveTranscriptionSession` in FairspokenCore): about every 0.45 s the audio not yet in a finished
-segment is decoded again by the loaded Parakeet model. Once that is at least 7 s long it is cut at
-the first pause Silero VAD finds (or, without one by 12 s, at the quietest 20 ms between 7 and
-12 s) and decoded once, so no decode exceeds the model's 15 s window. Silence after a decode is skipped, and the interval stretches so the Neural Engine is never busy more
-than a fifth of the time. The text inserted still comes from one pass over the whole recording, exactly
-as with the setting off, so accuracy is unchanged. With a remote host the pill shows no text (the host
-protocol has no partial results).
+the bars stay put and light up with the level, and the dot's glow follows it instead of its halo.
+
+The words come from the server, with this Mac's server and with a host on the network alike. A
+dictation's first request frame names a random `liveId`, and Bark reads
+`GET /v1/transcriptions/live?id=…` on a second connection while it streams. Each `partial` event
+holds the committed text, which won't change, and the tentative text after it, and the pill shows
+both. The server decodes the audio that isn't in a finished segment again about every 0.45 s, cuts
+a segment in a pause once it is 7 s long, and stretches the interval so that the Neural Engine is
+never busy more than a fifth of the time (`LiveDecodeTiming`). The text that is inserted still comes
+from the server's answer at release, so the setting doesn't change what is typed. If the live text
+can't be read, the pill shows none and the dictation carries on.
 
 Decoding a growing tail was chosen over FluidAudio's streaming managers: its sliding-window manager
 emits text only once per window (the first words after 3–5 s, then every 4–11 s) and duplicates or
 splits words where windows meet, and its true streaming models are separate downloads.
-
-Measured on the M4 with Parakeet TDT v3 (recordings played in real time in 100 ms frames;
-`FAIRSPOKEN_LIVE_TEXT_CLIPS=a.wav,b.wav swift test --filter LiveText` in `Packages/FairspokenSpeech`):
-
-| Recording | First words | Updates | Decode, mean (longest) | Neural Engine busy | Extra CPU | Release → text, live vs off |
-|---|---|---|---|---|---|---|
-| 3 s | 0.52 s | every ~0.5 s | 49–56 ms (70 ms) | 9–11% | 7–8% of one core | 52–56 ms vs 50–53 ms |
-| 11 s | 0.53–0.55 s | every ~0.55 s | 71–79 ms (122 ms) | 13–14% | 12–15% of one core | 106–116 ms vs 98–154 ms |
-| 86 s | 0.52–0.53 s | every ~0.6 s | 92–120 ms (402 ms) | 17–20% | 17–19% of one core | 493–613 ms vs 375–503 ms |
-
-In a third run on a busy machine (other builds running; setting-off release → text 154–923 ms) decodes
-took 144–292 ms on average, so the interval stretched to 0.65–1.7 s between updates, holding the Neural
-Engine at 19–20% and the extra CPU at 8–10% of one core. The inserted text matched the setting-off
-transcript word for word on every recording in every run.
 
 ## Finding speech
 
@@ -448,8 +482,9 @@ dictation can still be pasted again.
 
 ## Cleanup and styles
 
-Every dictation goes through `DictationPipeline` before it is pasted: the user's vocabulary casing,
-then cleanup, then the user's corrections and snippets, then the style's layout. It is deterministic,
+Every dictation goes through `DictationPipeline` on the server before it is pasted: the user's
+vocabulary casing, then cleanup, then the user's corrections and snippets, then the style's layout.
+The app sends what the pipeline needs in the request frames (see "Where dictation is transcribed"). It is deterministic,
 uses no models and no network, and takes well under 2 ms for a typical dictation. The pipeline itself
 is the Rust crate `crates/bark-core`, which the desktop app and the Rust host also use. The
 `BarkCore` package (`Packages/BarkCore`) wraps it for Swift: `scripts/build-bark-core.sh` builds the
@@ -556,8 +591,9 @@ training step ships.
 
 ## Speech models and engines
 
-The client runs two model families on the Neural Engine, one model loaded at a time
-(`LocalSpeechRouter` in `FairspokenWhisper`):
+This Mac's server runs two model families on the Neural Engine (`ThisMacSpeech.backend()` in
+`FairspokenWhisper`). The app downloads and deletes the files, and the server loads the model that
+it is given:
 
 | Engine | Models | Where the files live |
 |---|---|---|
@@ -600,7 +636,7 @@ Every way of choosing a model (the library, the sheet, Settings, onboarding, lau
 (cancellable) and then used, and a choice made while a dictation is recording or transcribing is
 loaded once it ends.
 
-`--selftest <wav> --model large-v3-turbo` runs any catalogue model through the same engine as
+`--selftest <wav> --model large-v3-turbo` runs any catalogue model through the same server as
 dictation (downloading it first if needed).
 
 ## Model download links
@@ -694,7 +730,8 @@ Run as `…/Contents/MacOS/<executable> <flags>` (`Fairspoken` or `Fairspoken Se
 | client | `--screenshots <dir> --stage3` | Renders the pill, the menu-bar menu and the ⌘K palette alone, for quick review |
 | client | `--demo --pill-demo-paste [dir]` | Debug builds: with another app in front, a recording with no microphone aimed at it; rests on the style chip, picks Notes, lets a hover menu close, pins one with a click, then pastes a sample transcript, logging focus after each step (the real pointer with Accessibility, a stand-in without) |
 | client | `--screenshots <dir> --speed-test` | Captures Home's time saved (typical and measured pace) and every step of the test instead: typing, speaking, a kept result and a rough one (sample runs; nothing records) |
-| client | `--selftest <wav> [--model id] [--host URL --token T]` | Headless end-to-end check of the engine, the streaming client and the SSE feed, with no microphone or TCC |
+| client | `--selftest <wav> [--model id] [--host URL --token T]` | Headless end-to-end check, with no microphone or TCC: starts the app's own server privately with its settings in a temporary folder, streams the file to it as a dictation does and checks that live text arrived, then sends the whole file again. With `--host`, the same against that host, with its `/v1/events` |
+| client | `--dictate-file <wav> [--paste]` | Debug builds: one real dictation through the dictation controller and the pill, with the file played as the microphone in real time and no microphone permission needed. Prints the live text that the pill shows and the text at the end, then quits. Without `--paste` the text is printed rather than pasted or copied |
 | client | `--ax-probe [seconds]` | After the delay, says whether the edit watcher can read the focused field of the app in front (lengths and offsets only, never the text), before and after asking a Chromium-based app for its accessibility tree. Needs Accessibility |
 | client | `--show-dashboard` | Opens the dashboard at launch |
 | server | `--headless` | Serve with no UI (see Run modes) |
@@ -761,7 +798,8 @@ Config/                          Base/Debug/Release (client), Server*.xcconfig, 
 Fairspoken/                      Bark
   Sources/App/                   main, AppDelegate, AppModel (composition root), windows, status item, screenshots, self-test
   Sources/Audio/                 AVAudioEngine capture → 16 kHz mono Float32, device selection, level meter
-  Sources/Engine/                ModelLibrary, local/remote sessions, HostStatus (network device reachability)
+  Sources/Engine/                ThisMacServer (the server inside the app), ModelLibrary (downloads and the model in use),
+                                 the stream session and live text reader, HostStatus and HostFinder (hosts on the network)
   Sources/Dictation/             DictationController state machine, PendingDictations (kept audio, retries)
   Sources/System/                Permissions, TextInserter (⌘V + clipboard restore, rich paste, copy-only with no text field),
                                  DestinationReader (app, field and website for the style), EditWatcher + FieldReader
@@ -774,16 +812,17 @@ FairspokenServer/                Bark Server
   Sources/Model/                 ServerController (host lifecycle, live state, demo, config), network addresses
   Sources/UI/                    window, Activity + constellation (HostGraphView, FlowAnimator), Clients, Models, Connect, Configuration
 Packages/
-  FairspokenCore/                platform-neutral core + tests: frame codec, URL policy, protocol types, SSE parser,
+  FairspokenCore/                platform-neutral core + tests: frame codec, URL policy, protocol types and the request
+                                 that a dictation sends, server routing, SSE parser,
                                  host events/stats/live-state reducer, polling differ, simulator, settings/history models,
                                  edit diff and learned dictionary, and the post-processing context
   BarkCore/                      the Swift face of crates/bark-core (styles, cleanup, the pipeline, note edits);
                                  its XCFramework and generated bindings come from scripts/build-bark-core.sh
-  FairspokenSpeech/              FairspokenSpeech: the only FluidAudio code (pinned 0.17.5): model registry, the client's engine,
-                                 the server's worker pool (shared weights, one decoder per worker), and Silero VAD (SileroVAD);
-                                 FairspokenWhisper (client only): the only WhisperKit code (pinned 1.1.1), the
-                                 Whisper model store, `SpeechModels` and the client's `LocalSpeechRouter`;
-                                 FairspokenSpeechHost: `FluidAudioBackend`, the host's speech engine, for both apps
+  FairspokenSpeech/              FairspokenSpeech: the only FluidAudio code (pinned 0.17.5): model registry, the worker pool
+                                 (shared weights, one decoder per worker), and Silero VAD (SileroVAD);
+                                 FairspokenWhisper (Bark only): the only WhisperKit code (pinned 1.1.1), the Whisper model
+                                 store, `SpeechModels`, `WhisperHostBackend` and `ThisMacSpeech` (Bark's server engines);
+                                 FairspokenSpeechHost: `FluidAudioBackend`, the host's Parakeet engine, for both apps
   FairspokenHost/                the server runtime + tests: HTTP/1.1 on Network.framework, routing and auth, queue,
                                  workers, metrics, SSE fan-out, config file, request options and the text pipeline,
                                  live text, `EmbeddedHost` for an app's own host; `fairspoken-host-dev` (stub engine)
@@ -806,15 +845,14 @@ Keychain, and the JSON keeps empty strings. Keys the app doesn't model are prese
 
 A dictation is never lost to a failed transcription. Its audio is written to
 `Pending Dictations/<id>.wav` (16 kHz mono PCM16, mode 0600, excluded from backups) as it is captured.
-If the host fails (unreachable, an error, a timeout, a stream cut mid-way), the whole recording is sent
-again with `POST /v1/transcriptions` (after 1 s, then 3 s), then transcribed on this Mac if the chosen
-model is installed (chosen through the same rule as any model switch, so it never replaces the one a
-dictation is using). A local dictation whose model fails to load is kept the same way. If every attempt
-fails, the audio stays: Home lists it first, under "Not transcribed yet", with Retry, Export Audio and
+If the chosen server fails (unreachable, an error, a timeout, a stream cut mid-way), the whole recording
+is sent to it again with `POST /v1/transcriptions` (after 1 s, then 3 s). When the chosen server is a
+host on the network, the recording then goes to this Mac's own server. If every attempt fails, the
+audio stays: Home lists it first, under "Not transcribed yet", with Retry, Export Audio and
 Move to Trash, the menu bar counts it, and the app retries it at launch, when the host answers again,
 and then at growing intervals (30 s up to every 30 min), for as long as it takes. The pill says what it
-is doing ("Retrying the host (1 of 2)", "Transcribing on this Mac", "Couldn't transcribe — saved to
-retry", "Recovered a dictation"). A transcript that arrives later goes to Recent (and the clipboard, for
+is doing ("Trying again (1 of 2)", "Retrying the host (1 of 2)", "Transcribing on this Mac",
+"Couldn't transcribe — saved to retry", "Recovered a dictation"). A transcript that arrives later goes to Recent (and the clipboard, for
 Retry), never into whatever app is in front by then; one that needed a retry is copied, not pasted, if
 the user has switched apps.
 

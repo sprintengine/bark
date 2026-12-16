@@ -58,10 +58,9 @@ public enum LiveTranscript {
     }
 }
 
-/// How often text that is still being spoken is decoded again. The client's
-/// `LiveTranscriptionSession` and the host's live text (`GET /v1/transcriptions/live`) both
-/// follow it, so the Neural Engine is never busy with live text for more than about a fifth of
-/// its time.
+/// How often text that is still being spoken is decoded again for the host's live text
+/// (`GET /v1/transcriptions/live`), so that the Neural Engine is never busy with live text for
+/// more than about a fifth of its time.
 public struct LiveDecodeTiming: Sendable, Equatable {
     /// Time between decodes. It is stretched to `dutyFactor` times the last decode when the
     /// engine is slower, so the Neural Engine is never busy more than 1/dutyFactor of the time.

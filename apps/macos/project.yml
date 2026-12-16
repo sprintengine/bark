@@ -69,7 +69,7 @@ targets:
       - package: FairspokenCore
       - package: FairspokenSpeech
         product: FairspokenSpeech
-      # Whisper through WhisperKit: the client only (the server runs Parakeet).
+      # Whisper through WhisperKit, which the app's own server routes Whisper models to.
       - package: FairspokenSpeech
         product: FairspokenWhisper
       # The transcription host that the app runs inside itself, and its speech engine.

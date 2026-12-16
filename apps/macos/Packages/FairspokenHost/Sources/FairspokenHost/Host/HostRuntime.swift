@@ -8,7 +8,6 @@ import Synchronization
 /// worker serves its assigned model (the host's choice, never the client's), models are
 /// preloaded while idle, and every `job_queued` gets exactly one terminal event.
 public final class HostRuntime: Sendable {
-    public static let backendID = "parakeet"
     static let streamAborted = "Stream upload aborted"
     static let workerIdlePoll: Duration = .milliseconds(250)
 
@@ -375,10 +374,10 @@ public final class HostRuntime: Sendable {
     }
 
     /// Queues a job (publishing `job_queued`); a full queue publishes `job_failed` with no worker.
-    func enqueue(_ audio: JobAudio, language: String, source: String, client: String?, audioSeconds: Double) -> Result<JobResult, RuntimeError> {
+    func enqueue(_ audio: JobAudio, speech: SpeechHints, source: String, client: String?, audioSeconds: Double) -> Result<JobResult, RuntimeError> {
         let id = nextJobID.add(1, ordering: .relaxed).oldValue
         let result = JobResult()
-        let job = TranscriptionJob(id: id, audio: audio, language: language, source: source, client: client, acceptedAt: .now, result: result)
+        let job = TranscriptionJob(id: id, audio: audio, speech: speech, source: source, client: client, acceptedAt: .now, result: result)
         metrics.enqueueJob(QueuedJobInfo(id: id, model: liveSettings.modelSummary, source: source, client: client,
                                          audioSeconds: audioSeconds, enqueuedAt: .now))
         switch queue.tryEnqueue(job) {
@@ -467,9 +466,9 @@ public final class HostRuntime: Sendable {
                 let analyzer = voiceActivityAnalyzer(job: job.id)
                 analyzer?.append(samples)
                 logFailure(analyzer, job: job.id)
-                result = .success(try await decodeFinal(samples, at: 0, activity: analyzer?.result, job: job.id, worker: index, language: job.language) ?? "")
+                result = .success(try await decodeFinal(samples, at: 0, activity: analyzer?.result, job: job.id, worker: index, speech: job.speech) ?? "")
             case .stream(let feed):
-                let streamed = try await transcribeStream(feed, job: job.id, worker: index, language: job.language)
+                let streamed = try await transcribeStream(feed, job: job.id, worker: index, speech: job.speech)
                 duration = streamed.duration
                 // Report the wait after the client stopped sending, not the time spent listening.
                 started = streamed.uploadFinishedAt
@@ -486,9 +485,9 @@ public final class HostRuntime: Sendable {
             metrics.abandonJob(worker: index)
             job.result.fulfil(.failure(.workerFailed(Self.streamAborted)))
         case .success(let text):
-            metrics.completeJob(worker: index, durationSeconds: duration, backend: Self.backendID, model: model, source: job.source,
+            metrics.completeJob(worker: index, durationSeconds: duration, backend: backend.backendName(for: model), model: model, source: job.source,
                                 client: job.client, queueWait: queueWait, processing: processing)
-            job.result.fulfil(.success(TranscriptionOutcome(rawText: text, backend: Self.backendID, model: model, durationSeconds: duration,
+            job.result.fulfil(.success(TranscriptionOutcome(rawText: text, backend: backend.backendName(for: model), model: model, durationSeconds: duration,
                                                             queueWait: queueWait, startedAt: jobStarted, rawReadyAt: rawReadyAt)))
         case .failure(let error):
             let message = error.localizedDescription
@@ -502,8 +501,8 @@ public final class HostRuntime: Sendable {
     }
 
     /// Every decode goes through here, so none is too short for the engine (`DecodePadding`).
-    private func decode(_ samples16k: [Float], worker: Int, language: String) async throws -> String {
-        try await backend.transcribe(worker: worker, samples16k: DecodePadding.padded(samples16k), language: language)
+    private func decode(_ samples16k: [Float], worker: Int, speech: SpeechHints) async throws -> String {
+        try await backend.transcribe(worker: worker, samples16k: DecodePadding.padded(samples16k), hints: speech)
     }
 
     private struct StreamedTranscript {
@@ -514,9 +513,9 @@ public final class HostRuntime: Sendable {
 
     /// Decodes `samples16k`, all of it or the range given, and drops text that noise decoded to
     /// (`PhantomChunk`): nil when there is nothing to keep.
-    private func decodeKept(_ samples16k: ArraySlice<Float>, worker: Int, language: String) async throws -> String? {
+    private func decodeKept(_ samples16k: ArraySlice<Float>, worker: Int, speech: SpeechHints) async throws -> String? {
         guard !samples16k.isEmpty else { return nil }
-        let text = try await decode(Array(samples16k), worker: worker, language: language)
+        let text = try await decode(Array(samples16k), worker: worker, speech: speech)
         return PhantomChunk.isPhantom(text, audio: samples16k) ? nil : text
     }
 
@@ -538,15 +537,15 @@ public final class HostRuntime: Sendable {
     /// part still undecided then means the model heard no speech anywhere in the job while the
     /// energy thresholds hear sound: it is decoded whole, since losing a whisper is worse than
     /// decoding some noise, and the disagreement is logged.
-    private func decodeFinal(_ samples16k: [Float], at start: Int, activity: VoiceActivity?, job: UInt64, worker: Int, language: String) async throws -> String? {
+    private func decodeFinal(_ samples16k: [Float], at start: Int, activity: VoiceActivity?, job: UInt64, worker: Int, speech: SpeechHints) async throws -> String? {
         switch decision(samples16k, at: start, activity: activity) {
         case .decode(let range):
-            return try await decodeKept(slice(samples16k, at: start, range), worker: worker, language: language)
+            return try await decodeKept(slice(samples16k, at: start, range), worker: worker, speech: speech)
         case .skip:
             return nil
         case .undecided:
             logUndecided(samples16k.count, job: job)
-            return try await decodeKept(samples16k[...], worker: worker, language: language)
+            return try await decodeKept(samples16k[...], worker: worker, speech: speech)
         }
     }
 
@@ -568,9 +567,9 @@ public final class HostRuntime: Sendable {
     /// without any is skipped. A segment with sound in it from before the model has heard any
     /// speech waits until the end: it is dropped if the model hears speech later in the stream,
     /// and decoded if it never does.
-    private func transcribeStream(_ feed: StreamFeed, job: UInt64, worker: Int, language requested: String) async throws -> StreamedTranscript {
+    private func transcribeStream(_ feed: StreamFeed, job: UInt64, worker: Int, speech requested: SpeechHints) async throws -> StreamedTranscript {
         let segmenter = StreamSegmenter()
-        var language = requested
+        var speech = requested
         var live: LiveStream?
         // The live text's pace: when the tail may be decoded again, how far it was decoded, and
         // whether that decode ended in silence (more silence then cannot change the text).
@@ -623,7 +622,7 @@ public final class HostRuntime: Sendable {
             if pending.count >= minimum {
                 do {
                     let tail = Resampler.to16k(pending[...], sampleRate: rate)
-                    tentative = try await decodeKept(tail[...], worker: worker, language: language) ?? ""
+                    tentative = try await decodeKept(tail[...], worker: worker, speech: speech) ?? ""
                 } catch {
                     // Live text is a preview: a failed decode keeps what is shown.
                     if afterCut { tentative = "" }
@@ -640,8 +639,8 @@ public final class HostRuntime: Sendable {
             switch input {
             case .abort:
                 throw StreamAborted()
-            case .options(let requestedLanguage, let stream):
-                language = requestedLanguage
+            case .options(let requested, let stream):
+                speech = requested
                 live = stream
             case .frame(let samples, let sampleRate):
                 rate = sampleRate
@@ -660,7 +659,7 @@ public final class HostRuntime: Sendable {
                     pending.removeFirst(cut)
                     consumed += cut
                     switch decision(segment, at: start, activity: activity) {
-                    case .decode(let range): keep(try await decodeKept(slice(segment, at: start, range), worker: worker, language: language))
+                    case .decode(let range): keep(try await decodeKept(slice(segment, at: start, range), worker: worker, speech: speech))
                     case .skip: break
                     case .undecided: undecided.append((segment, texts.count))
                     }
@@ -679,7 +678,7 @@ public final class HostRuntime: Sendable {
             var inserted = 0
             for part in undecided {
                 logUndecided(part.samples.count, job: job)
-                let text = (try await decodeKept(part.samples[...], worker: worker, language: language) ?? "").trimmingCharacters(in: .whitespaces)
+                let text = (try await decodeKept(part.samples[...], worker: worker, speech: speech) ?? "").trimmingCharacters(in: .whitespaces)
                 if !text.isEmpty {
                     texts.insert(text, at: part.place + inserted)
                     inserted += 1
@@ -688,7 +687,7 @@ public final class HostRuntime: Sendable {
         }
         if !pending.isEmpty {
             keep(try await decodeFinal(Resampler.to16k(pending[...], sampleRate: rate), at: position16k(consumed),
-                                       activity: activity, job: job, worker: worker, language: language))
+                                       activity: activity, job: job, worker: worker, speech: speech))
         }
         return StreamedTranscript(text: texts.joined(separator: " "), duration: Double(total) / Double(max(1, rate)), uploadFinishedAt: finishedAt)
     }

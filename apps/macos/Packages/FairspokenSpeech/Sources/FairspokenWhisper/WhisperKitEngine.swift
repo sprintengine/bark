@@ -3,9 +3,10 @@ import FairspokenSpeech
 import Foundation
 import WhisperKit
 
-/// One loaded Whisper model for the dictation client, through WhisperKit: the audio encoder and
-/// text decoder on the Neural Engine, the mel spectrogram on the GPU (WhisperKit's defaults).
-public actor WhisperKitEngine: LocalSpeechEngine {
+/// One loaded Whisper model, through WhisperKit: the audio encoder and text decoder on the
+/// Neural Engine, the mel spectrogram on the GPU (WhisperKit's defaults). The Mac app's own
+/// host runs it through `WhisperHostBackend`; being an actor, it decodes one recording at a time.
+public actor WhisperKitEngine {
     private var kit: WhisperKit?
     public private(set) var loadedModelID: String?
 
@@ -42,17 +43,16 @@ public actor WhisperKitEngine: LocalSpeechEngine {
         loadedModelID = nil
     }
 
-    public func transcribe(_ samples16k: [Float], options: TranscriptionRequestOptions) async throws -> TranscriptionOutput {
+    /// Transcribes 16 kHz mono samples in `language` ("auto" detects it; `.en` models are
+    /// always English), primed with `hints`.
+    public func transcribe(_ samples16k: [Float], language: String, hints: [String]) async throws -> String {
         guard let kit, let id = loadedModelID else { throw SpeechEngineError.notLoaded }
         let english = SpeechModelCatalog.model(id: id)?.englishOnly ?? false
-        let started = ContinuousClock.now
-        let prompt = Self.promptTokens(options.vocabularyHints, tokenizer: kit.tokenizer)
-        let decode = Self.options(language: english ? "en" : options.language, samples: samples16k.count, prompt: prompt)
+        let prompt = Self.promptTokens(hints, tokenizer: kit.tokenizer)
+        let decode = Self.options(language: english ? "en" : language, samples: samples16k.count, prompt: prompt)
         let results = try await kit.transcribe(audioArray: samples16k, decodeOptions: decode)
-        let text = results.map(\.text).joined(separator: " ")
+        return results.map(\.text).joined(separator: " ")
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        let ms = Int((ContinuousClock.now - started) / .milliseconds(1))
-        return TranscriptionOutput(text: text, modelMs: ms, model: id, backend: "whisperkit", placement: .neuralEngine)
     }
 
     /// Greedy decoding without timestamps (dictation wants text, not subtitles), with Whisper's

@@ -12,11 +12,15 @@ public final class FluidAudioBackend: HostSpeechBackend {
 
     let pool = ParakeetWorkerPool()
 
-    public init() {}
+    /// `models` are the Parakeet ids that this host offers: Bark Server's by default. The Mac
+    /// app's own host offers every Parakeet model that the app lists.
+    public init(models: [String] = FluidAudioBackend.servedModels) {
+        catalog = SpeechModelCatalog.all
+            .filter { models.contains($0.id) && ParakeetModels.isSupported($0.id) }
+            .map { HostModelDescriptor(id: $0.id, name: $0.name, publisher: $0.publisher, approxBytes: $0.approxBytes) }
+    }
 
-    public let catalog: [HostModelDescriptor] = SpeechModelCatalog.all
-        .filter { FluidAudioBackend.servedModels.contains($0.id) }
-        .map { HostModelDescriptor(id: $0.id, name: $0.name, publisher: $0.publisher, approxBytes: $0.approxBytes) }
+    public let catalog: [HostModelDescriptor]
 
     public func isInstalled(_ model: String) -> Bool { ParakeetModels.isInstalled(model) }
     public func installedBytes(_ model: String) -> Int64? { ParakeetModels.installedBytes(model) }

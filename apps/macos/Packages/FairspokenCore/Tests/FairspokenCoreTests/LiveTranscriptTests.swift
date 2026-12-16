@@ -86,130 +86,23 @@ struct LiveTranscriptTests {
         #expect(cut.map { (8 * 16_000 + $0) >= pause && (8 * 16_000 + $0) < pause + 800 } == true)
     }
 
-    // MARK: Session
+    // MARK: Live text from the server
 
-    @Test func sessionShowsGrowingTextAndFinishesWithTheWholeRecording() async throws {
-        let engine = CountingEngine()
-        let seen = Mutex<[String]>([])
-        let session = LiveTranscriptionSession(engine: engine, options: .init(), timing: fastTiming) { text in
-            seen.withLock { $0.append(text) }
-        }
-        for _ in 0..<10 {
-            session.append(tone(seconds: 0.3))
-            try await Task.sleep(for: .milliseconds(30))
-        }
-        try await waitUntil { seen.withLock { $0.last } == "w3000" }
-        engine.finalPass()
-        let output = try await session.finish(allSamples: tone(seconds: 3))
-        #expect(output.text == "final 48000")
-        let texts = seen.withLock { $0 }
-        #expect(texts.count >= 2)
-        #expect(texts == texts.sorted { Int($0.dropFirst())! < Int($1.dropFirst())! })
-        #expect(session.statistics.decodes >= 2)
-        #expect(session.statistics.firstTextMs != nil)
+    @Test func partialsShowTheCommittedTextThenTheTentativeText() throws {
+        let partial = try #require(LiveTextEvent(SSEEvent(type: "partial", data: #"{"revision":3,"committed":"mild shortness.","tentative":"of breath"}"#)))
+        #expect(partial == .partial(revision: 3, committed: "mild shortness.", tentative: "of breath"))
+        #expect(partial.text == "mild shortness of breath")
+        #expect(LiveTextEvent(SSEEvent(type: "partial", data: #"{"revision":1,"committed":"","tentative":"Hello"}"#))?.text == "Hello")
+        #expect(LiveTextEvent(SSEEvent(type: "final", data: #"{"text":"Hello."}"#)) == .final)
+        #expect(LiveTextEvent(SSEEvent(type: "error", data: #"{"status":404,"error":"No stream with this id"}"#))
+                == .error(status: 404, message: "No stream with this id"))
+        #expect(LiveTextEvent(SSEEvent(type: "something-new", data: "{}")) == nil)
+        #expect(LiveTextEvent(SSEEvent(type: "partial", data: "not json")) == nil)
+        #expect(LiveTextEvent.final.text == nil)
     }
 
-    @Test func longSpeechIsCutIntoSegmentsDecodedOnce() async throws {
-        let engine = CountingEngine()
-        let seen = Mutex<String>("")
-        let session = LiveTranscriptionSession(engine: engine, options: .init(), timing: fastTiming) { text in
-            seen.withLock { $0 = text }
-        }
-        session.append(tone(seconds: 13))
-        try await waitUntil { seen.withLock { $0.contains(" ") } }
-        let text = seen.withLock { $0 }
-        let parts = text.split(separator: " ")
-        #expect(parts.count == 2)
-        #expect(parts.map { Int($0.dropFirst())! }.reduce(0, +) == 13_000)
-        #expect(session.statistics.segments == 1)
-        session.cancel()
-    }
-
-    @Test func silenceAfterTheLastDecodeIsSkipped() async throws {
-        let engine = CountingEngine()
-        let seen = Mutex<[String]>([])
-        let session = LiveTranscriptionSession(engine: engine, options: .init(), timing: fastTiming) { text in
-            seen.withLock { $0.append(text) }
-        }
-        session.append(tone(seconds: 1) + [Float](repeating: 0, count: 8000))
-        try await waitUntil { !seen.withLock { $0 }.isEmpty }
-        let decodes = session.statistics.decodes
-        for _ in 0..<5 {
-            session.append([Float](repeating: 0, count: 8000))
-            try await Task.sleep(for: .milliseconds(40))
-        }
-        #expect(session.statistics.decodes == decodes)
-        #expect(session.statistics.skippedQuiet > 0)
-        session.cancel()
-    }
-
-    @Test func nothingIsShownAfterCancel() async throws {
-        let engine = CountingEngine()
-        let seen = Mutex<Int>(0)
-        let session = LiveTranscriptionSession(engine: engine, options: .init(), timing: fastTiming) { _ in
-            seen.withLock { $0 += 1 }
-        }
-        session.cancel()
-        session.append(tone(seconds: 2))
-        try await Task.sleep(for: .milliseconds(150))
-        #expect(seen.withLock { $0 } == 0)
-        #expect(session.statistics.decodes == 0)
-    }
-
-    @Test func anEngineThatIsNotReadyShowsNothingButStillFinishes() async throws {
-        let engine = CountingEngine(failLive: true)
-        let seen = Mutex<Int>(0)
-        let session = LiveTranscriptionSession(engine: engine, options: .init(), timing: fastTiming) { _ in
-            seen.withLock { $0 += 1 }
-        }
-        session.append(tone(seconds: 2))
-        try await Task.sleep(for: .milliseconds(150))
-        #expect(seen.withLock { $0 } == 0)
-        engine.finalPass()
-        let output = try await session.finish(allSamples: tone(seconds: 2))
-        #expect(output.text == "final 32000")
-    }
-
-    // MARK: Helpers
-
-    private var fastTiming: LiveTranscriptionSession.Timing {
-        var t = LiveTranscriptionSession.Timing()
-        t.interval = .milliseconds(10)
-        return t
-    }
-
-    private func waitUntil(_ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !condition() {
-            if ContinuousClock.now > deadline { Issue.record("timed out"); return }
-            try await Task.sleep(for: .milliseconds(5))
-        }
-    }
 }
 
 private func tone(seconds: Double) -> [Float] {
     (0..<Int(seconds * 16_000)).map { Float(sin(Double($0) / 8)) * 0.2 }
 }
-
-/// Answers "w<ms of audio>" for live decodes and "final <samples>" once the test has called
-/// `finalPass()`, so tests can see exactly which audio each decode covered.
-private final class CountingEngine: SpeechEngine, @unchecked Sendable {
-    private enum Mode { case live, failingLive, final }
-    private let mode: Mutex<Mode>
-
-    init(failLive: Bool = false) { mode = Mutex(failLive ? .failingLive : .live) }
-
-    func finalPass() { mode.withLock { $0 = .final } }
-
-    func transcribe(_ samples16k: [Float], options: TranscriptionRequestOptions) async throws -> TranscriptionOutput {
-        let text: String
-        switch mode.withLock({ $0 }) {
-        case .failingLive: throw SpeechTestError.notReady
-        case .live: text = "w\(samples16k.count / 16)"
-        case .final: text = "final \(samples16k.count)"
-        }
-        return TranscriptionOutput(text: text, modelMs: 1, model: "stub", placement: .cpu)
-    }
-}
-
-private enum SpeechTestError: Error { case notReady }

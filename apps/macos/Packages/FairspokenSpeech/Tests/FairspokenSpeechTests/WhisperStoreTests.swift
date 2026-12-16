@@ -1,5 +1,6 @@
 import FairspokenCore
 import Foundation
+import FairspokenHost
 import Testing
 @testable import FairspokenWhisper
 
@@ -68,16 +69,17 @@ struct WhisperStoreTests {
         try await withStore { _ in
             try await WhisperModels.download(id) { _ in }
             #expect(WhisperModels.isInstalled(id))
-            let engine = LocalSpeechRouter()
-            try await engine.load(id) { _ in }
-            #expect(await engine.loadedModelID == id)
+            // As this Mac's own host runs it: a worker loads the model, then decodes.
+            let backend = WhisperHostBackend()
+            try await backend.prepare(worker: 0, model: id, accelerated: true)
             if let wav = Self.environment["FAIRSPOKEN_REAL_WHISPER_WAV"] {
                 let samples = try Self.read16kMonoWAV(URL(fileURLWithPath: wav))
-                let out = try await engine.transcribe(samples, options: .init(language: "en"))
-                print("\(id): \(out.text) (\(out.modelMs) ms)")
-                #expect(!out.text.isEmpty)
+                let started = ContinuousClock.now
+                let text = try await backend.transcribe(worker: 0, samples16k: samples, hints: SpeechHints(language: "en"))
+                print("\(id): \(text) (\(started.duration(to: .now)))")
+                #expect(!text.isEmpty)
             }
-            await engine.unload()
+            await backend.release(worker: 0)
             try WhisperModels.delete(id)
             #expect(!WhisperModels.isInstalled(id))
         }

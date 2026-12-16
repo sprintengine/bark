@@ -117,40 +117,41 @@ struct RemoteURLPolicyTests {
     }
 }
 
-@Suite("Remote protocol headers")
+@Suite("Remote protocol")
 struct RemoteProtocolTests {
-    @Test func transcriptionHeadersCarryAuthAndHints() {
-        let h = RemoteProtocol.transcriptionHeaders(.init(token: "  secret  ", model: "parakeet-tdt-0.6b-v3", language: "en",
-                                                           vocabularyHints: ["Amoxicillin", "Dr O'Keeffe", "a/b"]))
-        #expect(h["Authorization"] == "Bearer secret")
-        #expect(h["x-fairspoken-backend"] == "parakeet")
-        #expect(h["x-fairspoken-client"] == "fairspoken-macos")
-        #expect(h["x-fairspoken-model"] == "parakeet-tdt-0.6b-v3")
-        #expect(h["x-fairspoken-language"] == "en")
-        #expect(h["x-fairspoken-vocabulary-hints"] == "%5B%22Amoxicillin%22%2C%22Dr%20O%27Keeffe%22%2C%22a%2Fb%22%5D")
+    @Test func onlyATokenGoesInTheHeaders() {
+        #expect(RemoteProtocol.authHeaders(token: "  secret  ") == ["Authorization": "Bearer secret"])
+        #expect(RemoteProtocol.authHeaders(token: " ").isEmpty)
     }
 
-    @Test func omitsEmptyTokenAndHints() {
-        let h = RemoteProtocol.transcriptionHeaders(.init(token: " ", model: "m", language: "en", vocabularyHints: []))
-        #expect(h["Authorization"] == nil)
-        #expect(h["x-fairspoken-vocabulary-hints"] == nil)
-    }
-
-    @Test func percentEncodesUTF8BytesUpperCase() {
-        #expect(RemoteProtocol.percentEncode("Ó-é_~.") == "%C3%93-%C3%A9_~.")
-    }
-
-    @Test func decodesTheResponseShape() throws {
-        let json = #"{"text":"Hello there.","durationSeconds":1.5,"backend":"parakeet","model":"parakeet-tdt-0.6b-v3","serverVersion":"0.9.0"}"#
-        let r = try JSONDecoder().decode(RemoteTranscriptionResponse.self, from: Data(json.utf8))
-        #expect(r == RemoteTranscriptionResponse(text: "Hello there.", durationSeconds: 1.5, backend: "parakeet",
-                                                 model: "parakeet-tdt-0.6b-v3", serverVersion: "0.9.0"))
+    @Test func decodesTheAnswer() throws {
+        let json = #"""
+        {"text":"So I think we should go with the second option.","rawText":"um so i think we should uh go with the second option",
+         "cleanedText":"So I think we should go with the second option.","polishedText":null,"html":null,
+         "edits":[{"kind":"filler","removed":"um","inserted":""},{"kind":"somethingNew","removed":"x","inserted":"y"}],
+         "steps":["transcribe","cleanup"],"timings":{"queueMs":0,"transcribeMs":131,"cleanupMs":1,"polishMs":0,"totalMs":133},
+         "durationSeconds":3.2,"backend":"whisper","model":"large-v3-turbo","serverVersion":"0.4.0"}
+        """#
+        let output = try RemoteTranscriptionError.interpret(status: 200, body: Data(json.utf8), elapsedMs: 140, placement: .remoteHost)
+        #expect(output.text == "So I think we should go with the second option.")
+        #expect(output.answer.rawText == "um so i think we should uh go with the second option")
+        // An edit of a kind this client doesn't know is kept as formatting, as bark-core reads it.
+        #expect(output.answer.edits == [CleanupEdit(kind: .filler, removed: "um", inserted: ""),
+                                        CleanupEdit(kind: .formatting, removed: "x", inserted: "y")])
+        #expect(output.answer.timings == HostAnswer.Timings(transcribeMs: 131, cleanupMs: 1, totalMs: 133))
+        #expect(output.backend == "whisper" && output.model == "large-v3-turbo" && output.placement == .remoteHost && output.roundTripMs == 140)
+        #expect(throws: RemoteTranscriptionError.noSpeech) {
+            try RemoteTranscriptionError.interpret(status: 200, body: Data(#"{"text":"","model":"m"}"#.utf8), elapsedMs: 1, placement: .neuralEngine)
+        }
+        #expect(throws: RemoteTranscriptionError.self) {
+            try RemoteTranscriptionError.interpret(status: 413, body: Data(#"{"error":"too long"}"#.utf8), elapsedMs: 1, placement: .neuralEngine)
+        }
     }
 
     @Test func errorsSurfaceTheServerMessage() {
         #expect(RemoteProtocol.errorMessage(statusCode: 429, body: Data(#"{"error":"queue full"}"#.utf8))
-                == "Remote transcription host returned an error (429 Too Many Requests): queue full")
+                == "The transcription server returned an error (429 Too Many Requests): queue full")
         #expect(RemoteProtocol.errorMessage(statusCode: 500, body: Data("oops".utf8))
-                == "Remote transcription host returned an error: 500 Internal Server Error")
+                == "The transcription server returned an error: 500 Internal Server Error")
     }
 }

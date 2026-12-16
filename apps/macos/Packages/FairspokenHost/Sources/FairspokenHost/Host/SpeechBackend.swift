@@ -38,6 +38,11 @@ public protocol HostSpeechBackend: Sendable {
     func release(worker: Int) async
     /// Transcribes 16 kHz mono samples on `worker`'s loaded model.
     func transcribe(worker: Int, samples16k: [Float], language: String) async throws -> String
+    /// The same with the words that the speech model is primed with, for an engine that takes
+    /// them. The default ignores them.
+    func transcribe(worker: Int, samples16k: [Float], hints: SpeechHints) async throws -> String
+    /// The engine that runs `model`, as the answer's `backend` reports it: `parakeet` or `whisper`.
+    func backendName(for model: String) -> String
     /// Downloads (and validates) a model, reporting progress 0–100.
     func download(_ model: String, progress: @escaping @Sendable (ModelDownloadStage, Int) -> Void) async throws
     func delete(_ model: String) throws
@@ -48,6 +53,24 @@ public protocol HostSpeechBackend: Sendable {
 
 extension HostSpeechBackend {
     public var voiceActivity: (any VoiceActivityModel)? { nil }
+
+    public func transcribe(worker: Int, samples16k: [Float], hints: SpeechHints) async throws -> String {
+        try await transcribe(worker: worker, samples16k: samples16k, language: hints.language)
+    }
+
+    public func backendName(for model: String) -> String { "parakeet" }
+}
+
+/// What the speech model is asked to hear: the language (a BCP 47 tag, or `auto`) and the
+/// words that it is primed with (`vocabularyHints`). Engines that take no hints ignore them.
+public struct SpeechHints: Sendable, Equatable {
+    public var language: String
+    public var vocabulary: [String]
+
+    public init(language: String = "auto", vocabulary: [String] = []) {
+        self.language = language
+        self.vocabulary = vocabulary
+    }
 }
 
 public enum HostBackendError: Error, LocalizedError, Sendable {
@@ -87,13 +110,20 @@ public final class StubSpeechBackend: HostSpeechBackend, @unchecked Sendable {
     public var voiceActivityModel: (any VoiceActivityModel)?
     public var voiceActivity: (any VoiceActivityModel)? { lock.withLock { voiceActivityModel } }
 
+    /// The engine name that answers report (`backendName(for:)`).
+    public let name: String
+    /// The hints of the last transcription.
+    public var lastHints: SpeechHints? { lock.withLock { hints } }
+    private var hints: SpeechHints?
+
     public init(installed: Set<String> = ["parakeet-tdt-0.6b-v3", "parakeet-ultra"],
                 transcribeDelay: Duration = .milliseconds(20), prepareDelay: Duration = .zero,
-                downloadStepDelay: Duration = .milliseconds(5)) {
-        catalog = [
+                downloadStepDelay: Duration = .milliseconds(5), catalog: [HostModelDescriptor]? = nil, name: String = "parakeet") {
+        self.catalog = catalog ?? [
             HostModelDescriptor(id: "parakeet-tdt-0.6b-v3", name: "Parakeet TDT 0.6B v3", publisher: "NVIDIA", approxBytes: 470_000_000),
             HostModelDescriptor(id: "parakeet-ultra", name: "Parakeet Ultra", publisher: "Moondream", approxBytes: 613_000_000),
         ]
+        self.name = name
         self.installed = installed
         self.transcribeDelay = transcribeDelay
         self.prepareDelay = prepareDelay
@@ -114,6 +144,16 @@ public final class StubSpeechBackend: HostSpeechBackend, @unchecked Sendable {
     }
 
     public func release(worker: Int) async { _ = lock.withLock { loaded.removeValue(forKey: worker) } }
+
+    /// The model that `worker` holds, if any.
+    public func loadedModel(worker: Int) -> String? { lock.withLock { loaded[worker] } }
+
+    public func backendName(for model: String) -> String { name }
+
+    public func transcribe(worker: Int, samples16k: [Float], hints: SpeechHints) async throws -> String {
+        lock.withLock { self.hints = hints }
+        return try await transcribe(worker: worker, samples16k: samples16k, language: hints.language)
+    }
 
     public func transcribe(worker: Int, samples16k: [Float], language: String) async throws -> String {
         let model = lock.withLock { loaded[worker] }

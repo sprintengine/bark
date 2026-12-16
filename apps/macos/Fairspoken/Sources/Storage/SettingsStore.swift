@@ -31,7 +31,7 @@ final class SettingsStore {
     @ObservationIgnored private let persists: Bool
     private static let log = Logger(subsystem: AppInfo.bundleID, category: "settings")
 
-    init(directory: URL = AppInfo.supportDirectory, persists: Bool = !AppInfo.isDemo) {
+    init(directory: URL = AppInfo.supportDirectory, persists: Bool = !AppInfo.isDemo && !AppInfo.isFileDictation) {
         url = directory.appendingPathComponent("settings.json")
         self.persists = persists
         var loaded = AppSettings()

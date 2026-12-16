@@ -51,7 +51,7 @@ public final class HostRouter: Sendable {
         switch (method, path) {
         case ("GET", "/v1/health"):
             await request.respondJSON(200, .object([
-                ("ok", .bool(true)), ("mode", .string("standalone-host")), ("backend", .string(HostRuntime.backendID)),
+                ("ok", .bool(true)), ("mode", .string("standalone-host")), ("backend", .string(runtime.backend.backendName(for: runtime.liveSettings.workerModels.first ?? HostConfiguration.defaultModel))),
                 ("serverVersion", .string(runtime.serverVersion)),
             ]))
         case ("GET", "/v1/stats"):
@@ -349,7 +349,7 @@ public final class HostRouter: Sendable {
             await request.respondError(413, message)
             return
         }
-        switch runtime.enqueue(.recording(recording), language: options.language, source: "batch", client: client,
+        switch runtime.enqueue(.recording(recording), speech: options.speechHints, source: "batch", client: client,
                                audioSeconds: recording.durationSeconds) {
         case .failure(let error):
             let problem = status(of: error)
@@ -377,7 +377,7 @@ public final class HostRouter: Sendable {
         // worker learns the language and the live id from the first frame, through the feed.
         let feed = StreamFeed()
         let result: JobResult
-        switch runtime.enqueue(.stream(feed), language: TranscriptionOptions().language, source: "stream", client: client, audioSeconds: 0) {
+        switch runtime.enqueue(.stream(feed), speech: TranscriptionOptions().speechHints, source: "stream", client: client, audioSeconds: 0) {
         case .failure(let error):
             let problem = status(of: error)
             await request.respondError(problem.status, problem.message)
@@ -413,11 +413,11 @@ public final class HostRouter: Sendable {
                                 break reading
                             }
                         }
-                        feed.send(.options(language: frames.options.language, live: live))
+                        feed.send(.options(speech: frames.options.speechHints, live: live))
                     case .audio(let frame):
                         if !begun {
                             begun = true
-                            feed.send(.options(language: frames.options.language, live: nil))
+                            feed.send(.options(speech: frames.options.speechHints, live: nil))
                         }
                         if frame.samples.isEmpty { continue }
                         if let r = rate, r != frame.sampleRate {

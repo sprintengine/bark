@@ -31,6 +31,15 @@ nonisolated enum AppInfo {
     static let arguments = ProcessInfo.processInfo.arguments
     /// `--demo`: seed sample dictations and stats (nothing persisted).
     static let isDemo = arguments.contains("--demo") || arguments.contains("--screenshots")
+    /// `--dictate-file` (Debug builds): settings are read but never saved, and the Keychain is
+    /// left alone, so that the check runs without a prompt and changes nothing.
+    static var isFileDictation: Bool {
+        #if DEBUG
+        arguments.contains("--dictate-file")
+        #else
+        false
+        #endif
+    }
     static var screenshotDirectory: URL? {
         guard let i = arguments.firstIndex(of: "--screenshots"), i + 1 < arguments.count else { return nil }
         return URL(fileURLWithPath: arguments[i + 1], isDirectory: true)

@@ -28,7 +28,6 @@ final class ScreenshotHarness {
         try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         AppWindow.appearsActive = true
         Self.drawAsActiveApp()
-        model.models.prepare(model.settings.settings.model)
         // Every shot shows the sidebar unless it says otherwise.
         model.sidebarVisible = true
         NSApp.setActivationPolicy(.regular)
@@ -49,10 +48,9 @@ final class ScreenshotHarness {
                 NSApp.terminate(nil)
                 return
             }
-            // Let the engine finish warming so status chips read "Ready".
-            for _ in 0..<150 where !model.models.engineState.isReady {
-                try? await Task.sleep(for: .milliseconds(100))
-            }
+            // No server runs for screenshots: the model and this Mac's server read as ready.
+            model.models.showcaseReady()
+            model.server.showcaseRunning()
             if AppInfo.arguments.contains("--speed-test") {
                 for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
                     NSApp.appearance = NSAppearance(named: appearance)

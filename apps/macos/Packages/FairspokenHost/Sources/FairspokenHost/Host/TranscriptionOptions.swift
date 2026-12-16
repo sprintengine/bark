@@ -100,6 +100,9 @@ public struct TranscriptionOptions: Sendable, Equatable {
     /// model is already running when a later one arrives.
     static let firstFrameOnly: Set<String> = ["language", "vocabularyHints", "superMode", "liveId"]
 
+    /// What the speech model hears in: the language and the words that it is primed with.
+    public var speechHints: SpeechHints { SpeechHints(language: language, vocabulary: vocabularyHints) }
+
     /// The category of the destination: the client's, else the one that its bundle id belongs to.
     public var category: AppCategory { appCategory ?? AppCategory.of(bundleID: appBundleID) }
 

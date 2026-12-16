@@ -45,6 +45,46 @@ nonisolated final class AudioCapture: @unchecked Sendable {
 
     var isRunning: Bool { lock.withLock { running } }
 
+    /// The recording comes from a file rather than the microphone (`--dictate-file`), so no
+    /// microphone permission is needed.
+    var feedsFromFile: Bool {
+        #if DEBUG
+        lock.withLock { feedSamples != nil }
+        #else
+        false
+        #endif
+    }
+
+    #if DEBUG
+    /// `--dictate-file`: 16 kHz samples that the next recordings play in real time instead of
+    /// the microphone.
+    var debugFeed: [Float]? {
+        get { lock.withLock { feedSamples } }
+        set { lock.withLock { feedSamples = newValue } }
+    }
+    private var feedSamples: [Float]?
+    private var feedTask: Task<Void, Never>?
+    /// Called once the file has played to its end.
+    var onFeedEnded: (@Sendable () -> Void)?
+
+    private func startFeed(_ feed: [Float]) {
+        let chunk = Int(Self.sampleRate / 10)
+        let task = Task.detached(priority: .userInitiated) { [weak self] in
+            var i = 0
+            let start = ContinuousClock.now
+            while i < feed.count, !Task.isCancelled {
+                let end = min(i + chunk, feed.count)
+                feed[i..<end].withUnsafeBufferPointer { self?.receive($0) }
+                i = end
+                // In real time: each 100 ms chunk is due 100 ms after the one before.
+                try? await Task.sleep(until: start + .milliseconds(i * 1000 / Int(Self.sampleRate)), clock: .continuous)
+            }
+            if !Task.isCancelled { self?.onFeedEnded?() }
+        }
+        lock.withLock { feedTask = task }
+    }
+    #endif
+
     /// Starts capture. `sink` receives each converted 16 kHz chunk (remote streaming). Returns
     /// the caller's ownership token: a later start takes the capture over (`stop(owner:)`).
     @discardableResult
@@ -57,6 +97,13 @@ nonisolated final class AudioCapture: @unchecked Sendable {
             self.sink = sink
         }
         meter.reset()
+        #if DEBUG
+        if let feed = lock.withLock({ feedSamples }) {
+            startFeed(feed)
+            lock.withLock { running = true }
+            return token
+        }
+        #endif
         let input = engine.inputNode
         input.removeTap(onBus: 0)
         if engine.isRunning { engine.stop() }
@@ -89,6 +136,19 @@ nonisolated final class AudioCapture: @unchecked Sendable {
     /// Stops and returns everything captured (16 kHz mono).
     @discardableResult
     func stop() -> [Float] {
+        #if DEBUG
+        if let feedTask = lock.withLock({ self.feedTask }) {
+            feedTask.cancel()
+            return lock.withLock {
+                self.feedTask = nil
+                running = false
+                sink = nil
+                let out = samples
+                samples.removeAll()
+                return out
+            }
+        }
+        #endif
         if let configurationObserver {
             NotificationCenter.default.removeObserver(configurationObserver)
             self.configurationObserver = nil
@@ -131,7 +191,11 @@ nonisolated final class AudioCapture: @unchecked Sendable {
             return next
         }
         guard status != .error, out.frameLength > 0, let channel = out.floatChannelData?[0] else { return }
-        let converted = UnsafeBufferPointer(start: channel, count: Int(out.frameLength))
+        receive(UnsafeBufferPointer(start: channel, count: Int(out.frameLength)))
+    }
+
+    /// One converted 16 kHz chunk: to the meter, the recording and the sink.
+    private func receive(_ converted: UnsafeBufferPointer<Float>) {
         meter.process(converted, sampleRate: target.sampleRate)
         let chunk = Array(converted)
         let deliver: (@Sendable ([Float]) -> Void)? = lock.withLock {
