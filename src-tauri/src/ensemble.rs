@@ -263,23 +263,6 @@ fn estimate_tokens(text: &str) -> usize {
     text.chars().count().div_ceil(3).max(1)
 }
 
-/// What speech models decode from a breath or room noise.
-pub(crate) const PHANTOM_PHRASES: &[&str] = &[
-    "thank you",
-    "thank you very much",
-    "thank you so much",
-    "thanks for watching",
-    "thank you for watching",
-    "please subscribe",
-    "bye",
-    "bye bye",
-    "you",
-    "mm hmm",
-    "mhm",
-    "uh huh",
-    "hmm",
-];
-
 pub fn merge(input: &MergeInput<'_>, config: &MergeConfig) -> Merged {
     let primary = &input.primary.words;
     let secondary = &input.secondary.words;
@@ -496,7 +479,8 @@ fn resolve_insertion(
     };
 
     let phrase = s_keys.join(" ");
-    if PHANTOM_PHRASES.contains(&phrase.as_str()) {
+    // What speech models decode from a breath or room noise (bark_core::phantom).
+    if bark_core::phantom::is_stock_phrase(&phrase) || bark_core::phantom::is_lone_filler(&phrase) {
         return rejected(Reason::PhantomPhrase);
     }
     // The alignment may place a doubled phrase before its first copy rather

@@ -14,6 +14,7 @@ pub mod dictionary_match;
 pub mod layout;
 mod lexicon;
 pub mod note_edit;
+pub mod phantom;
 pub mod pipeline;
 pub mod polish;
 pub mod polish_input;

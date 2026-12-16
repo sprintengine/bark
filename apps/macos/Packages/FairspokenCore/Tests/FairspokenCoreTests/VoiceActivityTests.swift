@@ -134,17 +134,6 @@ struct VoiceActivityTests {
 
     // MARK: Phantom chunks
 
-    @Test func thePhraseListsMatchTheRustApp() {
-        // Copied from `PHANTOM_PHRASES` and `FILLER_CHUNKS` in src-tauri/src/transcription.rs.
-        // The lists move into the shared library later, so they must not drift apart.
-        #expect(PhantomChunk.phantomPhrases == [
-            "thank you", "thank you very much", "thank you so much", "thanks for watching",
-            "thank you for watching", "bye", "bye bye", "you", "mm hmm", "mhm", "uh huh",
-        ])
-        #expect(PhantomChunk.fillers == ["uh", "um", "er", "erm", "hmm"])
-        #expect(PhantomChunk.minimumSpeechMs == 450)
-    }
-
     @Test func aLoneFillerIsDroppedWhateverTheAudioHolds() {
         let voiced = Self.audio(2, 0.1)[...]
         for filler in ["Uh.", "um", "Er...", "ERM!", "Hmm?", " uh ", "\"Um,\""] {

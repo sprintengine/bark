@@ -27,6 +27,7 @@ what the model returns, and the caller runs the model in between.
 | `polish`, `polish_input` | The polish model's prompts and messages, the gate before it and the checks on what it returns. |
 | `vocabulary` | Which dictionary terms a transcript refers to, and which term a model made up. |
 | `app_categories` | The kind of app that a bundle id belongs to. |
+| `phantom` | Text that a speech model made up from noise: lone fillers and stock phrases. The engines measure the voiced audio and pass the text here. |
 
 The three stages follow the contract in `shared/cleanup-conformance/README.md`.
 Each takes text and `StageOptions { language, format, dictionary }` and returns
@@ -107,6 +108,11 @@ case, and otherwise the better behaviour was kept. These are the decisions.
   keeping words.
 - **Unchanged lines** come back byte for byte, so the tidy does not re-space a
   line that no rule touched.
+- **Phantom chunks** use one list of stock phrases for the chunk filter on
+  both apps and for the desktop ensemble merge. The merge had its own copy,
+  which added "please subscribe", so that phrase is now on the shared list,
+  and the merge now refuses any lone filler from the second model, not only
+  "hmm".
 
 ## The Swift bridge
 

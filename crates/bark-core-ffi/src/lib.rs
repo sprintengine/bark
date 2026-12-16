@@ -781,3 +781,27 @@ pub fn note_edit_command(typed: String, text: String) -> Option<NoteEditResult> 
 pub fn note_edit_verbs() -> Vec<String> {
     note_edit::VERBS.iter().map(|v| v.to_string()).collect()
 }
+
+// Text that a speech model made up from noise (`bark_core::phantom`). The
+// engines measure the voiced audio themselves and pass the decision the text.
+
+/// True when `text`, ignoring punctuation, case and spacing, is a single
+/// filler, which a chunk of noise often decodes to.
+#[uniffi::export]
+pub fn phantom_is_lone_filler(text: String) -> bool {
+    bark_core::phantom::is_lone_filler(&text)
+}
+
+/// True when the whole of `text` is one of the stock phrases that speech
+/// models decode from noise.
+#[uniffi::export]
+pub fn phantom_is_stock_phrase(text: String) -> bool {
+    bark_core::phantom::is_stock_phrase(&text)
+}
+
+/// The voiced audio, in milliseconds, that saying the shortest stock phrase
+/// takes. A chunk with less that still decodes to one did not hear it.
+#[uniffi::export]
+pub fn phantom_min_voiced_ms() -> u32 {
+    bark_core::phantom::MIN_VOICED_MS
+}

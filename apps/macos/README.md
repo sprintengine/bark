@@ -21,7 +21,7 @@ scripts/setup-signing.sh              # once per machine: a stable signing ident
 scripts/build.sh                      # Debug, both apps → build/Build/Products/Debug/{Bark,Bark Server}.app
 scripts/build.sh release              # Release, both apps
 scripts/build.sh --app server         # one app: client | server | all
-scripts/test.sh                       # unit tests: FairspokenCore (393), FairspokenHost (93), FairspokenUpdates (19), FairspokenSpeech (17)
+scripts/test.sh                       # unit tests: BarkCore (6), FairspokenCore (339), FairspokenHost (93), FairspokenUpdates (19), FairspokenSpeech (17)
 scripts/install.sh                    # Release Bark → ~/Applications, then launches it
 scripts/install.sh --app server       # the same for Bark Server (--app all for both)
 scripts/release.sh                    # Developer ID + notarized → build/release/Bark-<version>-macos-arm64.{zip,dmg}
@@ -329,8 +329,9 @@ or a busy room fools, used to decide on its own. The model now has a say in four
 - **Text made up from noise.** A segment, a live chunk or a whole dictation is dropped when its
   text is only "uh", "um", "er", "erm" or "hmm", or when it is a stock closing line such as
   "Thank you." or "Thanks for watching." and its audio holds under 450 ms of voiced sound
-  (punctuation and case ignored). `PhantomChunk` is a port of the Rust app's filter, with the same
-  lists and thresholds, so both apps drop the same text. "Yeah" is kept, since people dictate it.
+  (punctuation and case ignored). The lists and the text matching are bark-core's `phantom`
+  module, which the Rust app uses too, so both apps drop the same text. `PhantomChunk` measures the
+  voiced sound and asks bark-core about the text. "Yeah" is kept, since people dictate it.
 
 `VoiceActivity` in FairspokenCore turns the per-frame chances into speech with hysteresis. Speech
 starts after two frames (64 ms) at 0.5 or above, dated back to the first of them. It ends once

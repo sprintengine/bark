@@ -3,6 +3,7 @@ use crate::ensemble::{EnergyProfile, Hypothesis, Word};
 use crate::models::{ModelService, SttModel};
 use crate::settings::Settings;
 use crate::super_mode::{SuperModeEngines, SuperModeOutcome};
+use bark_core::phantom;
 use parakeet_rs::{ParakeetTDT, Transcriber};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -49,28 +50,6 @@ const SPEECH_WINDOW_MS: usize = 30;
 const SPEECH_WINDOW_PEAK_THRESHOLD: f32 = 0.020;
 const SPEECH_WINDOW_RMS_THRESHOLD: f32 = 0.004;
 const MIN_ACTIVE_SPEECH_MS: usize = 120;
-/// What speech models decode from a breath, a key click or room noise once the
-/// speaker has stopped: the closing lines of their training data.
-const PHANTOM_PHRASES: &[&str] = &[
-    "thank you",
-    "thank you very much",
-    "thank you so much",
-    "thanks for watching",
-    "thank you for watching",
-    "bye",
-    "bye bye",
-    "you",
-    "mm hmm",
-    "mhm",
-    "uh huh",
-];
-/// Fillers that a chunk of background noise often decodes to. A chunk whose
-/// whole text is one of these says nothing, so it is dropped however much
-/// voiced sound it holds. "Yeah" is left out because people dictate it.
-const FILLER_CHUNKS: &[&str] = &["uh", "um", "er", "erm", "hmm"];
-/// Saying the shortest of those aloud takes about this much voiced audio. A
-/// chunk with less that still "says" one did not hear it.
-const PHANTOM_MIN_SPEECH_MS: usize = 450;
 #[cfg(feature = "whisper")]
 const NO_SPEECH_PROBABILITY_THRESHOLD: f32 = 0.60;
 #[cfg(feature = "whisper")]
@@ -2139,29 +2118,21 @@ fn normalize_transcript_word(word: &str) -> String {
         .to_lowercase()
 }
 
-/// True when a chunk's whole transcript is a stock closing phrase and its audio
-/// holds too little voiced sound for anyone to have said it. Both must hold:
-/// the phrase alone is something people really dictate ("Thank you." closes
-/// many emails), and quiet audio alone is often real speech. Only a chunk that
-/// starts fresh after a silence gap qualifies — one that overlaps its
-/// predecessor carries real speech by construction. A chunk whose whole
-/// text is a filler (`FILLER_CHUNKS`) is a phantom whatever its audio holds.
+/// True when a chunk's transcript is something the model made up from noise
+/// (`bark_core::phantom`): a lone filler whatever the audio holds, or a stock
+/// closing phrase from audio that holds too little voiced sound for anyone to
+/// have said it. The lists and the text matching are bark-core's; measuring
+/// the voiced sound stays here with the audio. Only a chunk that starts fresh
+/// after a silence gap can be a stock phrase, because one that overlaps its
+/// predecessor carries real speech by construction.
 fn is_phantom_phrase(text: &str, job: &WhisperChunkJob) -> bool {
-    let spoken = text
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
-        .collect::<Vec<_>>()
-        .join(" ");
-    if FILLER_CHUNKS.contains(&spoken.as_str()) {
+    if phantom::is_lone_filler(text) {
         return true;
     }
-    if job.overlaps_previous {
-        return false;
-    }
-    PHANTOM_PHRASES.contains(&spoken.as_str())
+    !job.overlaps_previous
+        && phantom::is_stock_phrase(text)
         && audio_activity_stats(&job.pcm_i16, job.sample_rate).active_speech_ms
-            < PHANTOM_MIN_SPEECH_MS
+            < phantom::MIN_VOICED_MS as usize
 }
 
 fn contains_probable_speech(samples: &[i16], sample_rate: u32) -> bool {
