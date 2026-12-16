@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Cleanup conformance case file",
+  "description": "One file of cases for one feature. validate.mjs checks every file in cases/ against this schema, using only the keywords that it implements.",
+  "type": "object",
+  "required": ["feature", "cases"],
+  "additionalProperties": false,
+  "properties": {
+    "feature": {
+      "description": "The feature that the file specifies. It must match the file name.",
+      "enum": ["spoken-forms", "deletion-safety", "dictionary"]
+    },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/case" }
+    }
+  },
+  "$defs": {
+    "case": {
+      "type": "object",
+      "required": ["id", "stage", "input", "options", "expected", "why"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "A unique id: the feature prefix, a full stop, then lowercase words joined by hyphens.",
+          "type": "string",
+          "pattern": "^(spoken|deletion|dictionary)\\.[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "stage": {
+          "description": "The function that the runner calls. README.md names it for each language.",
+          "enum": ["spoken_forms", "deletions", "dictionary", "phonetic_key"]
+        },
+        "input": {
+          "description": "The text handed to the stage.",
+          "type": "string"
+        },
+        "options": { "$ref": "#/$defs/options" },
+        "expected": {
+          "description": "What the stage must return, compared byte for byte.",
+          "type": "string"
+        },
+        "why": {
+          "description": "One short sentence that says which rule the case shows.",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "options": {
+      "type": "object",
+      "required": ["language", "format", "dictionary"],
+      "additionalProperties": false,
+      "properties": {
+        "language": {
+          "description": "The dictation language. Only a value that starts with \"en\" runs the English rules.",
+          "type": "string",
+          "pattern": "^([a-z]{2,3}(-[A-Za-z]{2,4})?|auto)$"
+        },
+        "format": {
+          "description": "Where the text goes. The values are the format labels that the Rust pipeline already uses.",
+          "enum": ["plain", "chat", "email", "document", "notes", "code"]
+        },
+        "dictionary": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/entry" }
+        }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "required": ["term"],
+      "additionalProperties": false,
+      "properties": {
+        "term": {
+          "description": "The term as the user wants it written.",
+          "type": "string",
+          "minLength": 1
+        },
+        "misspellings": {
+          "description": "Ways the term is heard that are always replaced by it.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

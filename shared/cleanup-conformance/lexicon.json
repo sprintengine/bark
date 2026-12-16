@@ -1,0 +1,193 @@
+{
+  "note": "The word lists that the three cleanup stages use. Both implementations must use exactly these lists; a conformance test in each language should load this file and compare it with the lists compiled into the code. Every entry is lowercase and uses straight apostrophes. README.md says which rule uses which list.",
+  "lists": {
+    "determiners": [
+      "a", "an", "the", "my", "your", "our", "his", "her", "their", "its", "this", "that", "these", "those",
+      "some", "another", "any", "each", "every", "no"
+    ],
+    "subject_pronouns": [
+      "i", "we", "you", "he", "she", "they", "it", "i'm", "i'll", "i've", "i'd", "we're", "we'll", "we've",
+      "you're", "you'll", "he's", "she's", "they're", "it's", "there's", "that's", "let's"
+    ],
+    "auxiliaries": [
+      "is", "are", "was", "were", "be", "been", "being", "am", "have", "has", "had", "do", "does", "did",
+      "can", "could", "will", "would", "shall", "should", "may", "might", "must", "won't", "can't",
+      "don't", "doesn't", "didn't", "isn't", "wasn't", "aren't", "weren't", "wouldn't", "couldn't", "shouldn't",
+      "going", "gonna", "got", "need", "needs", "want", "wanted", "wants"
+    ],
+    "prepositions": [
+      "to", "of", "in", "on", "at", "for", "with", "from", "by", "about", "into", "onto", "over", "under",
+      "after", "before", "between", "through", "during", "without", "within", "towards", "around", "until", "till"
+    ],
+    "conjunctions": [
+      "and", "but", "or", "nor", "so", "because", "if", "when", "while", "that", "than", "then", "whether",
+      "where", "which", "who", "what", "how", "why"
+    ],
+    "function_word_extras": [
+      "not", "just", "also", "as", "there", "here", "me", "him", "them", "us", "too", "very", "really", "then", "now"
+    ],
+    "abbreviations": [
+      "dr", "mr", "mrs", "ms", "mx", "st", "prof", "e.g", "i.e", "vs", "approx", "dept", "fig", "jr", "sr", "mt",
+      "rev", "fr", "cllr", "sgt", "capt", "lt", "col", "cf", "ref"
+    ],
+    "cannot_end_sentence": [
+      "a", "an", "the", "and", "or", "but", "nor", "my", "your", "our", "their", "its", "than", "because",
+      "whether", "every"
+    ],
+    "incomplete_end_exclusions": [
+      "that", "this", "these", "those", "some", "any", "no", "it", "what", "who", "why", "how", "need", "needs",
+      "want", "wanted", "wants", "got", "going", "then", "so"
+    ],
+
+    "fillers_universal": [
+      "uh", "uhh", "uhm", "umm", "ummm", "ehm", "hm", "hmm", "hmmm", "mmm", "mhm", "mmhmm"
+    ],
+    "fillers_english": ["um", "er", "erm"],
+    "backchannels": ["mm-hmm", "uh-huh"],
+    "backchannel_pairs": [["mm", "hmm"], ["uh", "huh"]],
+
+    "stutter_words": [
+      "the", "a", "an", "i", "we", "they", "he", "she", "to", "of", "at", "for", "with", "and",
+      "but", "or", "my", "your", "our", "their", "this", "if", "because", "can", "will", "would", "should",
+      "could", "i'm", "i'll", "i've", "i'd", "it's", "we're", "we'll", "there's", "what", "when", "where",
+      "how", "are", "were", "am", "have", "has", "just", "it", "from", "be", "into"
+    ],
+    "emphatic_phrases": [
+      "i know", "come on", "go on", "well done", "thank you", "hurry up", "oh my", "oh dear", "oh no",
+      "my god", "you know", "hang on", "hold on", "wait a minute", "not now", "never again", "excuse me",
+      "listen to me", "look at me", "slow down", "calm down", "shut up", "see you", "bye now", "all right",
+      "right right", "okay okay", "yes please", "no thanks", "thank you so much", "thanks very much"
+    ],
+    "subordinators": [
+      "if", "when", "whenever", "as", "because", "since", "while", "though", "although", "unless", "until",
+      "before", "after", "once", "whether", "wherever", "whatever", "however"
+    ],
+    "interjections": [
+      "yes", "yeah", "yep", "no", "nope", "thanks", "ok", "okay", "well", "right", "sure", "hi", "hello", "hey",
+      "sorry", "look", "listen", "honestly", "anyway", "grand", "great", "cheers", "morning", "afternoon"
+    ],
+    "comma_keeping_conjunctions": ["and", "but", "or", "because", "then", "which", "although", "though"],
+    "you_know_verb_cues": [
+      "do", "did", "don't", "didn't", "if", "as", "what", "would", "could", "should", "might",
+      "may", "can", "when", "once", "until", "unless", "how", "sure", "think"
+    ],
+    "like_followers": [
+      "so", "really", "very", "totally", "completely", "just", "literally", "actually", "super", "i", "i'm",
+      "i've", "i'd", "i'll", "you", "we", "he", "she", "they", "it", "it's", "that's", "there's", "honestly",
+      "basically", "seriously", "absolutely", "not", "never", "always", "what"
+    ],
+
+    "cues": [
+      ["sorry", "i", "mean"], ["no", "i", "mean"], ["let", "me", "rephrase", "that"], ["let", "me", "rephrase"],
+      ["no", "wait"], ["wait", "no"], ["no", "sorry"], ["sorry", "no"], ["no", "actually"], ["actually", "no"],
+      ["or", "rather"], ["i", "mean"], ["scratch", "that"], ["make", "that"], ["sorry"], ["actually"],
+      ["correction"], ["wait"]
+    ],
+    "clause_cues": [["scratch", "that"], ["let", "me", "rephrase"], ["let", "me", "rephrase", "that"]],
+    "repair_prefixes": [
+      "on", "at", "by", "in", "for", "from", "to", "until", "till", "before", "after", "next", "this",
+      "last", "around", "about", "maybe", "say"
+    ],
+    "follows_repair": [
+      "at", "on", "in", "for", "with", "and", "or", "then", "instead", "please", "if", "because", "so",
+      "to", "by", "from", "until", "till", "before", "after", "but", "as", "of", "rather", "morning",
+      "afternoon", "evening", "night", "week", "thanks", "next", "this", "the", "a"
+    ],
+    "not_names": [
+      "i", "i'm", "i'll", "i've", "i'd", "the", "a", "an", "this", "that", "it", "it's", "we", "you", "he",
+      "she", "they", "my", "our", "your", "his", "her", "their", "there", "here", "what", "when", "where",
+      "who", "why", "how", "yes", "no", "ok", "okay", "so", "and", "but", "or", "if", "then", "let's", "let",
+      "please", "thanks", "thank", "sorry", "hi", "hello", "dear", "well", "actually", "also", "just",
+      "can", "could", "would", "should", "will", "is", "are", "was", "were", "do", "does", "did", "maybe",
+      "great", "good", "fine", "right", "see", "send", "tell", "ask", "call", "meet", "on", "at", "in",
+      "wait", "mean", "scratch", "correction", "rather"
+    ],
+    "weekdays": [
+      "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+      "mondays", "tuesdays", "wednesdays", "thursdays", "fridays", "saturdays", "sundays"
+    ],
+    "relative_days": ["today", "tomorrow", "tonight", "yesterday"],
+    "months": [
+      "january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+      "november", "december"
+    ],
+    "negations": [
+      "not", "no", "never", "nor", "neither", "none", "nothing", "nobody", "nowhere", "cannot"
+    ],
+    "counted_units": [
+      "pm", "am", "a.m", "p.m", "o'clock", "euro", "euros", "pound", "pounds", "quid", "dollar", "dollars",
+      "percent", "cent", "cents", "pence", "p", "k", "grand", "minute", "minutes", "mins", "min", "hour",
+      "hours", "hrs", "day", "days", "week", "weeks", "month", "months", "year", "years", "mg", "milligrams",
+      "mcg", "micrograms", "ml", "millilitres", "kg", "kilos", "kilograms", "g", "grams", "metres", "meters",
+      "miles", "km", "kilometres", "litres", "seconds", "secs", "units", "tablets", "times", "mmol", "mmhg"
+    ],
+
+    "cardinals": [
+      "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+      "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+      "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"
+    ],
+    "scales": ["hundred", "thousand", "million", "billion", "trillion"],
+    "ordinals": [
+      "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth",
+      "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth",
+      "nineteenth", "twentieth", "thirtieth", "fortieth", "fiftieth", "sixtieth", "seventieth", "eightieth",
+      "ninetieth", "hundredth", "thousandth", "millionth"
+    ],
+    "counters": [
+      "version", "page", "step", "chapter", "section", "line", "row", "column", "issue", "ticket", "port",
+      "room", "figure", "table", "level", "phase", "episode", "season", "volume", "gate", "platform"
+    ],
+    "time_cues": ["at", "by", "until", "till", "from", "before", "after", "around", "about"],
+    "year_cues": ["in", "since", "from", "until", "till", "by", "before", "after", "year", "of"],
+    "range_joiners": ["to", "and", "or", "through"],
+    "weight_cues": ["weigh", "weighs", "weighed", "weighing", "lost", "lose", "gained", "gain", "heavy"],
+    "currency_words": {
+      "dollar": "$", "dollars": "$", "euro": "€", "euros": "€", "pound": "£", "pounds": "£"
+    },
+    "minor_currency_words": { "cent": "cents", "cents": "cents", "penny": "p", "pence": "p" },
+    "abbreviated_units": {
+      "millisecond": "ms", "milliseconds": "ms", "microsecond": "µs", "microseconds": "µs",
+      "nanosecond": "ns", "nanoseconds": "ns",
+      "kilobyte": "KB", "kilobytes": "KB", "megabyte": "MB", "megabytes": "MB", "gigabyte": "GB",
+      "gigabytes": "GB", "terabyte": "TB", "terabytes": "TB",
+      "hertz": "Hz", "kilohertz": "kHz", "megahertz": "MHz", "gigahertz": "GHz",
+      "milligram": "mg", "milligrams": "mg", "gram": "g", "grams": "g", "kilogram": "kg", "kilograms": "kg",
+      "kilo": "kg", "kilos": "kg",
+      "millimetre": "mm", "millimetres": "mm", "millimeter": "mm", "millimeters": "mm",
+      "centimetre": "cm", "centimetres": "cm", "centimeter": "cm", "centimeters": "cm",
+      "metre": "m", "metres": "m", "meter": "m", "meters": "m",
+      "kilometre": "km", "kilometres": "km", "kilometer": "km", "kilometers": "km",
+      "millilitre": "ml", "millilitres": "ml", "milliliter": "ml", "milliliters": "ml"
+    },
+    "digit_unit_words": [
+      "byte", "bytes", "bit", "bits", "pixel", "pixels", "degree", "degrees", "mile", "miles", "foot", "feet",
+      "inch", "inches", "litre", "litres", "liter", "liters", "volt", "volts", "watt", "watts"
+    ],
+    "top_level_domains": [
+      "com", "org", "net", "io", "dev", "ai", "app", "co", "uk", "ie", "eu", "edu", "gov", "de", "fr"
+    ],
+    "file_extensions": [
+      "md", "json", "ts", "tsx", "js", "jsx", "mjs", "cjs", "rs", "swift", "py", "rb", "java", "kt", "cpp",
+      "sql", "txt", "yml", "yaml", "html", "css", "scss", "sh", "toml", "csv", "xml", "svg", "png", "jpg",
+      "pdf", "lock", "log"
+    ],
+    "not_email_names": [
+      "look", "looks", "looked", "looking", "go", "goes", "went", "available", "online", "live", "hosted", "out"
+    ],
+    "diacritic_folding": {
+      "à": "a", "á": "a", "â": "a", "ã": "a", "ä": "a", "å": "a", "ā": "a", "ă": "a", "ą": "a",
+      "ç": "c", "ć": "c", "č": "c", "ď": "d", "đ": "d",
+      "è": "e", "é": "e", "ê": "e", "ë": "e", "ē": "e", "ė": "e", "ę": "e", "ě": "e",
+      "ì": "i", "í": "i", "î": "i", "ï": "i", "ī": "i", "į": "i", "ł": "l", "ľ": "l", "ĺ": "l",
+      "ñ": "n", "ń": "n", "ň": "n",
+      "ò": "o", "ó": "o", "ô": "o", "õ": "o", "ö": "o", "ø": "o", "ō": "o", "ő": "o",
+      "ŕ": "r", "ř": "r", "ś": "s", "š": "s", "ş": "s", "ť": "t", "ţ": "t",
+      "ù": "u", "ú": "u", "û": "u", "ü": "u", "ū": "u", "ů": "u", "ű": "u",
+      "ý": "y", "ÿ": "y", "ź": "z", "ż": "z", "ž": "z"
+    },
+    "casing_cues": {
+      "camel case": "camel", "pascal case": "pascal", "snake case": "snake", "kebab case": "kebab"
+    }
+  }
+}
