@@ -76,7 +76,8 @@ Host variables: `FAIRSPOKEN_HOST_ADDR`, `FAIRSPOKEN_HOST_TOKEN`,
 `FAIRSPOKEN_HOST_QUEUE_CAPACITY`, `FAIRSPOKEN_HOST_MODEL`,
 `FAIRSPOKEN_HOST_MAX_ACTIVE_STREAMS`, `FAIRSPOKEN_HOST_MAX_RECORDING_SECONDS`,
 `FAIRSPOKEN_HOST_USE_GPU`, `FAIRSPOKEN_HOST_PAIRING_PASSWORD`,
-`FAIRSPOKEN_HOST_POLISH_MODEL`, `FAIRSPOKEN_HOST_NAME`. A persisted config file overrides the env values
+`FAIRSPOKEN_HOST_POLISH_MODEL`, `FAIRSPOKEN_HOST_CLEANUP_TAGGER`,
+`FAIRSPOKEN_HOST_NAME`. A persisted config file overrides the env values
 for the live settings, so use a fresh config path for each run. Both hosts
 still accept the former `MULTIVOICE_HOST_*` names when the new ones are unset.
 
@@ -84,7 +85,7 @@ still accept the former `MULTIVOICE_HOST_*` names when the new ones are unset.
 
 | Group | Covers |
 | --- | --- |
-| `root`, `health`, `stats` | `GET /` dashboard and `/favicon.ico` without auth; `/v1/health` body; every `/v1/stats` field and type, worker/model consistency (`model` is the uniform worker model or `mixed`, `assignedWorkers` matches `workers[].assignedModel`, counts match the arrays). |
+| `root`, `health`, `stats` | `GET /` dashboard and `/favicon.ico` without auth; `/v1/health` body; every `/v1/stats` field and type, `cleanupTagger` agreeing with the `features` of `/v1/hello`, worker/model consistency (`model` is the uniform worker model or `mixed`, `assignedWorkers` matches `workers[].assignedModel`, counts match the arrays). |
 | `auth`, `routes` | 401 `{"error":"unauthorized"}` on every route without, with a wrong, or with a near-miss token; Bearer on every method; `?token=` on GET only (also on `/v1/transcriptions/live`); 404 `{"error":"not_found"}` for unknown routes. |
 | `http` | `Expect: 100-continue` POST; two requests on one keep-alive connection. |
 | `hello`, `pair` | `GET /v1/hello` without a token (exact fields, `protocol` 2, an optional `features` list, `auth` consistent with the token and `/v1/stats` `pairingEnabled`); `POST /v1/pair`: 400 for malformed bodies, 404 `pairing disabled` / `token: null` without a password, the right password's token, 401 `wrong password`, 429 with `Retry-After` and `retryAfterSeconds` after 5 failures from one address (also for the right password), `pairing` events, and the password in no answer or event. `config.pairing-password` sets, validates and clears it through `POST /v1/config` and restores it. |
