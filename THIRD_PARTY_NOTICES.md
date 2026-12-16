@@ -63,6 +63,17 @@ model cache.
 - Downloaded on demand from the app's Models library into
   `~/Library/Application Support/Fairspoken/Models/WhisperKit/`.
 
+### Silero VAD (native macOS apps)
+
+- Original model: [snakers4/silero-vad](https://github.com/snakers4/silero-vad)
+  v6.0.0, © Silero Team.
+- License: MIT.
+- The native macOS apps download the unmodified Core ML conversion
+  `silero-vad-unified-v6.0.0.mlmodelc` from
+  [FluidInference/silero-vad-coreml](https://huggingface.co/FluidInference/silero-vad-coreml)
+  (MIT) at revision `b419383c55c110e2c9271fa6ee0ea83d03c70d96`, with pinned file
+  hashes, into `~/Library/Application Support/Fairspoken/Models/silero-vad/`.
+
 ## Local polish (cleanup) models
 
 Optional; downloaded on demand from Hugging Face at a pinned revision and
