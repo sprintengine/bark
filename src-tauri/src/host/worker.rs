@@ -327,6 +327,7 @@ pub(super) fn run_host_worker(
                     let settings = Settings {
                         model: assigned_model,
                         use_gpu: target.1,
+                        voice_activity_detection: live.voice_activity_detection(),
                         ..Settings::default()
                     };
                     match transcription.preload(&settings, &models) {
@@ -403,6 +404,7 @@ pub(super) fn run_host_worker(
         let mut settings = Settings {
             model: assigned_model,
             use_gpu: target.1,
+            voice_activity_detection: live.voice_activity_detection(),
             ..job.settings
         };
         // A super mode grant rides in the job's settings (see
