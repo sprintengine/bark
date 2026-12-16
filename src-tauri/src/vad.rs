@@ -205,6 +205,8 @@ pub struct StreamTracker {
     hysteresis: Hysteresis,
     /// The buffer holds voiced speech that no chunk has carried yet.
     new_speech: bool,
+    /// Speech has started at least once in this stream.
+    heard: bool,
     scratch: Vec<f32>,
 }
 
@@ -218,6 +220,7 @@ impl StreamTracker {
             marks: Vec::new(),
             hysteresis: Hysteresis::default(),
             new_speech: false,
+            heard: false,
             scratch: Vec::with_capacity(FRAME_SAMPLES),
         }
     }
@@ -236,6 +239,7 @@ impl StreamTracker {
                 speech: speaking,
             });
             if transition == Transition::Started {
+                self.heard = true;
                 let from = self.marks.len().saturating_sub(ONSET_FRAMES);
                 for mark in &mut self.marks[from..] {
                     mark.speech = true;
@@ -293,6 +297,11 @@ impl StreamTracker {
             .iter()
             .take_while(|mark| mark.start < end)
             .any(|mark| mark.speech)
+    }
+
+    /// Whether the model has heard speech anywhere in the stream so far.
+    pub fn heard_speech(&self) -> bool {
+        self.heard
     }
 
     /// Whether the buffer ends on frames that sound like speech but are too
