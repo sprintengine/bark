@@ -156,7 +156,6 @@ except ImportError:  # the training venv has no torch
     torch = None
 
 
-@unittest.skipIf(torch is None, "needs torch (use the conversion venv)")
 class PromptEval(unittest.TestCase):
     def test_cases_cover_the_required_behaviours(self):
         import prompt_eval
@@ -200,6 +199,7 @@ class PromptEval(unittest.TestCase):
         self.assertFalse(prompt_eval.score(cases, [rejected])[0]["passes"])
 
 
+@unittest.skipIf(torch is None, "needs torch (use the conversion venv)")
 class AdapterMath(unittest.TestCase):
     def test_peft_conversion_and_merge_match_mlx(self):
         import merge_adapter
