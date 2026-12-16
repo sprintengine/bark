@@ -1,3 +1,0 @@
-# Corpus cases that bark-core does not pass yet, one id per line. The
-# conformance test fails when a case that is not listed here fails, and when a
-# listed case passes, so remove an id as soon as its rule is built.

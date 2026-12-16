@@ -1,16 +1,16 @@
 # Cleanup conformance corpus
 
-Bark has two independent implementations of its text cleanup. The Rust one
-lives in `src-tauri/src` and serves the desktop app and the Rust transcription
-host. The Swift one lives in `apps/macos/Packages/FairspokenCore` and serves the
-native Mac app and the Swift host. This directory specifies three
-deterministic cleanup features, and it holds the cases that both
-implementations must pass, so that the same dictation comes out the same way
-from either one.
+Bark's text cleanup lives once, in `crates/bark-core`. The desktop app and
+the Rust transcription host call it directly, and the Mac apps call it through
+`crates/bark-core-ffi`. This directory specifies three deterministic cleanup
+features, and it holds the cases that the implementation must pass. The
+specification does not depend on the language, so any other implementation
+would have to pass the same cases, and the same dictation would come out the
+same way from either one.
 
 The pattern is the one that `training/polish/fixtures/contract.json` and
 `shared/host-conformance` already use: one shared description of the
-behaviour, and a test in each language that runs it.
+behaviour, and a test that runs it.
 
 The three features are:
 
@@ -31,7 +31,7 @@ The three features are:
 | `cases/dictionary.json` | Cases for the `dictionary` and `phonetic_key` stages. |
 | `cases/deletion-safety.json` | Cases for the `deletions` stage. |
 | `cases/spoken-forms.json` | Cases for the `spoken_forms` stage. |
-| `lexicon.json` | Every word list that the rules use. Both implementations must use exactly these lists. |
+| `lexicon.json` | Every word list that the rules use. An implementation must use exactly these lists. |
 | `case-file.schema.json` | The JSON Schema of a case file. |
 | `validate.mjs` | Checks the case files and the word lists. |
 
@@ -73,22 +73,18 @@ one.
 
 ## How an implementation runs the corpus
 
-Each implementation has one test that reads all three case files, calls the
+An implementation has one test that reads all three case files, calls the
 stage function for each case with its `input` and `options`, and compares the
 result with `expected`. A `phonetic_key` case passes only its `input` to the
-key function and ignores the options. The test lists every failing case with its id, input,
-expected and actual output, and then fails. A second test loads `lexicon.json`
-and compares each list with the one compiled into the code.
+key function and ignores the options. The test lists every failing case with
+its id, input, expected and actual output, and then fails. A second test loads
+`lexicon.json` and compares each list with the one compiled into the code.
 
-- **Rust.** Read the files with
-  `include_str!("../../shared/cleanup-conformance/cases/spoken-forms.json")`
-  from a test in `src-tauri/src`, as `local_models.rs` already does for
-  `contract.json`. Deserialize them with `serde_json`.
-- **Swift.** A Swift package cannot take a resource from outside its own
-  directory, so the test finds the repository from `#filePath`. A test file in
-  `apps/macos/Packages/FairspokenCore/Tests/FairspokenCoreTests` is seven
-  directory levels below the repository root. Decode the files with
-  `JSONDecoder`.
+In bark-core the first test is `crates/bark-core/tests/conformance.rs`, which
+reads the case files with `include_str!` and deserializes them with
+`serde_json`. The second is the test in `crates/bark-core/src/lexicon.rs`.
+Run both with `cargo test -p bark-core`. The Mac apps call the same functions
+through `bark-core-ffi`, so they need no runner of their own.
 
 When an implementation does not pass a case yet, the case stays in the corpus
 and the test fails. Do not add a way to skip cases: a failing case is the list
@@ -105,17 +101,15 @@ The three stages run in this order on one dictation:
 The dictionary runs first, so the deletion guard and the spoken-form grammar
 see each term written as the user wants it. Deletions run before spoken forms,
 so that the deletion rules read number words as they were spoken and the
-grammar never formats a word that is about to be deleted. This is also the
-order that the Swift pipeline uses today, where vocabulary casing comes first
-and spoken symbols come after the corrections.
+grammar never formats a word that is about to be deleted.
 
-Other cleanup steps stay where each implementation has them. Spoken
+Other cleanup steps stay where the pipeline has them. Spoken
 punctuation commands ("comma", "new line") run before `deletions`, because the
 deletion rules read the punctuation that they write. The punctuation tidy,
 sentence case, the stray full stop and stray capital rules, the split
 contraction ("I d like"), the polish model, the user's corrections and
 snippets, and a style's layout are not part of these stages. They run before
-or after them as they do now.
+or after them, as `pipeline::process` in bark-core orders them.
 
 Every stage is a pure function from text and options to text. It reads no
 settings, no clock and no files.
@@ -125,7 +119,7 @@ settings, no clock and no files.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `language` | string | The dictation language, such as `en`, `en-GB`, `de` or `auto`. The English rules run only when the value, trimmed and lowercased, starts with `en`. Any other value, including `auto` and an empty string, means not English. |
-| `format` | `plain`, `chat`, `email`, `document`, `notes` or `code` | Where the text goes. These are the labels of `polish_input::Format` in Rust. The Swift styles map onto them: clean is `plain`, casual is `chat`, and email, document, notes and code keep their names. Verbatim never calls the stages. Only `code` changes what the stages do. |
+| `format` | `plain`, `chat`, `email`, `document`, `notes` or `code` | Where the text goes. These are the labels of `polish_input::Format` in bark-core. The dictation styles map onto them: clean is `plain`, casual is `chat`, and email, document, notes and code keep their names. Verbatim never calls the stages. Only `code` changes what the stages do. |
 | `dictionary` | list of entries | The user's dictionary. An entry is a `term` and an optional list of `misspellings`. |
 
 The pipeline builds the dictionary from the user's settings. Each vocabulary
@@ -133,22 +127,21 @@ term is an entry. Each enabled correction whose target is a term adds its
 source as a misspelling of that term, so long as the correction applies to the
 speech model that heard the dictation.
 
-### Suggested names
+### Names in bark-core
 
-| Stage | Rust | Swift |
-| --- | --- | --- |
-| options | `transcript_cleanup::StageOptions { language: String, format: polish_input::Format, dictionary: Vec<DictionaryEntry> }` | `CleanupStageOptions { language: String; format: TextFormat; dictionary: [DictionaryEntry] }` |
-| entry | `DictionaryEntry { term: String, misspellings: Vec<String> }` | `DictionaryEntry { term: String; misspellings: [String] }` |
-| `dictionary` | `dictionary_match::apply_dictionary(text: &str, options: &StageOptions) -> String` | `DictionaryMatcher.apply(_ text: String, options: CleanupStageOptions) -> String` |
-| `phonetic_key` | `dictionary_match::phonetic_key(text: &str) -> String` | `DictionaryMatcher.phoneticKey(_ text: String) -> String` |
-| `deletions` | `transcript_cleanup::remove_disfluencies(text: &str, options: &StageOptions) -> String` | `TranscriptCleanup.removeDisfluencies(_ text: String, options: CleanupStageOptions) -> String` |
-| `spoken_forms` | `spoken_forms::write_spoken_forms(text: &str, options: &StageOptions) -> String` | `SpokenForms.apply(_ text: String, options: CleanupStageOptions) -> String` |
+| Stage | Function |
+| --- | --- |
+| options | `transcript_cleanup::StageOptions { language: String, format: polish_input::Format, dictionary: Vec<DictionaryEntry> }` |
+| entry | `dictionary_match::DictionaryEntry { term: String, misspellings: Vec<String> }` |
+| `dictionary` | `dictionary_match::apply_dictionary(text: &str, options: &StageOptions) -> String` |
+| `phonetic_key` | `dictionary_match::phonetic_key(text: &str) -> String` |
+| `deletions` | `transcript_cleanup::remove_disfluencies(text: &str, options: &StageOptions) -> String` |
+| `spoken_forms` | `spoken_forms::write_spoken_forms(text: &str, options: &StageOptions) -> String` |
 
-The Swift functions may keep their token-based internals. `TranscriptCleanup`
-already works on tokens and records edits; `removeDisfluencies` is the
-string-in, string-out entry point that the test calls. The Rust `tidy` keeps
-its stray full stop and stray capital rules, and calls `remove_disfluencies`
-for the deletions.
+The pipeline runs the stages on tokens and records an edit for each change.
+These string-in, string-out functions are the entry points that the corpus
+test calls. `transcript_cleanup::tidy` keeps its stray full stop and stray
+capital rules, and calls the same deletions.
 
 ## Words, lines and output
 
