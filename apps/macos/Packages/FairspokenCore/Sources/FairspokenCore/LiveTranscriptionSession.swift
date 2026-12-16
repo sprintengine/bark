@@ -5,10 +5,12 @@ import Synchronization
 ///
 /// Every `interval` the audio not yet in a finished segment (the tail) is decoded again by
 /// the same engine that makes the final transcript, and `onText` gets the running text.
-/// Once the tail reaches 12 s it is cut at a pause (`LiveSegmenter`) and that segment is
-/// decoded once, so a decode never exceeds Parakeet's 15 s window however long the dictation.
-/// Only the latest audio is ever decoded: a decode that is still running when the next tick
-/// comes simply delays it, so work never queues up. Silence after the last decode is skipped.
+/// Once the tail is between 7 and 12 s long it is cut at a pause (`LiveSegmenter`) and that
+/// segment is decoded once, so a decode never exceeds Parakeet's 15 s window however long the
+/// dictation. Only the latest audio is ever decoded: a decode that is still running when the
+/// next tick comes simply delays it, so work never queues up. Silence after the last decode is
+/// skipped. With a `VoiceActivityTracker`, pauses and silence are what it found; without one,
+/// or when its model fails, they are judged by loudness.
 ///
 /// The transcript `finish` returns is the same whole-recording pass `LocalBatchSession`
 /// makes, so the live text never costs accuracy.
@@ -51,15 +53,18 @@ public final class LiveTranscriptionSession: TranscriptionSession, @unchecked Se
     private let options: TranscriptionRequestOptions
     private let timing: Timing
     private let segmenter: LiveSegmenter
+    private let voiceActivity: VoiceActivityTracker?
     private let onText: @Sendable (String) -> Void
     private let state = Mutex(State())
 
     public init(engine: any SpeechEngine, options: TranscriptionRequestOptions, timing: Timing = Timing(),
-                segmenter: LiveSegmenter = LiveSegmenter(), onText: @escaping @Sendable (String) -> Void) {
+                segmenter: LiveSegmenter = LiveSegmenter(), voiceActivity: VoiceActivityTracker? = nil,
+                onText: @escaping @Sendable (String) -> Void) {
         self.engine = engine
         self.options = options
         self.timing = timing
         self.segmenter = segmenter
+        self.voiceActivity = voiceActivity
         self.onText = onText
         let worker = Task.detached(priority: .utility) { [weak self] in
             guard let self else { return }
@@ -121,7 +126,9 @@ public final class LiveTranscriptionSession: TranscriptionSession, @unchecked Se
             guard count - decodedEnd >= minimumNew, count - segmentStart >= minimum else { continue }
 
             // Nothing but silence since a decode that itself ended in silence: the text can't change.
-            let quiet = state.withLock { s in LiveTranscript.isQuiet(s.samples[min(decodedEnd, count)..<count]) }
+            let activity = voiceActivity?.snapshot
+            let quiet = activity.map { !$0.hasSpeech(in: min(decodedEnd, count)..<count) }
+                ?? state.withLock { s in LiveTranscript.isQuiet(s.samples[min(decodedEnd, count)..<count]) }
             if quiet, endedQuiet {
                 state.withLock { $0.stats.skippedQuiet += 1 }
                 continue
@@ -129,7 +136,7 @@ public final class LiveTranscriptionSession: TranscriptionSession, @unchecked Se
 
             let started = ContinuousClock.now
             var tail = state.withLock { Array($0.samples[segmentStart..<count]) }
-            if let cut = segmenter.cutPoint(tail[...], sampleRate: Self.sampleRate),
+            if let cut = segmenter.cutPoint(tail[...], sampleRate: Self.sampleRate, activity: activity, offset: segmentStart),
                let text = await decode(Array(tail[..<cut])) {
                 segments.append(text)
                 segmentStart += cut
@@ -144,7 +151,8 @@ public final class LiveTranscriptionSession: TranscriptionSession, @unchecked Se
                 tailText = ""
             }
             decodedEnd = count
-            endedQuiet = LiveTranscript.isQuiet(tail.suffix(quietEnd))
+            endedQuiet = activity.map { !$0.hasSpeech(in: max(0, count - quietEnd)..<count) }
+                ?? LiveTranscript.isQuiet(tail.suffix(quietEnd))
             let elapsed = ContinuousClock.now - started
             pause = max(timing.interval, elapsed * timing.dutyFactor - elapsed)
 

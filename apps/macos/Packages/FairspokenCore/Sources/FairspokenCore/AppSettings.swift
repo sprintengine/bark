@@ -122,6 +122,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// The subset of `vocabularyHints` the edit watcher added, shown with a "Learned" marker. A
     /// separate list keeps `vocabularyHints` a plain string array for every other reader.
     public var learnedVocabularyHints: [String] = []
+    /// Find speech with a voice activity model (Silero VAD) rather than by loudness alone: it
+    /// decides that a recording held no speech, trims the silence before and after it, and
+    /// picks the pauses where long dictations are cut. Off, or when the model is missing or
+    /// fails, the energy thresholds decide as before (`vad_enabled` in Rust, on by default).
+    public var vadEnabled = true
 
     // Mac-only (ignored by the Rust app).
     /// Download links for models, by model id (`SpeechModelCatalog`): an archive of the model's
@@ -195,6 +200,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         trainingCapture = c.lenient(Bool.self, .trainingCapture) ?? d.trainingCapture
         learnFromEdits = c.lenient(Bool.self, .learnFromEdits) ?? d.learnFromEdits
         learnedVocabularyHints = c.lenient([String].self, .learnedVocabularyHints) ?? d.learnedVocabularyHints
+        vadEnabled = c.lenient(Bool.self, .vadEnabled) ?? d.vadEnabled
         modelLinks = c.lenient([String: String].self, .modelLinks) ?? d.modelLinks
         restoreClipboard = c.lenient(Bool.self, .restoreClipboard) ?? d.restoreClipboard
         trainingDataFolder = c.lenient(String.self, .trainingDataFolder) ?? d.trainingDataFolder

@@ -20,6 +20,12 @@ public struct AudioStats: Equatable, Sendable {
 
 /// Rejects recordings that cannot contain a dictation, with the Rust app's thresholds
 /// (`MIN_RECORDING_SECONDS`, `SILENCE_RMS_THRESHOLD`, `SILENCE_PEAK_THRESHOLD` in lib.rs).
+///
+/// The energy thresholds only catch a microphone that heard nothing at all. A fan, traffic or
+/// a busy room is loud enough to pass them, and the speech model then tends to make words up
+/// from the noise. So when voice activity detection ran on the recording, a recording in which
+/// it found no speech is silent too. When it didn't run (turned off, the model missing or
+/// failed), the energy thresholds decide alone, as before.
 public enum RecordingGate {
     public static let minimumSeconds = 0.35
     public static let silenceRMS: Float = 0.001
@@ -31,9 +37,10 @@ public enum RecordingGate {
         case silent
     }
 
-    public static func evaluate(_ stats: AudioStats) -> Verdict {
+    public static func evaluate(_ stats: AudioStats, speech: VoiceActivity? = nil) -> Verdict {
         if stats.durationSeconds < minimumSeconds { return .tooShort }
         if stats.rms < silenceRMS && stats.peak < silencePeak { return .silent }
+        if let speech, !speech.hasSpeech { return .silent }
         return .accept
     }
 }
