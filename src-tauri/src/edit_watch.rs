@@ -59,7 +59,7 @@ fn contains_words(text: &str, phrase: &str) -> bool {
 #[cfg(target_os = "macos")]
 mod platform {
     use super::{contains_words, Dictation};
-    use crate::app_categories::{categorize, AppCategory};
+    use bark_core::app_categories::{categorize, AppCategory};
     use crate::edit_diff::{classify, EditOutcome, InsertionAnchor};
     use crate::macos_ax::{self, WatchedElement, WatchedField};
     use crate::settings::Settings;

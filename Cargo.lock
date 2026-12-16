@@ -315,13 +315,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bark-core-ffi"
-version = "0.1.0"
-dependencies = [
- "bark-core",
-]
-
-[[package]]
 name = "base64"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1453,6 +1446,7 @@ name = "fairspoken"
 version = "0.1.0"
 dependencies = [
  "arboard",
+ "bark-core",
  "base64 0.22.1",
  "core-foundation 0.10.1",
  "core-graphics",

@@ -4,9 +4,10 @@
 //! error, timeout, or suspicious response falls back to the raw transcript
 //! and the pipeline continues exactly as if polish were off.
 
-use crate::app_categories::{categorize, AppCategory};
-use crate::polish_input::Format;
 use crate::settings::{cloud_url, Settings, CLOUD_UNAVAILABLE};
+use bark_core::app_categories::AppCategory;
+use bark_core::polish::{polish_gate, GateRefusal, PolishGate, PolishTargetApp};
+use bark_core::polish_input::Format;
 use reqwest::blocking::Client;
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION};
 use serde::{Deserialize, Serialize};
@@ -33,43 +34,6 @@ pub fn shared_client() -> Result<&'static Client, String> {
         })
         .as_ref()
         .map_err(Clone::clone)
-}
-
-/// Resolve the polish tone for a category from the user's `polish_tones`
-/// setting; missing key = "default".
-pub fn tone_for_category(settings: &Settings, category: AppCategory) -> String {
-    settings
-        .polish_tones
-        .get(category.id())
-        .cloned()
-        .unwrap_or_else(|| "default".to_string())
-}
-
-/// Which `polish_tones` row applies. A recognised app keeps its own category;
-/// a browser or unknown app (`Other`) takes the category of the format decided
-/// for it, so a Gmail tab uses the Email tone and Slack in a browser the
-/// Messaging tone.
-pub fn tone_category(app: AppCategory, format: Format) -> AppCategory {
-    if app != AppCategory::Other {
-        return app;
-    }
-    match format {
-        Format::Email => AppCategory::Email,
-        Format::Chat => AppCategory::Messaging,
-        Format::Document | Format::Notes => AppCategory::Docs,
-        Format::Code => AppCategory::Code,
-        Format::Plain => AppCategory::Other,
-    }
-}
-
-/// The app the transcript will be pasted into (platform-neutral mirror of
-/// `macos_input::FrontmostApp`), with the layout decided for it at recording
-/// start (`format_context`).
-#[derive(Clone, Debug)]
-pub struct PolishTargetApp {
-    pub bundle_id: String,
-    pub name: String,
-    pub format: Format,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -174,9 +138,11 @@ fn surrounding_text<'a>(
     caret_context: Option<&'a str>,
 ) -> Option<&'a str> {
     let present = |text: &&str| !text.trim().is_empty();
-    lead_in
-        .filter(present)
-        .or_else(|| caret_context.filter(present).filter(|_| settings.context_awareness))
+    lead_in.filter(present).or_else(|| {
+        caret_context
+            .filter(present)
+            .filter(|_| settings.context_awareness)
+    })
 }
 fn maybe_polish_impl(
     raw_transcript: &str,
@@ -193,13 +159,14 @@ fn maybe_polish_impl(
     }
     let PolishGate { category, tone, .. } = match polish_gate(
         raw_transcript,
-        settings,
+        settings.polish_enabled,
+        &settings.polish_tones,
         target_app,
         POLISH_MAX_CHARS,
         "transcript too long",
     ) {
         Ok(gate) => gate,
-        Err(decision) => return decision,
+        Err(refusal) => return refusal.into(),
     };
     if cloud_url().is_none() {
         return PolishDecision::Skipped("Bark Cloud is not available in this build");
@@ -242,70 +209,27 @@ fn maybe_polish_impl(
     }
 }
 
-/// What the shared pre-polish checks decided about a pass.
-pub struct PolishGate {
-    pub category: AppCategory,
-    pub format: Format,
-    pub tone: String,
-}
-
-/// The checks every provider makes before a pass, in order: polish on, a
-/// transcript to polish, no longer than `max_chars` (`too_long` is the skip
-/// reason; the limit is the provider's own), not a terminal, and a tone that
-/// is not "off". Provider-specific checks (a cloud token, a cloud endpoint)
-/// stay with the provider.
-pub fn polish_gate(
-    raw: &str,
-    settings: &Settings,
-    target: Option<&PolishTargetApp>,
-    max_chars: usize,
-    too_long: &'static str,
-) -> Result<PolishGate, PolishDecision> {
-    if !settings.polish_enabled {
-        return Err(PolishDecision::Disabled);
-    }
-    if raw.trim().is_empty() {
-        return Err(PolishDecision::Skipped("empty transcript"));
-    }
-    if raw.chars().count() > max_chars {
-        return Err(PolishDecision::Skipped(too_long));
-    }
-    let category = target
-        .map(|app| categorize(&app.bundle_id))
-        .unwrap_or(AppCategory::Other);
-    if category == AppCategory::Terminal {
-        return Err(PolishDecision::Skipped("terminal app frontmost"));
-    }
-    let format = target.map(|app| app.format).unwrap_or_default();
-    let tone = tone_for_category(settings, tone_category(category, format));
-    if tone == "off" {
-        return Err(PolishDecision::Skipped("polish is off for this app type"));
-    }
-    Ok(PolishGate {
-        category,
-        format,
-        tone,
-    })
-}
-
-/// The guards every provider applies to a polished `output`, checked against
-/// exactly the text the model was given (`input`: the raw transcript for the
-/// cloud, the tidied one locally — tidying never adds a word, so a term
-/// grounded in it was spoken). The reason reads after "polish".
+/// The guards that the cloud pass applies to a polished `output`: the shared
+/// dictionary guard (`bark_core::polish::vocabulary_guard`), then the
+/// vocabulary packs' check for pack terms nobody said and for one medicine
+/// turned into another. The reason reads after "polish".
 pub fn polish_guards(
     input: &str,
     output: &str,
     vocabulary: &[String],
     enabled_packs: &[String],
 ) -> Result<(), String> {
-    // Whatever the model, a dictionary term nobody said is invented.
-    if let Some(term) = crate::transcript_cleanup::ungrounded_vocabulary(input, output, vocabulary) {
-        return Err(format!(
-            "inserted the dictionary term \"{term}\" that was not spoken"
-        ));
-    }
-    // Pack terms nobody said, and one medicine turned into another.
+    bark_core::polish::vocabulary_guard(input, output, vocabulary)?;
     crate::vocabulary_packs::check_polish(input, output, enabled_packs)
+}
+
+impl From<GateRefusal> for PolishDecision {
+    fn from(refusal: GateRefusal) -> Self {
+        match refusal {
+            GateRefusal::Disabled => PolishDecision::Disabled,
+            GateRefusal::Skipped(reason) => PolishDecision::Skipped(reason),
+        }
+    }
 }
 
 fn polish_transcript(
@@ -317,9 +241,8 @@ fn polish_transcript(
     surrounding_text: Option<&str>,
     span: Option<&crate::note_debug::Span>,
 ) -> Result<PolishResponse, String> {
-    let base_url =
-        reqwest::Url::parse(&cloud_url().ok_or_else(|| CLOUD_UNAVAILABLE.to_string())?)
-            .map_err(|err| format!("invalid cloud URL: {err}"))?;
+    let base_url = reqwest::Url::parse(&cloud_url().ok_or_else(|| CLOUD_UNAVAILABLE.to_string())?)
+        .map_err(|err| format!("invalid cloud URL: {err}"))?;
     let url = base_url
         .join("v1/polish")
         .map_err(|err| format!("invalid polish URL: {err}"))?;
@@ -510,27 +433,19 @@ mod tests {
         );
         // Text read from the field stays on the device without consent.
         assert_eq!(surrounding_text(&settings, None, Some("Dear Sam,")), None);
-        assert_eq!(surrounding_text(&settings, Some("  "), Some("Dear Sam,")), None);
+        assert_eq!(
+            surrounding_text(&settings, Some("  "), Some("Dear Sam,")),
+            None
+        );
         settings.context_awareness = true;
-        assert_eq!(surrounding_text(&settings, Some(""), Some("Dear Sam,")), Some("Dear Sam,"));
-        assert_eq!(surrounding_text(&settings, Some("Okay."), Some("Dear Sam,")), Some("Okay."));
-    }
-
-    #[test]
-    fn the_shared_gate_takes_each_providers_length_limit() {
-        let long = "a ".repeat(2500);
-        assert!(matches!(
-            polish_gate(&long, &polish_settings(), None, POLISH_MAX_CHARS, "cloud limit"),
-            Err(PolishDecision::Skipped("cloud limit"))
-        ));
-        let gate = polish_gate(&long, &polish_settings(), None, 8000, "local limit")
-            .unwrap_or_else(|_| panic!("within the local limit"));
-        assert_eq!(gate.category, AppCategory::Other);
-        assert_eq!(gate.tone, "default");
-        assert!(matches!(
-            polish_gate("hi", &Settings::default(), None, 8000, "x"),
-            Err(PolishDecision::Disabled)
-        ));
+        assert_eq!(
+            surrounding_text(&settings, Some(""), Some("Dear Sam,")),
+            Some("Dear Sam,")
+        );
+        assert_eq!(
+            surrounding_text(&settings, Some("Okay."), Some("Dear Sam,")),
+            Some("Okay.")
+        );
     }
 
     #[test]
@@ -592,43 +507,7 @@ mod tests {
     }
 
     #[test]
-    fn tone_resolution_reads_the_setting_with_default_fallback() {
-        let mut settings = polish_settings();
-        settings
-            .polish_tones
-            .insert("messaging".to_string(), "casual".to_string());
-
-        assert_eq!(
-            tone_for_category(&settings, AppCategory::Messaging),
-            "casual"
-        );
-        assert_eq!(tone_for_category(&settings, AppCategory::Email), "default");
-    }
-
-    #[test]
     fn a_browser_takes_the_tone_of_its_decided_format() {
-        assert_eq!(
-            tone_category(AppCategory::Other, Format::Email),
-            AppCategory::Email
-        );
-        assert_eq!(
-            tone_category(AppCategory::Other, Format::Chat),
-            AppCategory::Messaging
-        );
-        assert_eq!(
-            tone_category(AppCategory::Other, Format::Notes),
-            AppCategory::Docs
-        );
-        assert_eq!(
-            tone_category(AppCategory::Other, Format::Plain),
-            AppCategory::Other
-        );
-        // A recognised app keeps its own row whatever the format.
-        assert_eq!(
-            tone_category(AppCategory::Messaging, Format::Email),
-            AppCategory::Messaging
-        );
-
         // Email tone "off" now covers a Gmail tab too.
         let mut settings = polish_settings();
         settings

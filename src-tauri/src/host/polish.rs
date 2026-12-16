@@ -6,11 +6,13 @@
 //! text and `polished: false`, which is not an error.
 
 use super::*;
-use crate::local_models::{LocalModels, LOCAL_POLISH_MAX_CHARS};
+use crate::local_models::LocalModels;
 use crate::model_link::ModelLink;
-use crate::polish::{PolishDecision, PolishTargetApp};
-use crate::polish_input::Format;
+use crate::polish::PolishDecision;
 use crate::settings::PolishProvider;
+use bark_core::polish::PolishTargetApp;
+use bark_core::polish::LOCAL_POLISH_MAX_CHARS;
+use bark_core::polish_input::Format;
 use std::sync::atomic::AtomicBool;
 use std::sync::OnceLock;
 
@@ -177,11 +179,11 @@ impl PolishRequest {
             .and_then(|app| app.tone.as_deref())
         {
             let target = self.target();
-            let category = crate::app_categories::categorize(
+            let category = bark_core::app_categories::categorize(
                 target.as_ref().map_or("", |app| app.bundle_id.as_str()),
             );
             let format = target.map(|app| app.format).unwrap_or_default();
-            let row = crate::polish::tone_category(category, format);
+            let row = bark_core::polish::tone_category(category, format);
             settings
                 .polish_tones
                 .insert(row.id().to_string(), tone.trim().to_string());
@@ -377,7 +379,7 @@ pub(super) fn handle_polish(mut request: Request, runtime: &HostRuntime) -> Resu
 pub(super) fn polish_text(request: &PolishRequest, polish: Option<&HostPolish>) -> PolishResponse {
     let raw = request.text.as_str();
     let settings = request.settings(polish.map_or("", |polish| polish.model));
-    let tidied = crate::transcript_cleanup::tidy(
+    let tidied = bark_core::transcript_cleanup::tidy(
         raw,
         &settings.language,
         &crate::vocabulary_packs::capitalised_terms(raw, &settings),
@@ -418,7 +420,7 @@ pub(super) fn polish_text(request: &PolishRequest, polish: Option<&HostPolish>) 
         }
     }
     PolishResponse {
-        text: fit_to_cursor(
+        text: bark_core::cursor::fit_to_cursor(
             raw,
             &text,
             request.surrounding_text.as_deref(),
@@ -427,25 +429,6 @@ pub(super) fn polish_text(request: &PolishRequest, polish: Option<&HostPolish>) 
         polished: steps.contains(&"model"),
         steps,
     }
-}
-
-/// Fits the edges of `text` to where it is inserted, without a model. After
-/// text that ends mid-sentence, a capital that the cleanup added comes off
-/// (`transcript_cleanup::repair_fragment_edges`, as the desktop does). Before
-/// text that carries on the same sentence (it starts with a lowercase letter
-/// or with `,`, `;`, `:` or `)`), a final period that was not spoken comes off.
-fn fit_to_cursor(raw: &str, text: &str, before: Option<&str>, after: Option<&str>) -> String {
-    let mut text = match before.filter(|before| !before.trim().is_empty()) {
-        Some(before) => crate::transcript_cleanup::repair_fragment_edges(raw, text, before, true),
-        None => text.to_string(),
-    };
-    let continues = after
-        .and_then(|after| after.trim_start().chars().next())
-        .is_some_and(|c| c.is_lowercase() || matches!(c, ',' | ';' | ':' | ')'));
-    if continues && text.ends_with('.') && !text.ends_with("..") && !raw.trim_end().ends_with('.') {
-        text.pop();
-    }
-    text
 }
 
 #[cfg(test)]
@@ -486,7 +469,9 @@ mod tests {
         assert_eq!(
             answer,
             PolishResponse {
-                text: "So i think we should go with the second option".to_string(),
+                // A lowercase filler hands no capital on
+                // (shared/cleanup-conformance, "Repairs at the seam").
+                text: "so i think we should go with the second option".to_string(),
                 polished: false,
                 steps: vec!["tidy"],
             }
@@ -510,12 +495,12 @@ mod tests {
         middle.after_text = Some(", unless it rains.".to_string());
         assert_eq!(polish_text(&middle, None).text, "and then we ship it");
         middle.surrounding_text = Some("We test it on Monday.".to_string());
-        assert_eq!(polish_text(&middle, None).text, "And then we ship it");
+        assert_eq!(polish_text(&middle, None).text, "and then we ship it");
 
         // A model's period comes off inside a sentence and stays before a new one.
         let raw = "and then we ship it";
         let model = "And then we ship it.";
-        let fit = |before, after| fit_to_cursor(raw, model, before, after);
+        let fit = |before, after| bark_core::cursor::fit_to_cursor(raw, model, before, after);
         assert_eq!(
             fit(Some("We test it on Monday"), Some(", unless it rains.")),
             "and then we ship it"
@@ -528,7 +513,7 @@ mod tests {
         assert_eq!(fit(Some("  "), Some("")), "And then we ship it.");
         // A period that was spoken stays.
         assert_eq!(
-            fit_to_cursor("we ship it.", "We ship it.", None, Some(", then")),
+            bark_core::cursor::fit_to_cursor("we ship it.", "We ship it.", None, Some(", then")),
             "We ship it."
         );
     }
@@ -537,7 +522,7 @@ mod tests {
     fn a_model_that_is_not_installed_leaves_the_tidied_text() {
         let dir = tempfile::tempdir().unwrap();
         let polish = HostPolish::for_tests(dir.path().to_path_buf(), "qwen3.5-0.8b");
-        let mut english = request("um hello there");
+        let mut english = request("Um hello there");
         english.language = Some("en".to_string());
         let answer = polish_text(&english, Some(&polish));
         assert_eq!(answer.text, "Hello there");
@@ -608,7 +593,7 @@ mod tests {
         assert_eq!(
             answer,
             serde_json::json!({
-                "text": "So i think we should go with the second option",
+                "text": "so i think we should go with the second option",
                 "polished": false,
                 "steps": ["tidy"],
             })

@@ -378,7 +378,7 @@ fn context_tail(sealed: &str) -> String {
 /// or a sign-off block that opens the later one ("Thanks,\nSam"). Flattening
 /// those with a space would undo the email layout the model was asked for.
 fn join(previous: &str, next: &str) -> String {
-    use crate::transcript_cleanup::is_salutation_line;
+    use bark_core::transcript_cleanup::is_salutation_line;
     let previous = previous.trim_end();
     let next = next.trim();
     if previous.is_empty() {

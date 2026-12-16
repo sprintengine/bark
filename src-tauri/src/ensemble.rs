@@ -210,7 +210,7 @@ pub struct Merged {
 /// retrieval (the vocabulary packs' phonetic index) can replace it in one
 /// place.
 pub fn vocabulary_terms(text: &str, dictionary: &[String]) -> Vec<String> {
-    crate::transcript_cleanup::relevant_vocabulary(text, dictionary)
+    bark_core::vocabulary::relevant_vocabulary(text, dictionary)
 }
 
 /// Whisper's prompt window is 224 tokens; this leaves room for the prefix.

@@ -7,7 +7,7 @@
 //! Offsets are chars except where noted: Accessibility reports UTF-16 code
 //! units, which are converted once in `InsertionAnchor::from_field`.
 
-use crate::transcript_cleanup::misheard_as;
+use bark_core::vocabulary::misheard_as;
 
 /// Text kept on each side of an insertion to find it again later. It lives
 /// only in memory until the watch is evaluated, and is never persisted.

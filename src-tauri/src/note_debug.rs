@@ -1,5 +1,6 @@
 //! Opt-in development recording evidence. No audio, credentials or headers.
-use crate::polish::{PolishDecision, PolishTargetApp};
+use crate::polish::PolishDecision;
+use bark_core::polish::PolishTargetApp;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};

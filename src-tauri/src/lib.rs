@@ -1,4 +1,3 @@
-mod app_categories;
 mod app_dirs;
 mod audio;
 // Consumed by the macOS-only AX integration; compiled everywhere so the pure
@@ -38,7 +37,6 @@ mod onboarding;
 mod phonetic_index;
 mod polish;
 mod polish_adapters;
-mod polish_input;
 mod polish_stream;
 mod post_processing;
 mod preview;
@@ -51,7 +49,6 @@ mod super_mode;
 mod super_mode_eval;
 mod tailnet_discovery;
 mod training_capture;
-mod transcript_cleanup;
 mod transcript_history;
 mod transcription;
 mod updates;
@@ -68,6 +65,7 @@ use dictation_lifecycle::{
 };
 use models::{ModelPrepareProgress, ModelService, ModelStatus, SttModel};
 use notes::{NewNote, Note, NotesService};
+use bark_core::{app_categories, polish_input};
 use post_processing::apply_transcript_post_processing;
 use remote_transcription::{
     start_remote_streaming_session,
@@ -1937,13 +1935,13 @@ fn commit_dictation(
     // (event-logged): polish must never turn a successful dictation into a
     // failure.
     #[cfg(target_os = "macos")]
-    let frontmost_app = macos_input::frontmost_app().map(|app| polish::PolishTargetApp {
+    let frontmost_app = macos_input::frontmost_app().map(|app| bark_core::polish::PolishTargetApp {
         format: format_decision.for_target(&app.bundle_id).format,
         bundle_id: app.bundle_id,
         name: app.name,
     });
     #[cfg(not(target_os = "macos"))]
-    let frontmost_app: Option<polish::PolishTargetApp> = None;
+    let frontmost_app: Option<bark_core::polish::PolishTargetApp> = None;
     let format_record = settings.polish_enabled.then(|| match &frontmost_app {
         Some(app) => format_decision.for_target(&app.bundle_id),
         None => format_decision.clone(),
@@ -1961,7 +1959,7 @@ fn commit_dictation(
     #[cfg(target_os = "macos")]
     let caret_context = focused_read.as_mut().and_then(|read| read.caret.take());
     #[cfg(not(target_os = "macos"))]
-    let caret_context: Option<ax_context::CaretContext> = None;
+    let caret_context: Option<bark_core::cursor::CaretContext> = None;
 
     if let Some(trace) = &trace {
         trace.event("accessibility-caret", serde_json::json!({"enabled":settings.context_awareness,"status":if !settings.context_awareness { "disabled" } else if caret_context.is_some() { "read" } else { "unavailable-excluded-or-timeout" },"before":caret_context.as_ref().map(|c|&c.before),"afterChar":caret_context.as_ref().and_then(|c|c.after_char),"sentToPolish":"Only before is supplied to the final polish pass; afterChar is used for paste spacing."}));
@@ -2152,7 +2150,7 @@ fn commit_dictation(
     #[cfg(target_os = "macos")]
     let clipboard_text = match caret_context.as_ref() {
         Some(context) if will_insert_at_cursor => {
-            ax_context::adjust_for_caret(&transcript, context, &settings.vocabulary_hints)
+            bark_core::cursor::adjust_for_caret(&transcript, context, &settings.vocabulary_hints)
         }
         _ => transcript_clipboard_text(&transcript),
     };
@@ -3373,7 +3371,7 @@ fn run_polish_pass(
     job: &polish_stream::TailJob,
     caret_context: Option<&str>,
     settings: &Settings,
-    target: Option<&polish::PolishTargetApp>,
+    target: Option<&bark_core::polish::PolishTargetApp>,
     cancel: &AtomicBool,
     span: Option<&note_debug::Span>,
 ) -> polish::PolishDecision {
@@ -3409,7 +3407,7 @@ fn pass_text(
     is_final: bool,
 ) -> String {
     match decision {
-        polish::PolishDecision::Polished(outcome) => transcript_cleanup::repair_fragment_edges(
+        polish::PolishDecision::Polished(outcome) => bark_core::cursor::repair_fragment_edges(
             &job.raw,
             &outcome.text,
             lead_in,
@@ -3449,13 +3447,13 @@ fn start_transcript_preview_forwarder(
         let trace = trace.clone();
         thread::spawn(move || {
             #[cfg(target_os = "macos")]
-            let mut target = macos_input::frontmost_app().map(|a| polish::PolishTargetApp {
+            let mut target = macos_input::frontmost_app().map(|a| bark_core::polish::PolishTargetApp {
                 bundle_id: a.bundle_id,
                 name: a.name,
                 format: polish_input::Format::Plain,
             });
             #[cfg(not(target_os = "macos"))]
-            let mut target: Option<polish::PolishTargetApp> = None;
+            let mut target: Option<bark_core::polish::PolishTargetApp> = None;
             if settings.polish_provider == settings::PolishProvider::Local {
                 // Load cleanup weights alongside capture and ASR initialization.
                 let _ = app

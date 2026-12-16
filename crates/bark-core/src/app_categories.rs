@@ -1,4 +1,5 @@
-//! Frontmost-app category mapping for the AI polish pass: the same dictation
+//! The kind of app that a dictation goes to, from its bundle id. The polish
+//! pass and the style rules use it: the same dictation
 //! should come out conversational in Slack and as complete sentences in Mail.
 //! The table is data + a unit test — extend it with one-line PRs, never guess
 //! at runtime. Browsers stay `Other` on purpose: a browser tab's purpose is
@@ -87,7 +88,10 @@ mod tests {
 
     #[test]
     fn categorize_matrix() {
-        assert_eq!(categorize("com.tinyspeck.slackmacgap"), AppCategory::Messaging);
+        assert_eq!(
+            categorize("com.tinyspeck.slackmacgap"),
+            AppCategory::Messaging
+        );
         assert_eq!(categorize("com.apple.mail"), AppCategory::Email);
         assert_eq!(categorize("com.apple.Notes"), AppCategory::Docs);
         assert_eq!(categorize("com.microsoft.VSCode"), AppCategory::Code);

@@ -130,7 +130,9 @@ pub fn user_turn(transcript: &str, spelling: &[String], layout: Layout) -> Strin
     if layout.tone != Tone::Neutral {
         content.push_str(&format!("<tone>{}</tone>\n", layout.tone.id()));
     }
-    content.push_str(&format!("<transcript>{transcript}</transcript>\n\n{ANCHOR}"));
+    content.push_str(&format!(
+        "<transcript>{transcript}</transcript>\n\n{ANCHOR}"
+    ));
     content
 }
 
