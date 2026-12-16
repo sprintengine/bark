@@ -109,7 +109,7 @@ export interface LibraryRow {
   installed: boolean;
   inUse: boolean;
   favorite: boolean;
-  location: "local" | "host" | "cloud";
+  location: "local" | "host";
   searchText: string;
 }
 

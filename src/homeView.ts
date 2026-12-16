@@ -15,7 +15,7 @@ import { notice } from "./confirmDialog";
 interface HomeSettings {
   recordingShortcut: string;
   recordingShortcutMode: "toggle" | "push-to-talk";
-  transcriptionLocation: "local" | "remote-host" | "cloud";
+  transcriptionLocation: "local" | "remote-host";
   model: string;
   remoteUrl: string;
   audioDevice: string;
@@ -239,10 +239,9 @@ function grow_row(title: string, b: HTMLElement, detail: string | null, control:
 function renderModel(): void {
   if (!settings) return;
   const remote = settings.transcriptionLocation === "remote-host";
-  const cloud = settings.transcriptionLocation === "cloud";
-  engineName.textContent = remote ? "Bark Server" : cloud ? "Bark Cloud" : speechModelShortName(settings.model);
-  engineWhere.textContent = remote || cloud ? "" : "This PC";
-  engineWhere.hidden = remote || cloud;
+  engineName.textContent = remote ? "Bark Server" : speechModelShortName(settings.model);
+  engineWhere.textContent = remote ? "" : "This computer";
+  engineWhere.hidden = remote;
   document.getElementById("engineChip")!.querySelector("svg")!.outerHTML = icon(remote ? "server" : "laptop", 1.6);
 
   const info = speechInfo(settings.model);
@@ -255,7 +254,7 @@ function renderModel(): void {
     const use = document.createElement("button");
     use.type = "button";
     use.className = "btn";
-    use.textContent = remote ? "Use This PC" : "Use Bark Server";
+    use.textContent = remote ? "Use This Computer" : "Use Bark Server";
     use.addEventListener("click", () => {
       (document.querySelector<HTMLButtonElement>(`#locationSeg [data-value="${remote ? "local" : "remote-host"}"]`))?.click();
     });

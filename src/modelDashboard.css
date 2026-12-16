@@ -167,7 +167,7 @@
 .model-steps i { width: 9px; height: 6px; border-radius: 2px; background: var(--crystal-track); }
 .model-steps i.on { background: var(--crystal-accent); }
 .model-where { white-space: nowrap; }
-.model-where--host, .model-where--cloud { color: var(--crystal-ink); }
+.model-where--host { color: var(--crystal-ink); }
 .model-action-cell { display: flex; justify-content: flex-end; }
 .model-action.is-quiet { background: transparent; border-color: transparent; box-shadow: none; color: var(--crystal-accent); }
 .model-action.is-quiet:hover:not(:disabled) { background: var(--crystal-tint); color: var(--crystal-accent); }

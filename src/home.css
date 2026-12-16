@@ -478,7 +478,6 @@ input[type="checkbox"]:not(.switch) { accent-color: var(--accent); width: 16px; 
 .vt-preview { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--border); }
 .vt-preview .ph { display: flex; align-items: baseline; gap: 8px; color: var(--text-secondary); font-size: var(--fs-meta); }
 .vt-preview .ph .mode { color: var(--text-muted); font-variant-numeric: tabular-nums slashed-zero; }
-.vt-preview .ph .mode-tag { margin-left: auto; color: var(--text-muted); font-size: var(--fs-micro); }
 .vt-preview .ptext { margin-top: 8px; color: var(--text-secondary); font-size: 15px; line-height: 1.7; font-family: var(--font-brand); }
 .vt-preview .ptext.empty { color: var(--text-muted); }
 

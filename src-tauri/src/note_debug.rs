@@ -1,6 +1,5 @@
 //! Opt-in development recording evidence. No audio, credentials or headers.
 use crate::polish::PolishDecision;
-use bark_core::polish::PolishTargetApp;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -102,7 +101,15 @@ impl Trace {
         state.metadata.clipboard_text = Some(clipboard.into());
         state.metadata.clone()
     }
-    pub fn span(&self, phase: &str, raw: &str, target: Option<&PolishTargetApp>) -> Span {
+    /// A polish pass in the trace. Only the polish benchmarks start one now:
+    /// a dictation's passes run on its server.
+    #[cfg(test)]
+    pub fn span(
+        &self,
+        phase: &str,
+        raw: &str,
+        target: Option<&bark_core::polish::PolishTargetApp>,
+    ) -> Span {
         let id = self.event("polish-start", json!({"phase":phase,"input":raw,"targetApp":target.map(|a|json!({"name":a.name,"bundleId":a.bundle_id,"format":a.format}))}));
         Span {
             trace: self.clone(),
@@ -124,7 +131,7 @@ impl Span {
     pub fn finish(&self, raw: &str, decision: &PolishDecision) {
         let (status, output, reason) = match decision {
             PolishDecision::Polished(o) => ("polished", o.text.as_str(), None),
-            PolishDecision::Unchanged { .. } => ("unchanged", raw, None),
+            PolishDecision::Unchanged => ("unchanged", raw, None),
             PolishDecision::Disabled => ("disabled", raw, None),
             PolishDecision::Skipped(reason) => ("skipped", raw, Some(reason.to_string())),
             PolishDecision::Rejected(reason) => ("rejected", raw, Some(reason.clone())),

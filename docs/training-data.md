@@ -28,7 +28,7 @@ For each dictation:
 | polished text | the polish model's output, when polish ran and changed anything |
 | final text | what was inserted, after your corrections and snippets |
 | edited text | the dictation as you left it, when the edit watcher (macOS) saw you change it |
-| speech model | the model id (`parakeet-tdt-0.6b-v3`, `large-v3-turbo`…), or `remote-host` / `cloud` |
+| speech model | the model id that the server reported (`parakeet-tdt-0.6b-v3`, `large-v3-turbo`…) |
 | app category | `messaging`, `email`, `docs`, `code`, `terminal` or `other`; never the app's name or window contents |
 | timestamp, duration | epoch seconds, and the audio length in seconds |
 | recorded by | `fairspoken-desktop` on entries this app wrote (not in the export) |

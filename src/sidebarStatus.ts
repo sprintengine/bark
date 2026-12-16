@@ -6,10 +6,10 @@ import { speechModelShortName } from "./speechModels";
 // The sidebar's status card: what transcribes, whether it is ready, and the
 // dictation shortcut. It mirrors state the Settings form already owns: the
 // model's download state (#modelDownload, from modelPreparation.ts) and the
-// host or cloud check (#remoteStatus, #cloudStatus), so it never asks the
-// backend anything the form has not. A click opens where that state is fixed.
+// tailnet host check (#remoteStatus), so it never asks the backend anything
+// the form has not. A click opens where that state is fixed.
 
-type Location = "local" | "remote-host" | "cloud";
+type Location = "local" | "remote-host";
 type Tone = "ok" | "busy" | "error" | "idle";
 interface StatusSettings { transcriptionLocation: Location; model: string; recordingShortcut: string }
 
@@ -19,7 +19,6 @@ const stateLabel = document.getElementById("sidebarStatusState");
 const shortcut = document.getElementById("sidebarShortcut");
 const modelDownload = document.getElementById("modelDownload");
 const remoteStatus = document.getElementById("remoteStatus");
-const cloudStatus = document.getElementById("cloudStatus");
 let settings: StatusSettings | null = null;
 
 // Saved settings from older builds may lack a field; read what is there.
@@ -40,7 +39,7 @@ function localState(): [string, Tone] {
   }
 }
 
-// "studio-mac · Connected · parakeet" reads as "Connected".
+// "build-box · Connected · parakeet" reads as "Connected".
 function remoteState(text: string): [string, Tone] {
   if (/Connected/.test(text)) return ["Connected", "ok"];
   if (/Checking/.test(text)) return ["Checking…", "busy"];
@@ -53,17 +52,15 @@ function render(): void {
   if (!card || !nameLabel || !stateLabel || !settings) return;
   const location = settings.transcriptionLocation;
   const [name, [state, tone]] = location === "remote-host"
-    ? ["My host", remoteState(remoteStatus?.textContent ?? "")]
-    : location === "cloud"
-    ? ["Bark Cloud", remoteState(cloudStatus?.textContent ?? "")]
+    ? ["Bark Server", remoteState(remoteStatus?.textContent ?? "")]
     : [speechModelShortName(settings.model), localState()];
   nameLabel.textContent = name;
   stateLabel.textContent = state;
   card.dataset.state = tone;
-  // Local problems are fixed on Models; host and cloud ones in Settings.
+  // Local problems are fixed on Models; a tailnet host's on the Bark Server page.
   card.dataset.route = location === "local" ? "models" : "settings";
   if (location === "local") delete card.dataset.settingsTarget;
-  else card.dataset.settingsTarget = "transcription";
+  else card.dataset.settingsTarget = "server";
 
   const tokens = accelTokens(settings.recordingShortcut);
   shortcut?.replaceChildren(...tokens.map((token) => {
@@ -72,10 +69,10 @@ function render(): void {
     key.textContent = keyGlyph(token);
     return key;
   }));
-  card.setAttribute("aria-label", `${name}, ${state}. Dictate with ${tokens.map(keyWord).join(" ")}. Opens ${location === "local" ? "Models" : "transcription settings"}.`);
+  card.setAttribute("aria-label", `${name}, ${state}. Dictate with ${tokens.map(keyWord).join(" ")}. Opens ${location === "local" ? "Models" : "Bark Server settings"}.`);
 }
 
-for (const target of [modelDownload, remoteStatus, cloudStatus]) {
+for (const target of [modelDownload, remoteStatus]) {
   if (target) new MutationObserver(render).observe(target, { attributes: true, childList: true, characterData: true, subtree: true });
 }
 

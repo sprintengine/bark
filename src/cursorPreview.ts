@@ -10,8 +10,6 @@ type Snapshot = {
   phase: "idle" | "recording" | "finishing" | "complete";
   text: string;
   polished: boolean;
-  remote: boolean;
-  polishing: boolean;
 };
 type Edit = { kind: "insert" | "delete"; start: number; end: number; text: string; expires: number };
 const box = document.getElementById("cursorPreview")!;
@@ -288,27 +286,6 @@ function polish(value: string): void {
   cleanText = value;
 }
 
-// Passes land in bursts with short gaps between them. Following that signal
-// literally made the brush strobe, so once lit it stays lit through a gap this
-// long; only a real stop puts it out.
-const POLISH_DWELL_MS = 900;
-let polishHold: ReturnType<typeof setTimeout> | undefined;
-
-function setPolishMark(active: boolean, live: boolean): void {
-  clearTimeout(polishHold);
-  if (active) {
-    box.classList.add("is-polishing");
-    return;
-  }
-  // The end of the session is a real stop: settle immediately rather than
-  // leaving the brush glowing over finished text.
-  if (!live) {
-    box.classList.remove("is-polishing");
-    return;
-  }
-  polishHold = setTimeout(() => box.classList.remove("is-polishing"), POLISH_DWELL_MS);
-}
-
 function setActivity(snapshot: Snapshot): void {
   // The sweeping rim tracks the session, not individual passes. Tying it to
   // polish activity made it flicker and restart its rotation every few hundred
@@ -316,12 +293,10 @@ function setActivity(snapshot: Snapshot): void {
   // unbroken from the first word to the committed transcript.
   const live = snapshot.phase === "recording" || snapshot.phase === "finishing";
   box.classList.toggle("is-live", live);
-  // The brush is the per-pass signal: it lights while text is being rewritten.
-  setPolishMark(live && snapshot.polishing, live);
 }
 
-// True when a snapshot carries no change other than polish activity, so the
-// diff highlights and scroll position can be left alone.
+// True when a snapshot changes nothing that the box shows, so the diff
+// highlights and scroll position can be left alone.
 function activityOnly(snapshot: Snapshot, previous: Snapshot): boolean {
   return snapshot.sessionId === previous.sessionId
     && snapshot.revision === previous.revision

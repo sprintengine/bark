@@ -133,9 +133,7 @@ fn log_decision(decision: &PolishDecision) {
         PolishDecision::Rejected(reason) | PolishDecision::Failed(reason) => {
             eprintln!("Polish pass not used: {reason}")
         }
-        PolishDecision::Polished(_)
-        | PolishDecision::Unchanged { .. }
-        | PolishDecision::Disabled => {}
+        PolishDecision::Polished(_) | PolishDecision::Unchanged | PolishDecision::Disabled => {}
     }
 }
 
@@ -143,7 +141,7 @@ fn log_decision(decision: &PolishDecision) {
 fn answered(decision: &PolishDecision) -> bool {
     matches!(
         decision,
-        PolishDecision::Polished(_) | PolishDecision::Unchanged { .. }
+        PolishDecision::Polished(_) | PolishDecision::Unchanged
     )
 }
 
@@ -184,7 +182,7 @@ fn polish_whole(
     let ran = model_ran(&decision);
     let text = match decision {
         PolishDecision::Polished(outcome) => Some(outcome.text),
-        PolishDecision::Unchanged { .. } => Some(raw.trim().to_string()),
+        PolishDecision::Unchanged => Some(raw.trim().to_string()),
         _ => None,
     };
     (text, ran)
@@ -488,10 +486,8 @@ impl StreamText {
         self.cancel.store(true, Ordering::SeqCst);
         // Wakes a loop that is waiting for a preview.
         self.pending.submit(TranscriptPreview {
-            index: 0,
             text: String::new(),
             sealed_len: 0,
-            final_preview: true,
         });
         let handle = lock_unpoisoned(&self.polisher).take();
         if let Some(handle) = handle {
@@ -801,10 +797,8 @@ mod tests {
         let mut stream = PolishStream::default();
         stream.begin(SESSION);
         let preview = TranscriptPreview {
-            index: 1,
             text: "so we ship it. Then we rest and".to_string(),
             sealed_len: "so we ship it.".len(),
-            final_preview: false,
         };
         assert_eq!(
             split_partial(&stream, &preview),
@@ -829,10 +823,8 @@ mod tests {
         let sender = text.preview_sender();
         sender
             .send(TranscriptPreview {
-                index: 0,
                 text: "hello there".to_string(),
                 sealed_len: 0,
-                final_preview: false,
             })
             .unwrap();
         drop(sender);

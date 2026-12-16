@@ -60,7 +60,7 @@ pub struct LearnedItem {
     /// Epoch seconds.
     pub first_seen: u64,
     pub last_seen: u64,
-    /// `Settings::speech_model_id` of each model that produced `heard`.
+    /// The model id, as the server reported it, of each model that produced `heard`.
     #[serde(default)]
     pub models: Vec<String>,
     /// The `heard → intended` correction's state.

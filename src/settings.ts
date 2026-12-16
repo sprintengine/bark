@@ -21,16 +21,25 @@ import {
   type TranscriptionLocation,
 } from "./settingsSchema";
 import { initShortcutCapture, readShortcutChips, renderShortcutChips } from "./shortcutCapture";
-import { initHostPairing, showRemoteHost, testRemoteHost } from "./hostPairing";
+import { hostLabel, initHostPairing, showRemoteHost } from "./hostPairing";
+import { applyServerSharing, initServerSharing, refreshServerStatus } from "./serverSharing";
 import { initMicMeter, loadAudioDevices, refreshMeter } from "./micMeter";
 import { initModelPreparation, requestModelStatus, showSettingsLoadError, updateModelSize } from "./modelPreparation";
 
 // The Settings screen: one form whose controls auto-save on change. This file
 // owns the saved snapshot, reading and applying the form, and the visibility
 // rules between controls; the feature modules imported above own the
-// shortcut chips, host pairing, the mic meter and model preparation.
+// shortcut chips, host pairing, this computer's server, the mic meter and
+// model preparation.
+//
+// With "local", the speech model, GPU use, speech detection and the polish
+// model are applied to this computer's server. With "remote-host" they belong
+// to that host, so their rows are hidden; super mode needs a host with two
+// workers, so it shows only then.
 
 const locationSeg = segControl("locationSeg");
+const locationHelp = required<HTMLElement>("locationHelp");
+const locationHost = required<HTMLElement>("locationHost");
 const modelSelect = required<HTMLSelectElement>("modelSelect");
 const langSelect = required<HTMLSelectElement>("langSelect");
 const audioDeviceSelect = required<HTMLSelectElement>("audioDeviceSelect");
@@ -53,24 +62,17 @@ const fnPushToTalkRow = required<HTMLElement>("fnPushToTalkRow");
 const useGpu = required<HTMLInputElement>("useGpu");
 const useGpuRow = required<HTMLElement>("useGpuRow");
 const voiceActivityDetection = required<HTMLInputElement>("voiceActivityDetection");
+const voiceActivityDetectionRow = required<HTMLElement>("voiceActivityDetectionRow");
 const superModeSelect = required<HTMLSelectElement>("superModeSelect");
 const superModeRow = required<HTMLElement>("superModeRow");
-const superModeHelp = required<HTMLElement>("superModeHelp");
-const superModeHelpLocal = superModeHelp.textContent ?? "";
-const superModeModelSelect = required<HTMLSelectElement>("superModeModelSelect");
-const superModeModelRow = required<HTMLElement>("superModeModelRow");
 const modelDownload = required<HTMLElement>("modelDownload");
 const modelField = required<HTMLElement>("modelField");
-const remoteHostPanel = required<HTMLElement>("remoteHostPanel");
 const remoteUrl = required<HTMLInputElement>("remoteUrl");
 const remoteAuthToken = required<HTMLInputElement>("remoteAuthToken");
 const remoteTimeoutSeconds = required<HTMLInputElement>("remoteTimeoutSeconds");
-const cloudPanel = required<HTMLElement>("cloudPanel");
-const cloudAuthToken = required<HTMLInputElement>("cloudAuthToken");
-const cloudStatus = required<HTMLElement>("cloudStatus");
-const cloudTest = required<HTMLButtonElement>("cloudTest");
-const polishProviderSelect = required<HTMLSelectElement>("polishProviderSelect");
-const polishCloudAuthToken = required<HTMLInputElement>("polishCloudAuthToken");
+const shareServer = required<HTMLInputElement>("shareServer");
+const polishLocalModelRow = required<HTMLElement>("polishLocalModelRow");
+const polishDeveloperPanel = required<HTMLElement>("polishDeveloperPanel");
 const contextAwarenessHelp = required<HTMLElement>("contextAwarenessHelp");
 const polishEnabled = required<HTMLInputElement>("polishEnabled");
 const polishHelp = required<HTMLElement>("polishHelp");
@@ -82,7 +84,6 @@ const polishLocalAdapters = required<HTMLInputElement>("polishLocalAdapters");
 const contextAwarenessRow = required<HTMLElement>("contextAwarenessRow");
 const polishFormatPanel = required<HTMLElement>("polishFormatPanel");
 const formatAiDetection = required<HTMLInputElement>("formatAiDetection");
-const formatAiDetectionHelp = required<HTMLElement>("formatAiDetectionHelp");
 const polishToneSegs: Record<string, SegControl> = {
   messaging: segControl("polishToneMessaging"),
   email: segControl("polishToneEmail"),
@@ -99,8 +100,6 @@ const POLISH_MODEL_NAMES: Record<string, string> = {
 };
 
 let currentSettings: Settings = { ...DEFAULTS };
-// Builds without a Bark Cloud endpoint hide every cloud choice.
-let cloudAvailable = true;
 
 // A segmented control is a group of `aria-pressed` buttons carrying the active
 // value in `data-value`; this adapts it to the same value-in/value-out + change
@@ -135,16 +134,6 @@ function segControl(id: string): SegControl {
   return { get, set, onChange: (handler) => handlers.push(handler) };
 }
 
-function applyCloudAvailability(): void {
-  const cloudLocation = document.querySelector<HTMLButtonElement>('#locationSeg button[data-value="cloud"]');
-  const cloudPolish = polishProviderSelect.querySelector<HTMLOptionElement>('option[value="cloud"]');
-  for (const choice of [cloudLocation, cloudPolish]) {
-    if (!choice) continue;
-    choice.hidden = !cloudAvailable;
-    choice.disabled = !cloudAvailable;
-  }
-}
-
 // Typing fields keep what the user is entering when a settings echo (or
 // another window's save) re-applies the form; every other control follows.
 function setField(field: HTMLInputElement | HTMLSelectElement, value: string): void {
@@ -173,9 +162,7 @@ function applyToForm(settings: Settings): void {
   setField(remoteUrl, settings.remoteUrl);
   setField(remoteAuthToken, settings.remoteAuthToken);
   setField(remoteTimeoutSeconds, String(settings.remoteTimeoutSeconds));
-  setField(cloudAuthToken, settings.cloudAuthToken);
-  setField(polishCloudAuthToken, settings.cloudAuthToken);
-  polishProviderSelect.value = settings.polishProvider;
+  applyServerSharing();
   langSelect.value = settings.language;
   audioDeviceSelect.value = settings.audioDevice ?? "";
   noiseSuppression.checked = settings.noiseSuppression ?? true;
@@ -196,7 +183,6 @@ function applyToForm(settings: Settings): void {
   useGpu.checked = settings.useGpu;
   voiceActivityDetection.checked = settings.voiceActivityDetection;
   superModeSelect.value = settings.superMode;
-  superModeModelSelect.value = settings.superModeModel;
   polishEnabled.checked = settings.polishEnabled;
   contextAwareness.checked = settings.contextAwareness;
   formatAiDetection.checked = settings.formatAiDetection;
@@ -211,28 +197,20 @@ function applyToForm(settings: Settings): void {
   updatePolishUi(settings);
 }
 
-// Speech and polish use independent providers and share only the cloud token.
+// The polish switch asks whichever server transcribes to polish the text. The
+// polish model and the developer polish file belong to this computer's server,
+// so they show only while it is the one chosen.
 function updatePolishUi(settings: Settings): void {
-  const local = settings.polishProvider === "local";
-  const hasToken = local || (cloudAvailable && settings.cloudAuthToken.trim() !== "");
-  polishEnabled.disabled = !hasToken;
-  polishHelp.textContent = local
-    ? ""
-    : !cloudAvailable ? "Bark Cloud isn't available in this version. Choose This PC instead."
-    : hasToken ? "Bark sends the text, but never the audio, to Bark Cloud."
-    : "To turn this on, add a Bark Cloud token below.";
-  polishCloudAuthToken.closest<HTMLElement>("[data-polish-cloud]")?.toggleAttribute("hidden", local || !cloudAvailable);
-  document.getElementById("polishLocalModelRow")?.toggleAttribute("hidden", !local);
-  document.getElementById("polishDeveloperPanel")?.toggleAttribute("hidden", !local);
-  polishTonesPanel.hidden = !hasToken || !settings.polishEnabled;
+  const local = locationSeg.get() === "local";
+  polishHelp.textContent = local ? "" : "Your Bark Server polishes the text with its own polish model.";
+  polishLocalModelRow.hidden = !local;
+  polishDeveloperPanel.hidden = !local;
+  polishTonesPanel.hidden = !settings.polishEnabled;
   // The format decision reads the focused app through macOS Accessibility.
   polishFormatPanel.hidden = polishTonesPanel.hidden || !isMacOS();
-  formatAiDetectionHelp.textContent = local
-    ? ""
-    : "Bark sends each new app's or site's name and title to Bark Cloud, once.";
   contextAwarenessHelp.textContent = local
-    ? "Bark reads the text near your cursor so it can spell names correctly."
-    : "Bark reads the text near your cursor so it can spell names correctly, and sends it to Bark Cloud with your dictation.";
+    ? "Bark reads the text near your cursor with each dictation, so that it can fit the words to what you are writing."
+    : "Bark sends the text near your cursor to your server with each dictation, so that it can fit the words to what you are writing.";
 }
 
 function readFromForm(): Settings {
@@ -243,7 +221,7 @@ function readFromForm(): Settings {
     remoteUrl: remoteUrl.value,
     remoteAuthToken: remoteAuthToken.value,
     remoteTimeoutSeconds: Number(remoteTimeoutSeconds.value),
-    cloudAuthToken: cloudAuthToken.value,
+    shareServer: shareServer.checked,
     language: langSelect.value,
     audioDevice: audioDeviceSelect.value,
     noiseSuppression: noiseSuppression.checked,
@@ -261,12 +239,10 @@ function readFromForm(): Settings {
     useGpu: useGpu.checked,
     voiceActivityDetection: voiceActivityDetection.checked,
     superMode: superModeSelect.value as SuperMode,
-    superModeModel: superModeModelSelect.value,
     insertAtCursor: insertAtCursor.checked,
     accessibilityInsert: accessibilityInsert.checked,
     fnPushToTalk: fnPushToTalk.checked,
     polishEnabled: polishEnabled.checked,
-    polishProvider: polishProviderSelect.value === "local" ? "local" : "cloud",
     contextAwareness: contextAwareness.checked,
     formatAiDetection: formatAiDetection.checked,
     polishLocalModelPath: polishLocalModelPath.value.trim(),
@@ -307,66 +283,40 @@ function reportAsyncError(error: unknown): void {
   addEvent("error", errorMessage(error));
 }
 
-// The GPU toggle only affects local Whisper inference: a remote host's GPU
-// use is the host operator's configuration, and the Parakeet engine is
-// CPU-only — showing a toggle it ignores would be a lie.
+// The GPU toggle only affects Whisper on this computer's server: a tailnet
+// host's GPU use is its own configuration, and the Parakeet engine is
+// CPU-only, so showing a toggle that it ignores would be a lie.
 function updateUseGpuUi(): void {
   const local = locationSeg.get() === "local";
   const gpuCapableEngine = !modelSelect.value.startsWith("parakeet");
   useGpuRow.hidden = !local || !gpuCapableEngine;
   useGpu.disabled = !local || !gpuCapableEngine;
-  updateSuperModeUi();
-}
-
-// Super mode pairs Parakeet with Whisper. Locally the user picks the Whisper
-// model; a remote host pairs whatever its operator serves; Bark Cloud
-// has no super mode.
-function updateSuperModeUi(): void {
-  const location = locationSeg.get();
-  const parakeet = modelSelect.value.startsWith("parakeet");
-  const local = location === "local";
-  superModeRow.hidden = location === "cloud" || (local && !parakeet);
-  superModeModelRow.hidden = !local || !parakeet || superModeSelect.value === "off";
-  superModeHelp.textContent = location === "remote-host"
-    ? "Your Bark Server runs the second model if it has one and has room for it."
-    : superModeHelpLocal;
 }
 
 function updateTranscriptionLocationUi(location: TranscriptionLocation): void {
   const local = location === "local";
-  // The model choice and its download state are local-transcription concerns;
-  // a remote host (or Bark Cloud) serves whatever its operator runs.
+  // The speech model, its download state and speech detection belong to the
+  // server that transcribes; a tailnet host serves whatever it runs.
   modelField.hidden = !local;
   modelDownload.hidden = !local;
-  // Bark Server has a page of its own, shown whichever place transcribes.
-  remoteHostPanel.hidden = false;
-  cloudPanel.hidden = location !== "cloud";
-  if (location === "remote-host") showRemoteHost(currentSettings);
-  if (location === "cloud") {
-    cloudStatus.textContent = !cloudAvailable
-      ? "Bark Cloud is not in this build."
-      : currentSettings.cloudAuthToken
-      ? "Allowance appears after your first dictation."
-      : "Paste a token to start.";
-  }
+  voiceActivityDetectionRow.hidden = !local;
+  superModeRow.hidden = local;
+  // The chosen tailnet host is named under the control; a click opens the
+  // Bark Server page, where it is chosen.
+  locationHelp.hidden = local;
+  locationHost.textContent = currentSettings.remoteUrl ? hostLabel(currentSettings.remoteUrl) : "Choose a server";
+  if (!local) showRemoteHost(currentSettings);
 }
 
 async function loadSettings(): Promise<void> {
-  const [saved, models, cloud] = await Promise.all([
+  const [saved, models] = await Promise.all([
     invoke<Settings>("get_settings"),
     invoke<{ model: SttModel }[]>("get_dictation_models").catch(() => []),
-    invoke<boolean>("get_cloud_available").catch(() => false),
   ]);
-  cloudAvailable = cloud;
-  applyCloudAvailability();
   if (Array.isArray(models) && models.length) {
     modelSelect.replaceChildren(...models.map(model => new Option(speechModelName(model.model), model.model)));
   }
   currentSettings = normalizeSettings(saved);
-  // Cloud is the polish default; without a cloud, offer this device instead.
-  if (!cloudAvailable && !currentSettings.polishEnabled && currentSettings.polishProvider === "cloud") {
-    currentSettings.polishProvider = "local";
-  }
   applyToForm(currentSettings);
   await loadAudioDevices();
   if (currentSettings.transcriptionLocation === "local") {
@@ -384,17 +334,18 @@ const host: SettingsFormHost = {
 };
 initShortcutCapture(host);
 initHostPairing(host);
+initServerSharing(host);
 initMicMeter(host);
 initModelPreparation({ location: () => locationSeg.get(), reportError: reportAsyncError });
 
 locationSeg.onChange((value) => {
   updateTranscriptionLocationUi(value as TranscriptionLocation);
   updateUseGpuUi();
+  updatePolishUi(currentSettings);
   void persistSettings()
     .then((saved) => {
       if (!saved) return;
-      const label = value === "local" ? "local" : value === "cloud" ? "Bark Cloud" : "remote host";
-      addEvent("info", `Transcription location changed to ${label}`);
+      addEvent("info", `Transcription moved to ${value === "local" ? "this computer" : "the Bark Server"}`);
       return requestModelStatus();
     })
     .catch(reportAsyncError);
@@ -409,13 +360,9 @@ modelSelect.addEventListener("change", () => {
     .catch(reportAsyncError);
 });
 
-cloudTest.addEventListener("click", () => {
-  void testRemoteHost(cloudStatus, cloudTest, "Bark Cloud");
-});
-
 // Every other control saves the whole form on change. `before` runs first
-// (mirroring the shared cloud token, refreshing dependent rows); `after` runs
-// once the save settles, with whether it succeeded.
+// (refreshing dependent rows); `after` runs once the save settles, with
+// whether it succeeded.
 interface PersistOnChange {
   before?: () => void;
   after?: (saved: boolean) => unknown;
@@ -423,12 +370,11 @@ interface PersistOnChange {
 const refreshPolish = () => updatePolishUi(currentSettings);
 const restartMeterIfSaved = (saved: boolean) => { if (saved) refreshMeter(); };
 const PERSIST_ON_CHANGE: Array<[HTMLInputElement | HTMLSelectElement, PersistOnChange?]> = [
-  [remoteUrl],
+  [remoteUrl, { after: () => updateTranscriptionLocationUi(locationSeg.get() as TranscriptionLocation) }],
   [remoteAuthToken],
   [remoteTimeoutSeconds],
-  [polishProviderSelect, { after: refreshPolish }],
-  [polishCloudAuthToken, { before: () => { cloudAuthToken.value = polishCloudAuthToken.value; }, after: refreshPolish }],
-  [cloudAuthToken, { before: () => { polishCloudAuthToken.value = cloudAuthToken.value; }, after: refreshPolish }],
+  // The server's address and token change with sharing, so ask for them again.
+  [shareServer, { after: () => refreshServerStatus() }],
   [polishEnabled, { after: refreshPolish }],
   [contextAwareness],
   [formatAiDetection],
@@ -450,8 +396,7 @@ const PERSIST_ON_CHANGE: Array<[HTMLInputElement | HTMLSelectElement, PersistOnC
   [trainingRetentionDays],
   [useGpu],
   [voiceActivityDetection],
-  [superModeSelect, { before: updateSuperModeUi }],
-  [superModeModelSelect],
+  [superModeSelect],
   [insertAtCursor],
   [accessibilityInsert],
   [fnPushToTalk],

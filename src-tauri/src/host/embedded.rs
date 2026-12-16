@@ -18,10 +18,6 @@
 //! worker, so the speech model stays loaded. The speech model is loaded only
 //! by the host's worker.
 
-// The desktop app starts this host in the next step of the move to thin
-// clients; until then only the tests use it.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use super::config::{parse_polish_model_change, PersistedHostConfig};
 use super::pairing::generate_token;
 use super::*;

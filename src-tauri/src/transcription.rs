@@ -127,25 +127,17 @@ pub struct TranscriptionService {
 
 pub struct TranscriptionSessionStart {
     pub audio_tx: Option<SyncSender<AudioFrame>>,
-    pub cancel_handle: TranscriptionCancelHandle,
 }
 
 pub type TranscriptionPreviewSender = mpsc::Sender<TranscriptPreview>;
 
 #[derive(Clone, Debug)]
 pub struct TranscriptPreview {
-    pub index: usize,
     pub text: String,
     /// Bytes of `text` that polish may freeze. The max of the last silence-gap
     /// prefix and everything except the last three non-empty chunks. Chunk
     /// merging only ever appends, so this prefix can no longer be revised.
     pub sealed_len: usize,
-    pub final_preview: bool,
-}
-
-#[derive(Clone)]
-pub struct TranscriptionCancelHandle {
-    sender: mpsc::Sender<SessionControl>,
 }
 
 struct SessionHandle {
@@ -214,11 +206,9 @@ impl TranscriptionService {
             .active
             .start_chunked_session(transcriber, settings, preview_tx, trace, vad)?;
         let audio_tx = handle.audio_tx.clone();
-        let cancel_handle = handle.cancel_handle();
         self.session = Some(handle);
         Ok(TranscriptionSessionStart {
             audio_tx: Some(audio_tx),
-            cancel_handle,
         })
     }
 
@@ -238,36 +228,6 @@ impl TranscriptionService {
             .ready()
     }
 
-    /// Starts loading the speech model, and super mode's Whisper engine when
-    /// the next dictation would run it, so the first dictation after launch
-    /// or a model change does not wait for the weights. Returns at once: the
-    /// loads run on their own threads, and a session starting meanwhile
-    /// reuses the same engines instead of loading them again.
-    pub fn warm_up(&mut self, settings: &Settings, models: &ModelService) {
-        use crate::super_mode::LocalDecision;
-        if self.session.is_some()
-            || settings.transcription_location != crate::settings::TranscriptionLocation::Local
-            || self
-                .active
-                .ensure(settings.model, models, settings.use_gpu)
-                .is_err()
-        {
-            return;
-        }
-        if settings.voice_activity_detection {
-            models.fetch_vad_in_background();
-        }
-        if let LocalDecision::Run(model) = crate::super_mode::local_decision(settings, models) {
-            if self
-                .secondary
-                .known_failure(model, settings.use_gpu, models)
-                .is_none()
-            {
-                let _ = self.secondary.ensure(model, models, settings.use_gpu);
-            }
-        }
-    }
-
     /// Finishes the streaming session, or transcribes the whole recording
     /// when nothing streamed. Setting `cancel` ends a wait on the streaming
     /// worker straight away, even one stuck in a decode.
@@ -278,6 +238,28 @@ impl TranscriptionService {
         models: &ModelService,
         cancel: &AtomicBool,
     ) -> Result<String, String> {
+        // A recording of background sound alone, such as a fan or a room, is
+        // not transcribed. The speech detection model must hear no speech in
+        // it, and so must the volume threshold: losing a whispered dictation
+        // is worse than decoding some noise, which the phantom phrase filter
+        // then catches. The model stops at the first speech that it hears,
+        // so a normal dictation costs little. When the model is off, missing
+        // or broken, the recording is transcribed.
+        if settings.voice_activity_detection
+            && reject_as_no_speech(
+                crate::vad::has_speech_with_model(
+                    &recording.pcm_i16,
+                    recording.sample_rate,
+                    &models.vad_model_path(),
+                ),
+                &recording.pcm_i16,
+                recording.sample_rate,
+            )
+        {
+            eprintln!("The speech detection model heard no speech in the recording");
+            self.cancel_session();
+            return Ok(String::new());
+        }
         // A saturated callback channel must never lose words in the final text.
         // The full capture buffer is authoritative when any stream frame dropped.
         if recording.dropped_stream_frames > 0 {
@@ -456,12 +438,6 @@ impl TranscriptionService {
         if let (Some(tally), Some(outcome)) = (self.super_tally.take(), self.super_mode.as_mut()) {
             outcome.absorb(&tally);
         }
-    }
-}
-
-impl TranscriptionCancelHandle {
-    pub fn cancel(&self) {
-        let _ = self.sender.send(SessionControl::Cancel);
     }
 }
 
@@ -917,12 +893,6 @@ impl SessionHandle {
             let _ = worker.join();
         }
     }
-
-    fn cancel_handle(&self) -> TranscriptionCancelHandle {
-        TranscriptionCancelHandle {
-            sender: self.control_tx.clone(),
-        }
-    }
 }
 
 struct WhisperChunkJob {
@@ -1122,7 +1092,7 @@ fn run_chunked_session(
 
     for result in chunk_result_rx {
         chunks.push(result?);
-        emit_chunk_preview(&chunks, &preview_tx, false);
+        emit_chunk_preview(&chunks, &preview_tx);
     }
 
     chunks.sort_by_key(|chunk| chunk.index);
@@ -1130,13 +1100,7 @@ fn run_chunked_session(
     if transcript.is_empty() {
         return Err(NO_SPEECH.to_string());
     }
-    emit_preview(
-        &preview_tx,
-        chunk_index,
-        transcript.clone(),
-        polish_frozen_len(&chunks),
-        true,
-    );
+    emit_preview(&preview_tx, transcript.clone(), polish_frozen_len(&chunks));
     Ok(transcript)
 }
 
@@ -1149,7 +1113,7 @@ fn collect_available_chunk_results(
         match chunk_result_rx.try_recv() {
             Ok(result) => {
                 chunks.push(result?);
-                emit_chunk_preview(chunks, preview_tx, false);
+                emit_chunk_preview(chunks, preview_tx);
             }
             Err(mpsc::TryRecvError::Empty) => return Ok(()),
             Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
@@ -1157,11 +1121,7 @@ fn collect_available_chunk_results(
     }
 }
 
-fn emit_chunk_preview(
-    chunks: &[ChunkResult],
-    preview_tx: &Option<TranscriptionPreviewSender>,
-    final_preview: bool,
-) {
+fn emit_chunk_preview(chunks: &[ChunkResult], preview_tx: &Option<TranscriptionPreviewSender>) {
     let mut sorted = chunks
         .iter()
         .map(|chunk| ChunkResult {
@@ -1173,14 +1133,7 @@ fn emit_chunk_preview(
     sorted.sort_by_key(|chunk| chunk.index);
     let text = merge_chunk_results(&sorted);
     if !text.is_empty() {
-        let index = sorted.last().map(|chunk| chunk.index).unwrap_or_default();
-        emit_preview(
-            preview_tx,
-            index,
-            text,
-            polish_frozen_len(&sorted),
-            final_preview,
-        );
+        emit_preview(preview_tx, text, polish_frozen_len(&sorted));
     }
 }
 
@@ -1243,20 +1196,9 @@ fn polish_frozen_len(sorted: &[ChunkResult]) -> usize {
     gap.max(window)
 }
 
-fn emit_preview(
-    preview_tx: &Option<TranscriptionPreviewSender>,
-    index: usize,
-    text: String,
-    sealed_len: usize,
-    final_preview: bool,
-) {
+fn emit_preview(preview_tx: &Option<TranscriptionPreviewSender>, text: String, sealed_len: usize) {
     if let Some(preview_tx) = preview_tx {
-        let _ = preview_tx.send(TranscriptPreview {
-            index,
-            text,
-            sealed_len,
-            final_preview,
-        });
+        let _ = preview_tx.send(TranscriptPreview { text, sealed_len });
     }
 }
 
@@ -2603,11 +2545,8 @@ mod tests {
         let transcript = handle.finish(&AtomicBool::new(false)).expect("finish session");
         let previews: Vec<_> = preview_rx.iter().collect();
         assert!(!previews.is_empty(), "expected at least one preview");
-        let final_preview = previews
-            .iter()
-            .rfind(|preview| preview.final_preview)
-            .expect("a final preview");
-        assert_eq!(final_preview.text, transcript);
+        // The last preview is the finished transcript.
+        assert_eq!(previews.last().expect("a final preview").text, transcript);
     }
 
     #[test]
@@ -3065,36 +3004,6 @@ mod tests {
         // So are files replaced on disk.
         engine.files_mtime = Some(std::time::SystemTime::UNIX_EPOCH);
         assert!(engine.known_failure(SttModel::Parakeet, true, &models).is_none());
-    }
-
-    #[test]
-    fn warm_up_loads_the_local_engine_only() {
-        use crate::models::SttModel;
-        use crate::settings::{Settings, TranscriptionLocation};
-        let dir = tempfile::tempdir().unwrap();
-        let models = crate::models::ModelService::at(dir.path().to_path_buf());
-        // Placeholder files: present, though the background load will fail.
-        let model_dir = models.path_for(SttModel::Parakeet);
-        std::fs::create_dir_all(&model_dir).unwrap();
-        for file in ["encoder-model.onnx", "encoder-model.onnx.data", "decoder_joint-model.onnx", "vocab.txt"] {
-            std::fs::write(model_dir.join(file), b"").unwrap();
-        }
-        assert!(models.files_present(SttModel::Parakeet));
-
-        let mut remote = super::TranscriptionService::default();
-        remote.warm_up(
-            &Settings {
-                transcription_location: TranscriptionLocation::RemoteHost,
-                ..Settings::default()
-            },
-            &models,
-        );
-        assert!(remote.active.transcriber.is_none());
-
-        let mut local = super::TranscriptionService::default();
-        local.warm_up(&Settings::default(), &models);
-        assert_eq!(local.active.active_model, Some(SttModel::Parakeet));
-        assert!(local.active.transcriber.is_some());
     }
 
     #[test]

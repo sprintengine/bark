@@ -3,36 +3,15 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
+/// The server that transcribes the person's dictations.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TranscriptionLocation {
+    /// The server that the app runs in its own process, on this computer.
     #[default]
     Local,
+    /// A server on the person's tailnet, at `remote_url`.
     RemoteHost,
-    /// The hosted Bark Cloud service (Cloudflare Worker). Unlike
-    /// `RemoteHost`, the URL is ours (not user-editable) and the token is a
-    /// multiauth-issued JWT.
-    Cloud,
-}
-
-/// Bark Cloud endpoint. Not user-editable: users configure only their
-/// token. Builds bake it in by setting `FAIRSPOKEN_CLOUD_URL` at compile time
-/// (the former `MULTIVOICE_CLOUD_URL` is still read); the same variable at
-/// runtime overrides it again (dev builds). With neither, the build has no
-/// cloud: the Cloud location and cloud polish are unavailable.
-const BUILD_CLOUD_URL: Option<&str> = match option_env!("FAIRSPOKEN_CLOUD_URL") {
-    Some(url) => Some(url),
-    None => option_env!("MULTIVOICE_CLOUD_URL"),
-};
-
-pub const CLOUD_UNAVAILABLE: &str =
-    "Bark Cloud is not available in this build. Choose Local or My host in Settings.";
-
-pub fn cloud_url() -> Option<String> {
-    let normalize = |url: &str| Some(url.trim().trim_end_matches('/').to_string()).filter(|url| !url.is_empty());
-    crate::app_dirs::env_var("FAIRSPOKEN_CLOUD_URL")
-        .and_then(|url| normalize(&url))
-        .or_else(|| BUILD_CLOUD_URL.and_then(normalize))
 }
 
 /// Super mode runs Whisper next to Parakeet on the same audio and merges the
@@ -77,14 +56,6 @@ fn super_mode_model_or_default<'de, D: Deserializer<'de>>(
     or_fallback(deserializer, default_super_mode_model)
 }
 
-/// An unrecognised polish provider reads as on-device rather than the Cloud
-/// default, so a transcript is never sent anywhere on a guess.
-fn unknown_polish_provider_is_local<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<PolishProvider, D::Error> {
-    or_fallback(deserializer, || PolishProvider::Local)
-}
-
 /// One malformed dictionary entry is dropped rather than failing the whole
 /// settings file, which would lose every other entry and the tokens with it.
 fn skip_invalid_entries<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
@@ -105,14 +76,6 @@ pub enum RecordingShortcutMode {
     #[default]
     Toggle,
     PushToTalk,
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum PolishProvider {
-    Local,
-    #[default]
-    Cloud,
 }
 
 /// The prompt a developer-chosen local polish model file is served with
@@ -150,11 +113,11 @@ pub struct Settings {
     pub remote_auth_token: String,
     #[serde(default = "default_remote_timeout_seconds")]
     pub remote_timeout_seconds: u16,
-    /// multiauth-issued JWT for Bark Cloud. Phase 1 stores it in
-    /// settings JSON exactly like `remote_auth_token` (same acknowledged
-    /// keychain debt; phase-1 tokens are short-lived which bounds exposure).
-    #[serde(default)]
-    pub cloud_auth_token: String,
+    /// Whether other apps on this computer may use the app's own server,
+    /// with its token or its pairing password. Off, the server listens on a
+    /// port and with a token that only the app knows.
+    #[serde(default = "default_share_server")]
+    pub share_server: bool,
     pub language: String,
     pub audio_device: String,
     pub noise_suppression: bool,
@@ -208,14 +171,11 @@ pub struct Settings {
     /// macOS only: hold the Fn/Globe key to record, release to transcribe.
     #[serde(default)]
     pub fn_push_to_talk: bool,
-    /// Opt-in AI polish: send the raw transcript (text, never audio) to
-    /// Bark Cloud for filler/self-correction cleanup before the user's
-    /// deterministic rules run. Requires a cloud token; failures always fall
-    /// back to the raw transcript.
+    /// Ask the server to polish each dictation with its polish model. On
+    /// this computer's server, `polish_model` is the model that it loads; a
+    /// server on the tailnet uses the model that its operator chose.
     #[serde(default)]
     pub polish_enabled: bool,
-    #[serde(default, deserialize_with = "unknown_polish_provider_is_local")]
-    pub polish_provider: PolishProvider,
     #[serde(default = "default_polish_model")]
     pub polish_model: String,
     /// Per-app-category tone for AI polish. Keys are category ids
@@ -265,14 +225,15 @@ pub struct Settings {
     #[serde(default = "default_training_keep_days")]
     pub training_keep_days: u16,
     /// "Detect format with AI for unknown apps": when no rule knows the
-    /// destination, ask the polish provider once per site or app which
-    /// format it wants (`format_classifier`). Sends the app name, window
-    /// title, site host and field labels to that provider.
+    /// destination, ask the polish model that this computer's server has
+    /// loaded, once per site or app, which format it wants
+    /// (`format_classifier`). Nothing leaves the computer for it.
     #[serde(default)]
     pub format_ai_detection: bool,
     /// Run a second engine (Whisper) on the same audio and merge the results.
-    /// Locally `auto` means only on mains power; with a remote host the host
-    /// decides by its own capacity.
+    /// The app asks the server for it unless this is `Off`, and the server
+    /// decides by its own capacity. `Auto` and `super_mode_model` are read
+    /// only by the engine's own super mode (`super_mode::local_decision`).
     #[serde(default, deserialize_with = "or_default")]
     pub super_mode: SuperModeSetting,
     /// The Whisper model super mode pairs with Parakeet.
@@ -314,7 +275,7 @@ pub struct TranscriptCorrection {
     pub whole_phrase: bool,
     #[serde(default, deserialize_with = "or_default")]
     pub origin: EntryOrigin,
-    /// Speech models (`Settings::speech_model_id`) the correction applies
+    /// Speech models (the model ids that servers report) the correction applies
     /// to; empty means every model. Learned mappings are scoped to the models
     /// that actually produced the mishearing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -356,7 +317,7 @@ impl Default for Settings {
             remote_url: String::new(),
             remote_auth_token: String::new(),
             remote_timeout_seconds: default_remote_timeout_seconds(),
-            cloud_auth_token: String::new(),
+            share_server: default_share_server(),
             language: "en".to_string(),
             audio_device: String::new(),
             noise_suppression: true,
@@ -380,7 +341,6 @@ impl Default for Settings {
             accessibility_insert: false,
             fn_push_to_talk: false,
             polish_enabled: false,
-            polish_provider: PolishProvider::Cloud,
             polish_model: default_polish_model(),
             polish_tones: HashMap::new(),
             polish_local_model_path: String::new(),
@@ -467,41 +427,6 @@ impl SettingsService {
 }
 
 impl Settings {
-    pub fn requires_transcription_unload(&self, next: &Self) -> bool {
-        self.transcription_location != next.transcription_location
-            || self.model != next.model
-            || self.use_gpu != next.use_gpu
-            // Frees the second engine's memory when super mode changes.
-            || self.super_mode != next.super_mode
-            || self.super_mode_model != next.super_mode_model
-    }
-
-    /// A session-scoped copy of these settings with screen-harvested terms
-    /// merged into the vocabulary hints. The harvest is never persisted —
-    /// this clone lives only as long as the recording session; user-authored
-    /// hints keep priority under the normalization cap.
-    pub fn with_session_vocabulary(&self, harvested: Vec<String>) -> Settings {
-        if harvested.is_empty() {
-            return self.clone();
-        }
-        let mut merged = self.vocabulary_hints.clone();
-        merged.extend(harvested);
-        Settings {
-            vocabulary_hints: normalize_vocabulary_hints(merged),
-            ..self.clone()
-        }
-    }
-
-    /// The id a correction's `models` scope matches: the local speech model,
-    /// or the location for remote engines, which choose their own model.
-    pub fn speech_model_id(&self) -> String {
-        match self.transcription_location {
-            TranscriptionLocation::Local => self.model.model_id().to_string(),
-            TranscriptionLocation::RemoteHost => "remote-host".to_string(),
-            TranscriptionLocation::Cloud => "cloud".to_string(),
-        }
-    }
-
     /// The user's dictionary: vocabulary hints, then the targets of enabled
     /// corrections, deduplicated and capped.
     pub fn dictionary_terms(&self) -> Vec<String> {
@@ -534,7 +459,6 @@ fn normalize(settings: Settings) -> Settings {
         max_recording_seconds: settings.max_recording_seconds.clamp(10, 600),
         remote_url: normalize_remote_url(&settings.remote_url),
         remote_timeout_seconds: settings.remote_timeout_seconds.clamp(5, 300),
-        cloud_auth_token: settings.cloud_auth_token.trim().to_string(),
         polish_tones: normalize_polish_tones(settings.polish_tones),
         vocabulary_hints,
         learned_vocabulary_hints,
@@ -571,6 +495,10 @@ fn default_use_gpu() -> bool {
 
 fn default_remote_timeout_seconds() -> u16 {
     60
+}
+
+fn default_share_server() -> bool {
+    true
 }
 
 fn default_recording_shortcut() -> String {
@@ -836,7 +764,6 @@ mod tests {
         let restored: Settings = serde_json::from_value(serde_json::json!({
             "transcriptionLocation": "satellite",
             "polishEnabled": true,
-            "polishProvider": "some-new-provider",
             "polishLocalModelPrompt": "chatty",
             "superMode": "turbo",
             "superModeModel": "large-v9",
@@ -851,7 +778,6 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(restored.transcription_location, TranscriptionLocation::Local);
-        assert_eq!(restored.polish_provider, PolishProvider::Local);
         assert_eq!(restored.polish_local_model_prompt, LocalPolishPrompt::Tagged);
         assert_eq!(restored.super_mode, SuperModeSetting::Off);
         assert_eq!(restored.super_mode_model, WhisperModel::Small);
@@ -866,13 +792,12 @@ mod tests {
 
         // Known values still serialize exactly as before.
         let json = serde_json::to_value(Settings {
-            polish_provider: PolishProvider::Local,
             super_mode: SuperModeSetting::Auto,
             recording_shortcut_mode: RecordingShortcutMode::PushToTalk,
             ..Settings::default()
         })
         .unwrap();
-        assert_eq!(json["polishProvider"], "local");
+        assert!(json.get("polishProvider").is_none());
         assert_eq!(json["superMode"], "auto");
         assert_eq!(json["superModeModel"], "small");
         assert_eq!(json["recordingShortcutMode"], "push-to-talk");
@@ -904,25 +829,6 @@ mod tests {
         assert_eq!(load(&path).input_gain, Settings::default().input_gain);
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
         fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn old_settings_keep_cloud_polish_and_new_local_choice_round_trips() {
-        let mut old = serde_json::to_value(Settings::default()).unwrap();
-        old.as_object_mut().unwrap().remove("polishProvider");
-        old.as_object_mut().unwrap().remove("polishModel");
-        old["polishEnabled"] = serde_json::json!(true);
-        let restored: Settings = serde_json::from_value(old).unwrap();
-        assert_eq!(restored.polish_provider, super::PolishProvider::Cloud);
-        assert!(restored.polish_enabled);
-        let local = Settings {
-            polish_provider: super::PolishProvider::Local,
-            ..restored
-        };
-        let restored: Settings =
-            serde_json::from_value(serde_json::to_value(local).unwrap()).unwrap();
-        assert_eq!(restored.polish_provider, super::PolishProvider::Local);
-        assert!(restored.cloud_auth_token.is_empty());
     }
 
     #[test]
@@ -964,15 +870,13 @@ mod tests {
     }
 
     #[test]
-    fn gpu_acceleration_defaults_on_and_reloads_transcription_when_toggled() {
+    fn gpu_acceleration_and_sharing_default_on() {
         let settings = Settings::default();
         assert!(settings.use_gpu);
-
-        let mut cpu_settings = settings.clone();
-        cpu_settings.use_gpu = false;
-
-        assert!(settings.requires_transcription_unload(&cpu_settings));
-        assert!(!settings.requires_transcription_unload(&settings.clone()));
+        assert!(settings.share_server);
+        let restored: Settings =
+            serde_json::from_value(serde_json::json!({ "shareServer": false })).unwrap();
+        assert!(!restored.share_server);
     }
 
     #[test]
@@ -985,40 +889,6 @@ mod tests {
             serde_json::to_string(&TranscriptionLocation::RemoteHost).unwrap(),
             "\"remote-host\""
         );
-        assert_eq!(
-            serde_json::to_string(&TranscriptionLocation::Cloud).unwrap(),
-            "\"cloud\""
-        );
-        assert_eq!(
-            serde_json::from_str::<TranscriptionLocation>("\"cloud\"").unwrap(),
-            TranscriptionLocation::Cloud
-        );
-    }
-
-    #[test]
-    fn settings_without_cloud_fields_load_with_defaults() {
-        // A settings JSON written before cloud mode existed.
-        let legacy = serde_json::json!({
-            "transcriptionLocation": "remote-host",
-            "language": "en",
-            "audioDevice": "",
-            "noiseSuppression": true,
-            "echoCancellation": true,
-            "inputGain": 2,
-            "postProcess": true,
-            "alwaysOnTop": true,
-            "maxRecordingSeconds": 120
-        });
-
-        let settings: Settings = serde_json::from_value(legacy).expect("legacy settings load");
-
-        assert_eq!(
-            settings.transcription_location,
-            TranscriptionLocation::RemoteHost
-        );
-        assert_eq!(settings.cloud_auth_token, "");
-        assert!(!settings.polish_enabled);
-        assert!(settings.polish_tones.is_empty());
     }
 
     #[test]
@@ -1172,17 +1042,11 @@ mod tests {
     }
 
     #[test]
-    fn default_location_stays_local_and_cloud_token_normalizes() {
+    fn the_default_location_is_this_computer() {
         assert_eq!(
             Settings::default().transcription_location,
             TranscriptionLocation::Local
         );
-
-        let normalized = normalize(Settings {
-            cloud_auth_token: "  token-with-spaces  ".to_string(),
-            ..Default::default()
-        });
-        assert_eq!(normalized.cloud_auth_token, "token-with-spaces");
     }
 
     #[test]

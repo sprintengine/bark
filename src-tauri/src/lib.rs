@@ -17,6 +17,7 @@ mod ensemble;
 mod format_classifier;
 mod format_context;
 mod host;
+mod host_client;
 mod host_protocol;
 mod hugging_face;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -39,9 +40,7 @@ mod phonetic_index;
 mod polish;
 mod polish_adapters;
 mod polish_stream;
-mod post_processing;
 mod preview;
-mod remote_transcription;
 mod settings;
 mod sounds;
 mod speed_test;
@@ -61,19 +60,19 @@ pub use host::run_transcription_host;
 
 use audio::{AudioService, LevelSample, Recording, StreamErrorCallback};
 use clipboard::ClipboardService;
+use bark_core::app_categories::{self, AppCategory};
+use bark_core::style::Style;
 use dictation_lifecycle::{
-    recv_unless_cancelled, CancelDecision, DictationLifecycle, DictationSignals, EndReason, Expiry,
-    Phase, PolishStop, WaitError,
+    CancelDecision, DictationLifecycle, DictationSignals, EndReason, Expiry, Phase,
+};
+use host::embedded::{EmbeddedHost, EmbeddedOptions, PolishOverrides};
+use host_client::{ServerTarget, StreamSession};
+use host_protocol::{
+    AppOption, CorrectionOption, Health as RemoteHealth, LivePartial, SnippetOption, Tone,
+    TranscriptionAnswer, TranscriptionOptions,
 };
 use models::{ModelPrepareProgress, ModelService, ModelStatus, SttModel};
 use notes::{NewNote, Note, NotesService};
-use bark_core::{app_categories, polish_input};
-use post_processing::apply_transcript_post_processing;
-use remote_transcription::{
-    start_remote_streaming_session,
-    test_remote_transcription_host as check_remote_transcription_host, RemoteHealth,
-    RemoteStreamingSession,
-};
 use serde::{Deserialize, Serialize};
 use settings::{Settings, SettingsService, Snippet, TranscriptCorrection, TranscriptionLocation};
 use sounds::{play_interaction_sound, InteractionSound};
@@ -93,9 +92,6 @@ use tauri::{
 use transcript_history::{
     NewTranscriptHistoryItem, TranscriptHistoryItem, TranscriptHistoryService,
 };
-use transcription::{
-    TranscriptPreview, TranscriptionCancelHandle, TranscriptionPreviewSender, TranscriptionService,
-};
 use usage_stats::{UsageStatsService, UsageStatsSummary};
 
 const MIN_RECORDING_SECONDS: f32 = 0.35;
@@ -109,14 +105,16 @@ struct AppServices {
     debug_capture_enabled: AtomicBool,
     debug_trace: Mutex<Option<note_debug::Trace>>,
     operation: Mutex<()>,
+    /// The cursor session whose live text may still be shown. Moving it on
+    /// drops the live text of a dictation that has ended.
     preview_generation: AtomicU64,
     preview_gate: Mutex<()>,
     cursor_snapshot: Mutex<live_preview::Snapshot>,
-    preview_cancel: Mutex<Option<Arc<AtomicBool>>>,
-    /// Sealed-prefix polish state for the active dictation. Live passes and
-    /// the commit path share it, so release only has to polish the tail.
-    polish_stream: Mutex<polish_stream::PolishStream>,
-    local_models: local_models::LocalModels,
+    /// The llama.cpp runtime manager, shared with the server's polish model
+    /// so that the format classifier and the server use one runtime.
+    local_models: Arc<local_models::LocalModels>,
+    /// The server that the app runs on this computer, once it has started.
+    server: Mutex<Option<EmbeddedHost>>,
     audio: Mutex<AudioService>,
     clipboard: ClipboardService,
     models: ModelService,
@@ -125,18 +123,13 @@ struct AppServices {
     /// finishing deadline) never touches the next one.
     dictations: Mutex<DictationLifecycle>,
     model_prepare_running: Arc<AtomicBool>,
-    local_transcription_cancel: Mutex<Option<TranscriptionCancelHandle>>,
     settings: Mutex<SettingsService>,
     transcript_history: Mutex<TranscriptHistoryService>,
     notes: Mutex<NotesService>,
     usage_stats: Mutex<UsageStatsService>,
     speed_test: Mutex<SpeedTestService>,
-    transcription: Mutex<TranscriptionService>,
-    remote_transcription: Mutex<Option<RemoteStreamingSession>>,
-    /// Screen-harvested vocabulary for the CURRENT recording session only
-    /// (context awareness Phase B). Set at recording start, read at finish,
-    /// never persisted.
-    session_vocabulary: Mutex<Vec<String>>,
+    /// The current dictation's stream to its server.
+    dictation_stream: Mutex<Option<ActiveStream>>,
     /// The current recording's format decision (`format_context`), and the
     /// learned and user-set site/app mappings it reads.
     format_session: Mutex<Option<Arc<format_context::FormatSession>>>,
@@ -280,13 +273,6 @@ fn get_settings(services: State<'_, AppServices>) -> Result<Settings, String> {
     services.settings_snapshot()
 }
 
-/// Whether this build has a Bark Cloud endpoint; without one the UI
-/// hides the Cloud location and cloud polish.
-#[tauri::command]
-fn get_cloud_available() -> bool {
-    settings::cloud_url().is_some()
-}
-
 fn save_settings_inner(
     app: AppHandle,
     settings: Option<Settings>,
@@ -333,20 +319,6 @@ fn save_settings_locked(
 
     let settings = settings_to_save(settings, shortcut_patch.clone(), &current_settings);
 
-    // Only newly chosen cloud options are refused, so a stale Cloud setting
-    // never blocks saving unrelated changes.
-    if settings::cloud_url().is_none() {
-        let picks_cloud_location = settings.transcription_location == TranscriptionLocation::Cloud
-            && current_settings.transcription_location != TranscriptionLocation::Cloud;
-        let picks_cloud_polish = settings.polish_enabled
-            && settings.polish_provider == settings::PolishProvider::Cloud
-            && !(current_settings.polish_enabled
-                && current_settings.polish_provider == settings::PolishProvider::Cloud);
-        if picks_cloud_location || picks_cloud_polish {
-            return Err(settings::CLOUD_UNAVAILABLE.to_string());
-        }
-    }
-
     if services
         .audio
         .lock()
@@ -357,32 +329,17 @@ fn save_settings_locked(
     }
 
     let polish_config_changed = settings.polish_enabled != current_settings.polish_enabled
-        || settings.polish_provider != current_settings.polish_provider
         || settings.polish_model != current_settings.polish_model
         || settings.polish_local_model_path != current_settings.polish_local_model_path
         || settings.polish_local_model_prompt != current_settings.polish_local_model_prompt
         || settings.polish_local_adapters != current_settings.polish_local_adapters;
-    // Only a local polish choice being made now is validated, so a model file
-    // that went missing later never blocks saving unrelated changes. Checked
-    // before anything is unloaded, so a refused save changes nothing.
-    if polish_config_changed
-        && settings.polish_enabled
-        && settings.polish_provider == settings::PolishProvider::Local
-    {
+    // Only a polish model being chosen now is checked, so a model file that
+    // went missing later never blocks saving unrelated changes. Checked
+    // before anything is saved, so a refused save changes nothing.
+    if polish_config_changed && settings.polish_enabled {
         services.local_models.served(&settings)?;
     }
 
-    if current_settings.requires_transcription_unload(&settings) {
-        services
-            .transcription
-            .lock()
-            .map_err(|_| "Transcription service lock failed".to_string())?
-            .unload();
-    }
-
-    if !settings.polish_enabled || polish_config_changed {
-        services.local_models.unload();
-    }
     let normalized = {
         let mut service = services
             .settings
@@ -393,8 +350,12 @@ fn save_settings_locked(
         service.save(settings_to_save(Some(settings), shortcut_patch, &latest))?;
         service.current()
     };
-    if current_settings.requires_transcription_unload(&normalized) {
-        spawn_transcription_warm_up(app.clone());
+    if let Err(err) = apply_server_settings(services, Some(&current_settings), &normalized) {
+        emit_backend_event(
+            app,
+            "warning",
+            format!("Could not apply the settings to this computer's server: {err}"),
+        );
     }
 
     let _ = app.emit("settings-updated", &normalized);
@@ -403,20 +364,217 @@ fn save_settings_locked(
     Ok(())
 }
 
-/// Loads the speech model off the calling thread, so the first dictation
-/// after launch or a model change does not wait for it.
-fn spawn_transcription_warm_up(app: AppHandle) {
-    let _ = std::thread::Builder::new()
-        .name("speech-model-warm-up".into())
-        .spawn(move || {
-            let services = app.state::<AppServices>();
-            let Ok(settings) = services.settings.lock().map(|service| service.current()) else {
-                return;
-            };
-            if let Ok(mut transcription) = services.transcription.lock() {
-                transcription.warm_up(&settings, &services.models);
-            };
-        });
+/// The polish model that this computer's server should load: the chosen
+/// catalog model while polish is on and the model is installed. A missing
+/// model is never downloaded behind the person's back; the Models screen
+/// downloads it.
+fn server_polish_model(services: &AppServices, settings: &Settings) -> Option<String> {
+    (settings.polish_enabled
+        && (!settings.polish_local_model_path.is_empty()
+            || services.local_models.installed(&settings.polish_model)))
+    .then(|| settings.polish_model.clone())
+}
+
+/// Applies the settings that belong to this computer's server: sharing,
+/// with `EmbeddedHost::set_sharing`; the speech model, GPU use, speech
+/// detection and the polish model, with `POST /v1/config`; and the custom
+/// polish model file, prompt and adapters, which name files on this
+/// computer, with `set_polish_overrides`. Only what changed since
+/// `previous` is applied; with none, everything is.
+fn apply_server_settings(
+    services: &AppServices,
+    previous: Option<&Settings>,
+    next: &Settings,
+) -> Result<(), String> {
+    let changed = |field: fn(&Settings) -> String| previous.is_none_or(|p| field(p) != field(next));
+    let target = {
+        let server = lock_unpoisoned(&services.server);
+        let Some(server) = server.as_ref() else {
+            return Ok(());
+        };
+        if changed(|s| s.share_server.to_string()) {
+            server.set_sharing(next.share_server)?;
+        }
+        if changed(|s| {
+            format!(
+                "{}|{:?}|{:?}",
+                s.polish_local_model_path, s.polish_local_model_prompt, s.polish_local_adapters
+            )
+        }) {
+            server.set_polish_overrides(PolishOverrides {
+                local_model_path: next.polish_local_model_path.clone(),
+                local_model_prompt: next.polish_local_model_prompt,
+                local_adapters: next.polish_local_adapters.clone(),
+            });
+        }
+        ServerTarget::this_computer(&server.base_url(), &server.token())?
+    };
+    let mut body = serde_json::Map::new();
+    if changed(|s| s.model.model_id().to_string()) {
+        body.insert("model".into(), next.model.model_id().into());
+    }
+    if changed(|s| s.use_gpu.to_string()) {
+        body.insert("useGpu".into(), next.use_gpu.into());
+    }
+    if changed(|s| s.voice_activity_detection.to_string()) {
+        body.insert(
+            "voiceActivityDetection".into(),
+            next.voice_activity_detection.into(),
+        );
+    }
+    let polish_model = server_polish_model(services, next);
+    if previous.is_none_or(|previous| server_polish_model(services, previous) != polish_model) {
+        body.insert("polishModel".into(), polish_model.into());
+    }
+    if !body.is_empty() {
+        host_client::post_config(&target, &serde_json::Value::Object(body))?;
+    }
+    Ok(())
+}
+
+/// Locks a mutex whose holders only read or replace its value, so that a
+/// lock poisoned by a panicking holder still guards a usable one.
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// This computer's server, as the client sees it now.
+fn this_computer(services: &AppServices) -> Result<ServerTarget, String> {
+    let server = lock_unpoisoned(&services.server);
+    let server = server
+        .as_ref()
+        .ok_or("This computer's server is not running. Restart Bark and try again.")?;
+    ServerTarget::this_computer(&server.base_url(), &server.token())
+}
+
+/// The server that the settings choose.
+fn chosen_server(services: &AppServices, settings: &Settings) -> Result<ServerTarget, String> {
+    match settings.transcription_location {
+        TranscriptionLocation::Local => this_computer(services),
+        TranscriptionLocation::RemoteHost => ServerTarget::tailnet(
+            &settings.remote_url,
+            &settings.remote_auth_token,
+            settings.remote_timeout_seconds,
+        ),
+    }
+}
+
+/// Where this computer's server lives: its config file, next to the
+/// settings (so that a development run with its own settings file has its
+/// own server token too).
+fn server_config_path() -> std::path::PathBuf {
+    if let Some(settings) = app_dirs::env_var_os("FAIRSPOKEN_SETTINGS_PATH") {
+        let settings = std::path::PathBuf::from(settings);
+        let stem = settings
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "settings".to_string());
+        return settings.with_file_name(format!("{stem}-server.json"));
+    }
+    app_dirs::config_dir()
+        .map(|dir| dir.join("server.json"))
+        .unwrap_or_else(|| std::path::PathBuf::from("server.json"))
+}
+
+/// Starts this computer's server with the app's model service and polish
+/// runtime, and applies the settings that belong to it.
+fn start_server(app: &AppHandle) {
+    let services = app.state::<AppServices>();
+    let settings = services.settings_snapshot().unwrap_or_default();
+    match host::embedded::start(EmbeddedOptions {
+        models: services.models.clone(),
+        local_models: Arc::clone(&services.local_models),
+        config_path: server_config_path(),
+        sharing: settings.share_server,
+    }) {
+        Ok(server) => {
+            emit_backend_event(
+                app,
+                "info",
+                format!(
+                    "This computer's server is listening on {}",
+                    server.base_url()
+                ),
+            );
+            *lock_unpoisoned(&services.server) = Some(server);
+            if let Err(err) = apply_server_settings(&services, None, &settings) {
+                emit_backend_event(
+                    app,
+                    "warning",
+                    format!("Could not apply the settings to this computer's server: {err}"),
+                );
+            }
+        }
+        Err(err) => emit_backend_event(
+            app,
+            "error",
+            format!("This computer's server did not start: {err}"),
+        ),
+    }
+}
+
+/// This computer's server, as Settings shows it.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ServerStatus {
+    url: String,
+    token: String,
+    sharing: bool,
+    pairing_enabled: bool,
+}
+
+fn server_status(services: &AppServices) -> Result<ServerStatus, String> {
+    let (url, token, sharing) = {
+        let server = lock_unpoisoned(&services.server);
+        let server = server
+            .as_ref()
+            .ok_or("This computer's server is not running. Restart Bark and try again.")?;
+        (server.base_url(), server.token(), server.sharing())
+    };
+    let stats = host_client::stats(&ServerTarget::this_computer(&url, &token)?)?;
+    Ok(ServerStatus {
+        url,
+        token,
+        sharing,
+        pairing_enabled: stats["pairingEnabled"].as_bool().unwrap_or(false),
+    })
+}
+
+#[tauri::command]
+async fn get_server_status(app: AppHandle) -> Result<ServerStatus, String> {
+    run_blocking(app, |_, services| server_status(services)).await
+}
+
+/// Sets the password that other apps on this computer pair with, or turns
+/// pairing off with none. Only while sharing is on.
+#[tauri::command]
+async fn set_server_pairing_password(
+    app: AppHandle,
+    password: Option<String>,
+) -> Result<ServerStatus, String> {
+    run_blocking(app, move |_, services| {
+        if !services.settings_snapshot()?.share_server {
+            return Err(
+                "Turn on sharing first, so that other apps on this computer can pair with it."
+                    .to_string(),
+            );
+        }
+        let password = password.filter(|password| !password.is_empty());
+        if password
+            .as_ref()
+            .is_some_and(|password| !(6..=128).contains(&password.chars().count()))
+        {
+            return Err("The password needs 6 to 128 characters.".to_string());
+        }
+        host_client::post_config(
+            &this_computer(services)?,
+            &serde_json::json!({ "pairingPassword": password }),
+        )?;
+        server_status(services)
+    })
+    .await
 }
 
 #[derive(Clone, serde::Deserialize)]
@@ -505,9 +663,22 @@ async fn download_local_model(app: AppHandle, model: String) -> Result<(), Strin
     let link = saved_model_link(&app.state::<AppServices>().settings_snapshot()?, &model)?;
     app.state::<AppServices>().local_models.begin_download()?;
     tauri::async_runtime::spawn_blocking(move || {
-        app.state::<AppServices>()
+        let services = app.state::<AppServices>();
+        services
             .local_models
-            .download(&app, &model, link.as_ref())
+            .download(&app, &model, link.as_ref())?;
+        // A polish model that was chosen before it was downloaded is loaded
+        // by this computer's server now.
+        let settings = services.settings_snapshot()?;
+        if let Some(polish_model) = server_polish_model(&services, &settings) {
+            if lock_unpoisoned(&services.server).is_some() {
+                host_client::post_config(
+                    &this_computer(&services)?,
+                    &serde_json::json!({ "polishModel": polish_model }),
+                )?;
+            }
+        }
+        Ok(())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -535,16 +706,19 @@ async fn remove_local_model(app: AppHandle, model: String) -> Result<(), String>
             return Err("Stop recording before removing a model".into());
         }
         services.local_models.remove(&model)?;
-        let mut store = services.settings.lock().map_err(|e| e.to_string())?;
-        let mut settings = store.current();
-        if settings.polish_provider == settings::PolishProvider::Local
-            && settings.polish_model == model
-        {
+        let (previous, next) = {
+            let mut store = services.settings.lock().map_err(|e| e.to_string())?;
+            let previous = store.current();
+            if previous.polish_model != model {
+                return Ok(());
+            }
+            let mut settings = previous.clone();
             settings.polish_enabled = false;
             store.save(settings)?;
-            let _ = app.emit("settings-updated", store.current());
-        }
-        Ok(())
+            (previous, store.current())
+        };
+        let _ = app.emit("settings-updated", &next);
+        apply_server_settings(&services, Some(&previous), &next)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -875,7 +1049,11 @@ fn emit_model_prepare_event(
 async fn test_remote_transcription_host(app: AppHandle) -> Result<RemoteHealth, String> {
     run_blocking(app, |_, services| {
         let settings = services.settings_snapshot()?;
-        check_remote_transcription_host(&settings)
+        host_client::check(&ServerTarget::tailnet(
+            &settings.remote_url,
+            &settings.remote_auth_token,
+            settings.remote_timeout_seconds,
+        )?)
     })
     .await
 }
@@ -960,8 +1138,6 @@ fn pill_window_bounds(state: &str) -> Option<(f64, f64)> {
         // "Copied — press ⌘V to paste" and the other delivery notices.
         "notice" => Some((248.0, 46.0)),
         "polished" => Some((204.0, 46.0)),
-        // "Polishing…" with the spinner, cancel and Skip.
-        "polishing" => Some((220.0, 46.0)),
         "error" => Some((280.0, 46.0)),
         _ => None,
     }
@@ -1262,31 +1438,229 @@ fn lock_operation_within(
     }
 }
 
-/// The message for a start that finds the speech model still held by an
-/// earlier dictation's abandoned finish.
-const TRANSCRIPTION_BUSY: &str =
-    "The speech model is still busy with the last dictation. Please try again in a moment.";
+/// A dictation that is streaming to a server.
+struct ActiveStream {
+    session: StreamSession,
+    /// Every request frame sent so far, merged, so that a fallback to this
+    /// computer's server can send the same request.
+    sent: Arc<Mutex<TranscriptionOptions>>,
+}
 
-/// The local transcription service, waiting up to `wait` for it. A finish
-/// that was cancelled or timed out may still hold it until its decode
-/// returns; nothing may wait on that indefinitely.
-fn lock_transcription_within(
-    services: &AppServices,
-    wait: Duration,
-) -> Result<std::sync::MutexGuard<'_, TranscriptionService>, String> {
-    let deadline = Instant::now() + wait;
-    loop {
-        match services.transcription.try_lock() {
-            Ok(guard) => return Ok(guard),
-            Err(std::sync::TryLockError::Poisoned(_)) => {
-                return Err("Transcription service lock failed".to_string())
-            }
-            Err(std::sync::TryLockError::WouldBlock) if Instant::now() < deadline => {
-                thread::sleep(Duration::from_millis(20));
-            }
-            Err(std::sync::TryLockError::WouldBlock) => return Err(TRANSCRIPTION_BUSY.to_string()),
-        }
+/// The app that a dictation is for.
+struct Destination {
+    bundle_id: String,
+    name: String,
+    category: AppCategory,
+}
+
+/// The app in front now, which is where the text will go.
+fn frontmost_destination() -> Option<Destination> {
+    #[cfg(target_os = "macos")]
+    {
+        macos_input::frontmost_app().map(|app| Destination {
+            category: app_categories::categorize(&app.bundle_id),
+            bundle_id: app.bundle_id,
+            name: app.name,
+        })
     }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+/// Keeps a term list inside what the protocol accepts.
+fn bounded_terms(terms: Vec<String>) -> Vec<String> {
+    terms
+        .into_iter()
+        .filter(|term| term.chars().count() <= host_protocol::MAX_TERM_CHARS)
+        .take(host_protocol::MAX_TERMS)
+        .collect()
+}
+
+/// The part of a request that comes from the person's settings: the
+/// language, the terms on screen (`hints`), the dictionary, the packs, the
+/// corrections and snippets, the style and super mode. A server keeps none
+/// of these, so every dictation carries them.
+fn request_options(settings: &Settings, hints: Vec<String>) -> TranscriptionOptions {
+    TranscriptionOptions {
+        language: Some(settings.language.clone()),
+        vocabulary_hints: Some(bounded_terms(hints)),
+        vocabulary: Some(bounded_terms(settings.dictionary_terms())),
+        vocabulary_packs: Some(
+            settings
+                .enabled_packs
+                .iter()
+                .take(host_protocol::MAX_PACKS)
+                .cloned()
+                .collect(),
+        ),
+        corrections: Some(
+            settings
+                .transcript_corrections
+                .iter()
+                .take(host_protocol::MAX_CORRECTIONS)
+                .map(|correction| CorrectionOption {
+                    from: correction.from.clone(),
+                    to: correction.to.clone(),
+                    case_sensitive: correction.case_sensitive,
+                    whole_phrase: correction.whole_phrase,
+                    models: correction.models.clone(),
+                    enabled: correction.enabled,
+                })
+                .collect(),
+        ),
+        snippets: Some(
+            settings
+                .snippets
+                .iter()
+                .take(host_protocol::MAX_SNIPPETS)
+                .map(|snippet| SnippetOption {
+                    trigger: snippet.trigger.clone(),
+                    expansion: snippet.expansion.clone(),
+                    enabled: snippet.enabled,
+                })
+                .collect(),
+        ),
+        style: Some(if settings.post_process {
+            Style::Clean
+        } else {
+            Style::Verbatim
+        }),
+        super_mode: Some(settings.super_mode != settings::SuperModeSetting::Off),
+        ..TranscriptionOptions::default()
+    }
+}
+
+/// The part of a request that depends on where the text goes: the app, and
+/// whether and in which tone to polish for its category. `format` is the
+/// layout that the format decision chose for it, once there is one.
+fn destination_options(
+    settings: &Settings,
+    destination: Option<&Destination>,
+    format: Option<bark_core::polish_input::Format>,
+) -> TranscriptionOptions {
+    let category = destination.map_or(AppCategory::Other, |destination| destination.category);
+    let tone = settings
+        .polish_tones
+        .get(category.id())
+        .map_or("default", String::as_str);
+    TranscriptionOptions {
+        app: destination.map(|destination| AppOption {
+            bundle_id: Some(destination.bundle_id.clone()),
+            name: Some(destination.name.clone()),
+            category: Some(category.id().to_string()),
+        }),
+        polish: Some(settings.polish_enabled && tone != "off"),
+        tone: Some(Tone::from_id(tone).unwrap_or_default()),
+        format,
+        ..TranscriptionOptions::default()
+    }
+}
+
+/// Shows the live text of dictation preview `session` in the preview box.
+fn show_live_text(app: &AppHandle, session: u64, partial: LivePartial) {
+    let services = app.state::<AppServices>();
+    let Ok(_gate) = services.preview_gate.lock() else {
+        return;
+    };
+    if services.preview_generation.load(Ordering::SeqCst) != session {
+        return;
+    }
+    let text = [partial.committed.trim(), partial.tentative.trim()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    emit_transcript_preview(
+        app,
+        TranscriptPreviewEvent {
+            session_id: session,
+            revision: partial.revision,
+            polished: false,
+            index: partial.revision as usize,
+            text,
+            final_preview: false,
+        },
+    );
+}
+
+/// Sends the destination's format to the server once the format decision
+/// settles, so that the polish model can lay out the text before release.
+/// Nothing is sent when polish is off, because only polish uses it.
+fn send_format_when_settled(
+    session: &StreamSession,
+    sent: Arc<Mutex<TranscriptionOptions>>,
+    format: Arc<format_context::FormatSession>,
+    settings: &Settings,
+    destination: Option<Destination>,
+) {
+    if !settings.polish_enabled {
+        return;
+    }
+    let updater = session.updater();
+    let _ = thread::Builder::new()
+        .name("format-frame".to_string())
+        .spawn(move || {
+            let decision = format.wait_settled(format_context::FIRST_PASS_WAIT);
+            let format = match &destination {
+                Some(destination) => decision.for_target(&destination.bundle_id).format,
+                None => decision.format,
+            };
+            let frame = TranscriptionOptions {
+                format: Some(format),
+                ..TranscriptionOptions::default()
+            };
+            if updater.update(frame.clone()) {
+                lock_unpoisoned(&sent).merge_later(frame);
+            }
+        });
+}
+
+/// Ends the dictation's stream with `last` and returns the server's answer,
+/// and whether this computer's server gave it in place of the tailnet
+/// server. A tailnet server that fails is replaced by this computer's
+/// server, which transcribes the whole recording. Audio never goes the other
+/// way: when this computer's server fails, the dictation fails.
+fn finish_on_server(
+    app: &AppHandle,
+    services: &AppServices,
+    settings: &Settings,
+    recording: &Recording,
+    last: TranscriptionOptions,
+    signals: &DictationSignals,
+) -> Result<(TranscriptionAnswer, bool), String> {
+    let active = lock_unpoisoned(&services.dictation_stream)
+        .take()
+        .ok_or("The dictation's stream to the server was lost. Please try again.")?;
+    let remote = active.session.target().remote;
+    let mut request = lock_unpoisoned(&active.sent).clone();
+    request.merge_later(last.clone());
+    let wait = remote.then(|| Duration::from_secs(u64::from(settings.remote_timeout_seconds)));
+    let err = match active.session.finish(last, signals.cancel_flag(), wait) {
+        Ok(answer) => return Ok((answer, false)),
+        Err(err) => err,
+    };
+    if signals.is_cancelled() {
+        return Err(host_client::CANCELLED.to_string());
+    }
+    if !remote {
+        return Err(err);
+    }
+    emit_backend_event(
+        app,
+        "warning",
+        format!("{err}; transcribing the dictation on this computer instead"),
+    );
+    request.live_id = None;
+    let answer = host_client::transcribe(
+        &this_computer(services)?,
+        &request,
+        recording,
+        signals.cancel_flag(),
+    )
+    .map_err(|local| format!("{err}, and this computer could not transcribe it either: {local}"))?;
+    Ok((answer, true))
 }
 
 #[tauri::command]
@@ -1304,7 +1678,7 @@ fn start_recording_inner(
     let _operation = lock_operation_within(&services.operation, START_WAIT_FOR_FINISH)
         .ok_or_else(|| "Dictation is still finishing".to_string())?;
     // A recording the max-duration watchdog claimed is waiting for this lock
-    // to commit: starting now would take its transcription session from it.
+    // to commit: starting now would take its stream to the server from it.
     if let Some(previous) = services.lifecycle(|lifecycle| lifecycle.awaiting_commit()) {
         emit_backend_event(
             &app,
@@ -1328,7 +1702,7 @@ fn start_recording_inner(
     let trace = note_debug::Trace::new(services.debug_capture_enabled.load(Ordering::SeqCst));
     *services.debug_trace.lock().map_err(|e| e.to_string())? = trace.clone();
     if let Some(trace) = &trace {
-        trace.event("recording-settings", serde_json::json!({"speechModel":settings.model,"location":settings.transcription_location,"polishEnabled":settings.polish_enabled,"polishProvider":settings.polish_provider,"polishModel":settings.polish_model,"contextAwareness":settings.context_awareness,"dictionaryVocabulary":settings.vocabulary_hints,"note":"Accessibility collection is unchanged by debug capture. Configured authentication secrets and audio samples are not captured."}));
+        trace.event("recording-settings", serde_json::json!({"speechModel":settings.model,"location":settings.transcription_location,"polishEnabled":settings.polish_enabled,"polishModel":settings.polish_model,"contextAwareness":settings.context_awareness,"dictionaryVocabulary":settings.vocabulary_hints,"note":"Accessibility collection is unchanged by debug capture. Configured authentication secrets and audio samples are not captured."}));
     }
     // Context awareness Phase B: harvest on-screen terms into this session's
     // vocabulary hints (session-only, except optional dev metadata). Budgeted and
@@ -1380,15 +1754,11 @@ fn start_recording_inner(
             );
         }
     }
-    if let Ok(mut session_vocabulary) = services.session_vocabulary.lock() {
-        *session_vocabulary = harvested_terms.clone();
-    }
-    let settings = settings.with_session_vocabulary(harvested_terms);
-
-    // If a previous start failed after opening the transcription worker but before
-    // audio capture became active, clear that stale worker before the next attempt.
-    cancel_transcription_for_location(&services, settings.transcription_location)?;
+    // A start that failed after opening a stream but before capture went
+    // live leaves that stream behind; it is dropped before the next one.
+    cancel_dictation_stream(&services);
     invalidate_previews(&services);
+    let target = chosen_server(&services, &settings)?;
     // Decide the polish format (docs/polish-input.md) on a background thread
     // while the user speaks; the previous recording's session ends here.
     let format_session = format_context::begin_recording(
@@ -1401,71 +1771,43 @@ fn start_recording_inner(
         .format_session
         .lock()
         .map_err(|e| e.to_string())?
-        .replace(format_session)
+        .replace(Arc::clone(&format_session))
     {
         previous.stop();
     }
     let cursor_session = services.preview_generation.load(Ordering::SeqCst);
-    // Remote transcription streams no previews, so bind the polish stream here
-    // rather than in the forwarder: the commit path must never mistake a
-    // previous dictation's sealed text for this one's.
-    if let Ok(mut stream) = services.polish_stream.lock() {
-        stream.begin(cursor_session);
-    }
     update_cursor_snapshot(&app, |s| {
-        s.begin(
-            cursor_session,
-            settings.transcription_location != TranscriptionLocation::Local,
-        );
+        s.begin(cursor_session);
         true
     });
     let mut cursor_guard = CursorSessionGuard::new(&app, cursor_session);
     let _ = app.emit("transcript-session-started", cursor_session);
 
-    let stream_sink = match settings.transcription_location {
-        TranscriptionLocation::Local => {
-            let preview_tx =
-                start_transcript_preview_forwarder(app.clone(), settings.clone(), trace.clone());
-            let start = lock_transcription_within(&services, START_WAIT_FOR_FINISH)?
-                .start_session_traced(&settings, &services.models, Some(preview_tx), trace.clone());
-            let start = match start {
-                Ok(start) => start,
-                Err(err) => {
-                    invalidate_previews(&services);
-                    return Err(err);
-                }
-            };
-            *services
-                .local_transcription_cancel
-                .lock()
-                .map_err(|_| "Transcription cancellation lock failed".to_string())? =
-                Some(start.cancel_handle);
-            start.audio_tx
-        }
-        TranscriptionLocation::RemoteHost | TranscriptionLocation::Cloud => {
-            emit_backend_event(
-                &app,
-                "info",
-                if settings.transcription_location == TranscriptionLocation::Cloud {
-                    "Starting Bark Cloud streaming transcription session"
-                } else {
-                    "Starting remote streaming transcription session"
-                },
-            );
-            let (session, stream_sink) = start_remote_streaming_session(&settings)?;
-            let mut remote = services
-                .remote_transcription
-                .lock()
-                .map_err(|_| "Remote transcription service lock failed".to_string())?;
-            if remote.is_some() {
-                drop(stream_sink);
-                session.cancel();
-                return Err("Remote transcription session already in progress".to_string());
-            }
-            *remote = Some(session);
-            Some(stream_sink)
-        }
-    };
+    let destination = frontmost_destination();
+    let mut first = request_options(&settings, harvested_terms);
+    first.merge_later(destination_options(&settings, destination.as_ref(), None));
+    first.live_id = Some(uuid::Uuid::new_v4().simple().to_string());
+    emit_backend_event(
+        &app,
+        "info",
+        format!("Streaming the dictation to {}", target.display_name()),
+    );
+    let preview_app = app.clone();
+    let (session, stream_sink) =
+        host_client::start_stream(&target, first.clone(), move |partial| {
+            show_live_text(&preview_app, cursor_session, partial)
+        })
+        .inspect_err(|_| invalidate_previews(&services))?;
+    let sent = Arc::new(Mutex::new(first));
+    send_format_when_settled(
+        &session,
+        Arc::clone(&sent),
+        format_session,
+        &settings,
+        destination,
+    );
+    *lock_unpoisoned(&services.dictation_stream) = Some(ActiveStream { session, sent });
+    let stream_sink = Some(stream_sink);
 
     let level_sink = start_audio_level_forwarder(app.clone());
     let stream_error_app = app.clone();
@@ -1492,11 +1834,7 @@ fn start_recording_inner(
         )
     {
         invalidate_previews(&services);
-        if settings.transcription_location == TranscriptionLocation::Local {
-            cancel_local_transcription_if_needed(&services)?;
-        } else {
-            cancel_remote_transcription_if_needed(&services)?;
-        }
+        cancel_dictation_stream(&services);
         return Err(err);
     }
 
@@ -1611,8 +1949,8 @@ struct RecordingAutoStoppedEvent {
     message: String,
     /// Where the text went, when it was committed.
     delivery: Option<DictationDelivery>,
-    /// The polish pass failed or timed out, so the text is unpolished.
-    polish_failed: bool,
+    /// The tailnet server failed, so this computer transcribed the text.
+    fell_back: bool,
 }
 
 /// Where a finished dictation went, so the pill can say what the user has to do.
@@ -1634,8 +1972,8 @@ enum DictationDelivery {
 struct DictationOutcome {
     transcript: String,
     delivery: DictationDelivery,
-    /// The polish pass failed or timed out, so the text is unpolished.
-    polish_failed: bool,
+    /// The tailnet server failed, so this computer transcribed the text.
+    fell_back: bool,
 }
 
 /// Backend enforcement of the recording cap. The frontend stops recordings on
@@ -1694,7 +2032,7 @@ fn start_max_duration_watchdog(app: AppHandle, dictation: u64, max_recording_sec
                         committed: true,
                         message: "Recording hit the maximum duration and was transcribed".to_string(),
                         delivery: Some(outcome.delivery),
-                        polish_failed: outcome.polish_failed,
+                        fell_back: outcome.fell_back,
                     },
                     Err(err) => RecordingAutoStoppedEvent {
                         dictation_id: dictation,
@@ -1703,7 +2041,7 @@ fn start_max_duration_watchdog(app: AppHandle, dictation: u64, max_recording_sec
                             "Recording hit the maximum duration but could not be transcribed: {err}"
                         ),
                         delivery: None,
-                        polish_failed: false,
+                        fell_back: false,
                     },
                 };
                 let _ = app.emit("recording-auto-stopped", event);
@@ -1736,7 +2074,7 @@ fn start_max_duration_watchdog(app: AppHandle, dictation: u64, max_recording_sec
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             // Still ours under the lock (a cancel meanwhile ends it): only then may it
-            // use the transcription session.
+            // use the stream to the server.
             if services.lifecycle(|lifecycle| lifecycle.active())
                 != Some((dictation, dictation_lifecycle::Phase::Finishing))
             {
@@ -1759,7 +2097,7 @@ fn start_max_duration_watchdog(app: AppHandle, dictation: u64, max_recording_sec
                             "Recording hit the maximum duration but could not be transcribed: {err}"
                         ),
                     },
-                    polish_failed: result.as_ref().is_ok_and(|outcome| outcome.polish_failed),
+                    fell_back: result.as_ref().is_ok_and(|outcome| outcome.fell_back),
                     delivery: result.ok().map(|outcome| outcome.delivery),
                 },
             );
@@ -1890,15 +2228,6 @@ fn commit_dictation(
             return Err(err);
         }
     };
-    // Re-apply this session's screen-harvested vocabulary (set at recording
-    // start) so the finish path sees the same hints the session started with.
-    let settings = settings.with_session_vocabulary(
-        services
-            .session_vocabulary
-            .lock()
-            .map(|terms| terms.clone())
-            .unwrap_or_default(),
-    );
     let recording = match captured {
         Some(captured) => validate_stopped_recording(app, services, &settings, captured)?,
         None => stop_and_validate_recording(app, services, &settings)?,
@@ -1913,55 +2242,23 @@ fn commit_dictation(
             stats.duration_seconds,
         ),
     );
-
-    emit_backend_event(
-        app,
-        "info",
-        format!(
-            "Finishing transcription with location={:?}, model={:?}",
-            settings.transcription_location, settings.model
-        ),
-    );
     let released_at = std::time::Instant::now();
-    // The focused field is read once, now, while the final transcription
-    // runs, rather than in up to three serial reads after it.
+    // The focused field is read once, now, while the server finishes the
+    // audio, rather than in up to three serial reads after it.
     #[cfg(target_os = "macos")]
     let focused_read = start_focused_read(&settings);
-    let raw_transcription =
-        finish_transcription_raw(app, services, &recording, &settings, signals)?;
-    // From here a deadline only stops the polish: the transcript is kept.
-    services.lifecycle(|lifecycle| lifecycle.transcribed(dictation));
-    let transcribe_ms = released_at.elapsed().as_millis() as u64;
-    let raw_transcript = raw_transcription.text;
-    update_cursor_snapshot(app, |s| {
-        s.full_text(cursor_session, &raw_transcript, false, false)
-    });
-    if let Some(trace) = &trace {
-        trace.event("full-transcription", serde_json::json!({"text":raw_transcript,"droppedStreamFrames":stats.dropped_stream_frames,"backend":raw_transcription.backend,"superMode":raw_transcription.super_mode}));
-    }
 
-    // AI polish sits between the raw transcript and the user's deterministic
-    // rules — user-authored corrections/snippets stay authoritative and run
-    // last. Any polish failure falls back to the raw transcript silently
-    // (event-logged): polish must never turn a successful dictation into a
-    // failure.
-    #[cfg(target_os = "macos")]
-    let frontmost_app = macos_input::frontmost_app().map(|app| bark_core::polish::PolishTargetApp {
-        format: format_decision.for_target(&app.bundle_id).format,
-        bundle_id: app.bundle_id,
-        name: app.name,
-    });
-    #[cfg(not(target_os = "macos"))]
-    let frontmost_app: Option<bark_core::polish::PolishTargetApp> = None;
-    let format_record = settings.polish_enabled.then(|| match &frontmost_app {
-        Some(app) => format_decision.for_target(&app.bundle_id),
+    // The text goes to whichever app is in front at release, so the last
+    // request frame names that app and the format decided for it.
+    let destination = frontmost_destination();
+    let format_record = settings.polish_enabled.then(|| match &destination {
+        Some(destination) => format_decision.for_target(&destination.bundle_id),
         None => format_decision.clone(),
     });
 
-    // Context awareness Phases A/C: one budgeted read of the focused
-    // element's caret situation, used for the polish surrounding text and
-    // the paste-time casing/spacing adjustment. Any failure means "no
-    // context" and today's exact behavior.
+    // Context awareness: one budgeted read of the text around the caret. The
+    // server's polish model reads it, and the paste adapts its casing and
+    // spacing to it. Any failure means no context.
     #[cfg(target_os = "macos")]
     let mut focused_read = focused_read
         .recv_timeout(Duration::from_millis(200))
@@ -1971,208 +2268,89 @@ fn commit_dictation(
     let caret_context = focused_read.as_mut().and_then(|read| read.caret.take());
     #[cfg(not(target_os = "macos"))]
     let caret_context: Option<bark_core::cursor::CaretContext> = None;
-
     if let Some(trace) = &trace {
-        trace.event("accessibility-caret", serde_json::json!({"enabled":settings.context_awareness,"status":if !settings.context_awareness { "disabled" } else if caret_context.is_some() { "read" } else { "unavailable-excluded-or-timeout" },"before":caret_context.as_ref().map(|c|&c.before),"afterChar":caret_context.as_ref().and_then(|c|c.after_char),"sentToPolish":"Only before is supplied to the final polish pass; afterChar is used for paste spacing."}));
+        trace.event("accessibility-caret", serde_json::json!({"enabled":settings.context_awareness,"status":if !settings.context_awareness { "disabled" } else if caret_context.is_some() { "read" } else { "unavailable-excluded-or-timeout" },"before":caret_context.as_ref().map(|c|&c.before),"afterChar":caret_context.as_ref().and_then(|c|c.after_char),"sentToServer":"The text before the caret and the character after it."}));
     }
-    let caret_before = caret_context.as_ref().map(|c| c.before.as_str());
-    // Streaming polish freezes older chunks (silence gaps or a three-chunk
-    // window), so the commit pass only covers the volatile tail. A stream that
-    // cannot describe the transcript falls back to a whole-text pass.
-    let tail_job = services
-        .polish_stream
-        .lock()
-        .ok()
-        .and_then(|mut stream| stream.finish_job(cursor_session, &raw_transcript))
-        .map(|mut job| {
-            // A pass given the caret text may differ from the preview pass
-            // that had no lead-in, so its output is not reused.
-            if job.context.is_empty() && caret_before.is_some_and(|text| !text.trim().is_empty()) {
-                job.reuse = None;
-            }
-            job
-        });
-    // Mid-dictation the sealed prefix (the job's own context) is the right
-    // lead-in; with nothing sealed yet, the text around the caret stands in.
-    let caret_lead_in = caret_before.filter(|_| tail_job.as_ref().is_some_and(|job| job.context.is_empty()));
-    let polish_input = tail_job
-        .as_ref()
-        .map(|job| job.raw.clone())
-        .unwrap_or_else(|| raw_transcript.clone());
-    let final_span = trace
-        .as_ref()
-        .map(|t| t.span("final", &polish_input, frontmost_app.as_ref()));
+
+    let mut last = destination_options(
+        &settings,
+        destination.as_ref(),
+        format_record.as_ref().map(|decision| decision.format),
+    );
+    if let Some(caret) = &caret_context {
+        let before: Vec<char> = caret.before.chars().collect();
+        let keep = before.len().min(host_protocol::MAX_CONTEXT_CHARS);
+        last.text_before = Some(before[before.len() - keep..].iter().collect());
+        last.text_after = caret.after_char.map(String::from);
+    }
+    emit_backend_event(
+        app,
+        "info",
+        format!(
+            "Dictation {dictation}: finishing on {}",
+            location_id(settings.transcription_location)
+        ),
+    );
+    let (answer, fell_back) =
+        finish_on_server(app, services, &settings, &recording, last, signals)?;
+    if signals.is_cancelled() {
+        return Err(host_client::CANCELLED.into());
+    }
+    let location = if fell_back {
+        TranscriptionLocation::Local
+    } else {
+        settings.transcription_location
+    };
+    let raw_transcript = answer.raw_text.clone();
+    if raw_transcript.trim().is_empty() {
+        emit_backend_event(app, "warning", "The server heard no words");
+        return Err("No speech detected".to_string());
+    }
     if let Some(trace) = &trace {
-        trace.event("final-polish-scope", serde_json::json!({"mode":if tail_job.as_ref().is_some_and(|job| job.reuse.is_some()) { "reused-tail" } else if tail_job.as_ref().is_some_and(|job| !job.raw.is_empty()) { "tail" } else if tail_job.is_some() { "already-sealed" } else { "whole-transcript" },"tailChars":polish_input.len(),"transcriptChars":raw_transcript.len(),"note":"Streaming polish seals at the last sentence end behind the ASR freeze point (the last silence gap, or everything except the last three ASR chunks)."}));
+        trace.event("server-answer", serde_json::json!({"rawText":answer.raw_text,"cleanedText":answer.cleaned_text,"polishedText":answer.polished_text,"text":answer.text,"steps":answer.steps,"timings":answer.timings,"backend":answer.backend,"model":answer.model,"superMode":answer.super_mode,"fellBack":fell_back,"droppedStreamFrames":stats.dropped_stream_frames}));
     }
-    set_polish_activity(app, cursor_session, true);
-    let polish_started = std::time::Instant::now();
-    let decision = match &tail_job {
-        Some(job) if job.raw.is_empty() => polish::PolishDecision::Disabled,
-        // The last preview pass polished exactly this tail; `pass_text`
-        // repairs its edges for release without another model call.
-        Some(polish_stream::TailJob {
-            reuse: Some(outcome),
-            ..
-        }) => polish::PolishDecision::Polished(polish::PolishOutcome {
-            duration_ms: 0,
-            ..outcome.clone()
-        }),
-        _ if !settings.polish_enabled => polish::PolishDecision::Disabled,
-        _ => {
-            // The pass runs on a thread of its own, so that Skip, a cancel or
-            // the deadline deliver the unpolished text without waiting for it.
-            let job = tail_job.clone();
-            let caret_lead_in = caret_lead_in.map(str::to_string);
-            let caret_before = caret_before.map(str::to_string);
-            let settings = settings.clone();
-            let target = frontmost_app.clone();
-            let raw = raw_transcript.clone();
-            let span = final_span;
-            polish_unless_stopped(app, services, dictation, signals, move |services, stop| {
-                match &job {
-                    Some(job) => run_polish_pass(
-                        services,
-                        job,
-                        caret_lead_in.as_deref(),
-                        &settings,
-                        target.as_ref(),
-                        stop,
-                        span.as_ref(),
-                    ),
-                    None if settings.polish_provider == settings::PolishProvider::Local => {
-                        services.local_models.polish_traced(
-                            &raw,
-                            &settings,
-                            target.as_ref(),
-                            caret_before.as_deref(),
-                            stop,
-                            span.as_ref(),
-                        )
-                    }
-                    None => polish::maybe_polish_traced(
-                        &raw,
-                        &settings,
-                        target.as_ref(),
-                        None,
-                        caret_before.as_deref(),
-                        stop,
-                        span.as_ref(),
-                    ),
-                }
-            })
-        }
-    };
-    set_polish_activity(app, cursor_session, false);
-    let polish_ms = match &decision {
-        polish::PolishDecision::Disabled | polish::PolishDecision::Skipped(_) => 0,
-        _ => polish_started.elapsed().as_millis() as u64,
-    };
-    if signals.is_cancelled() {
-        return Err("Transcription was cancelled".into());
-    }
-    match &decision {
-        polish::PolishDecision::Polished(outcome) => emit_backend_event(
-            app,
-            "info",
-            format!(
-                "Transcript polished ({}ms, {})",
-                outcome.duration_ms, outcome.model
-            ),
+    emit_backend_event(
+        app,
+        "info",
+        format!(
+            "Dictation {dictation}: answered by {} ({}) in {} ms: {}",
+            answer.model,
+            answer.backend,
+            answer.timings.total_ms,
+            answer.steps.join(", ")
         ),
-        polish::PolishDecision::Unchanged { duration_ms } => emit_backend_event(
-            app,
-            "info",
-            format!("Transcript polish made no changes ({duration_ms}ms)"),
-        ),
-        polish::PolishDecision::Skipped(reason) => {
-            emit_backend_event(app, "info", format!("Polish skipped: {reason}"))
-        }
-        polish::PolishDecision::Rejected(reason) => {
-            emit_backend_event(app, "info", format!("Polished text not used: {reason}"))
-        }
-        polish::PolishDecision::Failed(reason) => {
-            emit_backend_event(app, "warning", format!("Polish failed: {reason}"))
-        }
-        polish::PolishDecision::Disabled => {}
-    }
-    // A failure or a timeout is the one outcome that the pill mentions: the
-    // text arrives unpolished, and the user did not ask for that.
-    let polish_failed = matches!(decision, polish::PolishDecision::Failed(_));
-    let (transcript_for_rules, polished) = match &tail_job {
-        // Sealing the commit pass yields the whole transcript: the polished
-        // prefix plus this tail. The dictation counts as polished when any
-        // pass in the session actually rewrote something, not just this one.
-        Some(job) => {
-            let text = pass_text(&decision, job, caret_lead_in.unwrap_or(&job.context), true);
-            services
-                .polish_stream
-                .lock()
-                .ok()
-                .and_then(|mut stream| {
-                    stream
-                        .apply(cursor_session, job, &text)
-                        .then(|| (stream.composed(), stream.changed()))
-                })
-                .unwrap_or_else(|| (raw_transcript.clone(), false))
-        }
-        None => match decision {
-            polish::PolishDecision::Polished(outcome) => (outcome.text, true),
-            _ => (raw_transcript.clone(), false),
-        },
-    };
-
-    let processed = apply_transcript_post_processing(&transcript_for_rules, &settings);
-    if processed.corrections_applied > 0 {
-        emit_backend_event(
-            app,
-            "info",
-            format!(
-                "Applied {} transcript correction{}",
-                processed.corrections_applied,
-                if processed.corrections_applied == 1 {
-                    ""
-                } else {
-                    "s"
-                }
-            ),
-        );
-    }
-    let transcript = processed.text;
-
-    if signals.is_cancelled() {
-        return Err("Transcription was cancelled".into());
-    }
+    );
+    let polished = answer.polished_text.is_some();
+    let transcript = answer.text.clone();
     // Written after the text is delivered, but timed now: total_ms ends when
     // the text is ready for insertion.
     let history_entry = NewTranscriptHistoryItem {
         text: transcript.clone(),
-        backend: raw_transcription.backend,
-        super_mode: raw_transcription.super_mode,
-        location: location_id(settings.transcription_location).to_string(),
+        backend: answer.backend.clone(),
+        super_mode: super_mode::outcome_from_response(&answer),
+        location: location_id(location).to_string(),
         duration_seconds: stats.duration_seconds,
         polished,
-        // "Undo AI edit" must yield what the user would have gotten with
-        // polish OFF — the raw transcript WITH their deterministic rules
-        // applied — not the bare ASR output (which would silently undo
-        // corrections the AI never made).
-        raw_text: polished
-            .then(|| apply_transcript_post_processing(&raw_transcript, &settings).text),
+        // "Undo AI edit" yields what the person would have got with polish
+        // off: the speech model's text with their own rules applied.
+        raw_text: polished.then(|| answer.cleaned_text.clone()),
         timings: Some(transcript_history::DictationTimings {
-            transcribe_ms,
-            // Only the local chunk worker keeps this counter.
-            speech_model_ms: if settings.transcription_location == TranscriptionLocation::Local {
+            transcribe_ms: answer.timings.transcribe_ms,
+            // Only this computer's speech model can be timed, and only on
+            // the stream, where it runs in this process.
+            speech_model_ms: if location == TranscriptionLocation::Local && !fell_back {
                 transcription::speech_model_busy_ms()
             } else {
                 0
             },
-            polish_ms,
+            polish_ms: answer.timings.polish_ms,
             total_ms: released_at.elapsed().as_millis() as u64,
         }),
         format: format_record,
-        app_name: frontmost_app.as_ref().map(|app| app.name.clone()),
-        model: (settings.transcription_location == TranscriptionLocation::Local)
-            .then(|| settings.model.model_id().to_string()),
+        app_name: destination
+            .as_ref()
+            .map(|destination| destination.name.clone()),
+        model: Some(answer.model.clone()),
     };
 
     #[cfg(target_os = "macos")]
@@ -2209,13 +2387,14 @@ fn commit_dictation(
         &settings,
         &recording,
         training_capture::DictationTexts {
+            speech_model: &answer.model,
             raw: &raw_transcript,
-            polished: polished.then_some(transcript_for_rules.as_str()),
+            polished: answer.polished_text.as_deref(),
             final_text: clipboard_text.trim_end(),
         },
-        frontmost_app
+        destination
             .as_ref()
-            .map_or("other", |target| app_categories::categorize(&target.bundle_id).id()),
+            .map_or("other", |destination| destination.category.id()),
     );
     // A clipboard failure must not lose the dictation: it skips insertion (a paste would
     // insert whatever was on the clipboard before) and the stores below still keep it.
@@ -2243,7 +2422,7 @@ fn commit_dictation(
                     edit_watch::Dictation {
                         inserted: clipboard_text.clone(),
                         raw: raw_transcript.clone(),
-                        speech_model: settings.speech_model_id(),
+                        speech_model: answer.model.clone(),
                         capture_id: capture_id.clone(),
                     },
                 );
@@ -2333,7 +2512,10 @@ fn commit_dictation(
             if let Some(trace) = &trace {
                 let metadata = trace.finish(
                     &raw_transcript,
-                    &transcript_for_rules,
+                    answer
+                        .polished_text
+                        .as_deref()
+                        .unwrap_or(&answer.cleaned_text),
                     &transcript,
                     &clipboard_text,
                 );
@@ -2375,7 +2557,7 @@ fn commit_dictation(
     Ok(DictationOutcome {
         transcript,
         delivery,
-        polish_failed,
+        fell_back,
     })
 }
 
@@ -2556,15 +2738,15 @@ mod tests {
             serde_json::to_value(DictationOutcome {
                 transcript: "Hello.".to_string(),
                 delivery,
-                polish_failed: delivery == DictationDelivery::Copied,
+                fell_back: delivery == DictationDelivery::Copied,
             })
             .unwrap()
         };
         assert_eq!(
             outcome(DictationDelivery::InsertFailed),
-            serde_json::json!({"transcript": "Hello.", "delivery": "insertFailed", "polishFailed": false})
+            serde_json::json!({"transcript": "Hello.", "delivery": "insertFailed", "fellBack": false})
         );
-        assert_eq!(outcome(DictationDelivery::Copied)["polishFailed"], true);
+        assert_eq!(outcome(DictationDelivery::Copied)["fellBack"], true);
         assert_eq!(
             outcome(DictationDelivery::NotCopied)["delivery"],
             "notCopied"
@@ -2609,7 +2791,7 @@ mod tests {
 
 /// Stop audio capture and reject recordings that are too short or silent.
 /// Shared by the dictation commit path and the speed test so neither forks the
-/// validation. On rejection the in-flight transcription session is cancelled.
+/// validation. On rejection the stream to the server is dropped.
 fn stop_and_validate_recording(
     app: &AppHandle,
     services: &AppServices,
@@ -2633,7 +2815,7 @@ fn validate_stopped_recording(
     let recording = match stopped {
         Ok(recording) => recording,
         Err(err) => {
-            cancel_transcription_for_location(services, settings.transcription_location)?;
+            cancel_dictation_stream(services);
             return Err(err);
         }
     };
@@ -2659,20 +2841,15 @@ fn validate_stopped_recording(
             app,
             "warning",
             format!(
-                "{} audio frames were dropped from live streaming; {}",
+                "{} audio frames were dropped from the stream; the text may be missing words",
                 stats.dropped_stream_frames,
-                if settings.transcription_location == TranscriptionLocation::Local {
-                    "the final pass will use the complete recording"
-                } else {
-                    "the remote transcript may be missing words"
-                }
             ),
         );
     }
 
     if stats.duration_seconds < MIN_RECORDING_SECONDS {
         emit_backend_event(app, "warning", "Recording rejected as too short");
-        cancel_transcription_for_location(services, settings.transcription_location)?;
+        cancel_dictation_stream(services);
         return Err("Recording was too short".to_string());
     }
 
@@ -2685,161 +2862,13 @@ fn validate_stopped_recording(
                 stats.peak, stats.rms
             ),
         );
-        cancel_transcription_for_location(services, settings.transcription_location)?;
+        cancel_dictation_stream(services);
         return Err("No speech detected - raise input gain or change microphone".to_string());
     }
 
-    // The volume check above only catches a dead microphone. The speech
-    // detection model also rejects a recording that holds nothing but
-    // background sound, such as a fan or a room, but only when the volume
-    // threshold hears no speech in it either: losing a whispered dictation is
-    // worse than decoding some noise, which the phantom phrase filter then
-    // catches. The model stops at the first speech it hears, so a normal
-    // dictation costs little. When the model is off, missing or broken, the
-    // recording goes on to be transcribed.
-    if settings.voice_activity_detection
-        && transcription::reject_as_no_speech(
-            vad::has_speech_with_model(
-                &recording.pcm_i16,
-                recording.sample_rate,
-                &services.models.vad_model_path(),
-            ),
-            &recording.pcm_i16,
-            recording.sample_rate,
-        )
-    {
-        emit_backend_event(
-            app,
-            "warning",
-            "Recording rejected: the speech detection model heard no speech",
-        );
-        cancel_transcription_for_location(services, settings.transcription_location)?;
-        return Err("No speech detected. Only background sound was heard.".to_string());
-    }
-
+    // Background sound with no speech in it is caught by the server's own
+    // speech detection, which answers with no words.
     Ok(recording)
-}
-
-/// A finished raw transcription plus the engine that actually produced it —
-/// the backend id is what history stores, so it must be truthful per
-/// location (local Parakeet vs whatever the remote/cloud host reports).
-struct RawTranscription {
-    text: String,
-    backend: String,
-    super_mode: Option<super_mode::SuperModeOutcome>,
-}
-
-/// Finish the active transcription session and return the raw transcript (no
-/// post-processing). Shared by the dictation commit path and the speed test.
-fn finish_transcription_raw(
-    app: &AppHandle,
-    services: &AppServices,
-    recording: &Recording,
-    settings: &Settings,
-    signals: &DictationSignals,
-) -> Result<RawTranscription, String> {
-    let raw_transcription = match settings.transcription_location {
-        TranscriptionLocation::Local => {
-            let finished = finish_local_transcription(app, recording, settings, signals);
-            // This dictation's cancel handle; no other dictation can have
-            // set one while this one holds the operation lock.
-            clear_local_transcription_cancel(services)?;
-            match finished {
-                Ok((Ok(transcript), super_mode)) => RawTranscription {
-                    text: transcript,
-                    backend: remote_transcription::BACKEND_ID.to_string(),
-                    super_mode,
-                },
-                Ok((Err(_), _)) | Err(_) if signals.is_cancelled() => {
-                    emit_backend_event(app, "info", "Transcription cancelled");
-                    return Err("Transcription was cancelled".to_string());
-                }
-                Ok((Err(err), _)) | Err(err) => return Err(err),
-            }
-        }
-        TranscriptionLocation::RemoteHost | TranscriptionLocation::Cloud => {
-            let response = services
-                .remote_transcription
-                .lock()
-                .map_err(|_| "Remote transcription service lock failed".to_string())?
-                .take()
-                .ok_or_else(|| "No remote transcription session is active".to_string())?
-                .finish(signals.cancel_flag())?;
-            RawTranscription {
-                super_mode: super_mode::outcome_from_response(&response),
-                text: response.text,
-                backend: response.backend,
-            }
-        }
-    };
-
-    if signals.is_cancelled() {
-        emit_backend_event(app, "info", "Transcription cancelled");
-        return Err("Transcription was cancelled".to_string());
-    }
-
-    Ok(raw_transcription)
-}
-
-/// How often a local finish checks whether its dictation was cancelled.
-const LOCAL_FINISH_POLL: Duration = Duration::from_millis(100);
-
-type LocalFinish = (Result<String, String>, Option<super_mode::SuperModeOutcome>);
-
-/// Finishes the local session on a thread of its own and waits for it until
-/// the dictation is cancelled or times out. A decode that never returns
-/// (the whole-recording fallback cannot be interrupted) then cannot keep this
-/// dictation, or the operation lock, past its deadline: the thread is left
-/// to finish on its own and its result is dropped. Until then it holds the
-/// transcription service, with only its own session in it; a new recording
-/// cannot start a session meanwhile and says the model is still busy.
-fn finish_local_transcription(
-    app: &AppHandle,
-    recording: &Recording,
-    settings: &Settings,
-    signals: &DictationSignals,
-) -> Result<LocalFinish, String> {
-    let (tx, rx) = mpsc::channel();
-    let worker_app = app.clone();
-    let worker_recording = recording.clone();
-    let worker_settings = settings.clone();
-    let worker_signals = signals.clone();
-    thread::Builder::new()
-        .name("local-transcription-finish".to_string())
-        .spawn(move || {
-            let services = worker_app.state::<AppServices>();
-            let finished = services
-                .transcription
-                .lock()
-                .map_err(|_| "Transcription service lock failed".to_string())
-                .and_then(|transcription| {
-                    // Cancelled before this thread got the service: the session in it
-                    // may already be the next recording's, so leave it alone.
-                    if worker_signals.is_cancelled() {
-                        Err("Transcription was cancelled".to_string())
-                    } else {
-                        Ok(transcription)
-                    }
-                })
-                .map(|mut transcription| {
-                    let result = transcription.finish_session(
-                        &worker_recording,
-                        &worker_settings,
-                        &services.models,
-                        worker_signals.cancel_flag(),
-                    );
-                    (result, transcription.take_super_mode_outcome())
-                });
-            let _ = tx.send(finished);
-        })
-        .map_err(|err| format!("Failed to start the transcription finish: {err}"))?;
-    match recv_unless_cancelled(&rx, signals.cancel_flag(), LOCAL_FINISH_POLL) {
-        Ok(finished) => finished,
-        Err(WaitError::Cancelled) => Err("Transcription was cancelled".to_string()),
-        Err(WaitError::Disconnected) => {
-            Err("The transcription finish stopped without a transcript".to_string())
-        }
-    }
 }
 
 fn stop_side_effect_free_test_capture(
@@ -2876,15 +2905,18 @@ fn finish_test_capture(
     let stats = recording.stats();
 
     let started = std::time::Instant::now();
-    let transcript =
-        finish_transcription_raw(app, services, &recording, &settings, signals)?.text;
+    // The tests score the speech model's own words, so nothing is polished.
+    let last = TranscriptionOptions {
+        polish: Some(false),
+        ..TranscriptionOptions::default()
+    };
+    let (answer, _) = finish_on_server(app, services, &settings, &recording, last, signals)?;
     let transcribe_ms = started.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
 
     Ok(build_capture_result(
-        transcript,
+        &answer,
         stats.duration_seconds,
         transcribe_ms,
-        &settings,
     ))
 }
 
@@ -3090,21 +3122,13 @@ struct FinishingResources {
     format_session: Option<Arc<format_context::FormatSession>>,
 }
 
-/// Interrupts the finishing dictation's local worker and previews, and
+/// Drops the finishing dictation's live text, and
 /// returns what is left to release once the lifecycle lock is free. Call
 /// only inside `AppServices::lifecycle`, together with the decision.
 fn take_finishing_resources(services: &AppServices) -> FinishingResources {
+    // The finish itself stops waiting for the server once the dictation's
+    // signals are set, and drops its stream.
     invalidate_previews(services);
-    // A local polish pass stops at its next token once the dictation's
-    // signals are set, so the runtime stays loaded for the next dictation.
-    if let Some(handle) = services
-        .local_transcription_cancel
-        .lock()
-        .ok()
-        .and_then(|handle| handle.as_ref().cloned())
-    {
-        handle.cancel();
-    }
     FinishingResources {
         cursor_session: services
             .cursor_snapshot
@@ -3125,7 +3149,7 @@ impl FinishingResources {
 }
 
 /// Ends a live recording without transcribing it: the microphone is released
-/// and the transcription session dropped. Used by cancel, and by any stop path
+/// and the stream to the server dropped. Used by cancel, and by any stop path
 /// that cannot go on, so no failure leaves the microphone live.
 fn abort_live_recording(
     app: &AppHandle,
@@ -3146,8 +3170,7 @@ fn abort_live_recording(
         }
         live
     };
-    let _ = cancel_local_transcription_if_needed(services);
-    let _ = cancel_remote_transcription_if_needed(services);
+    cancel_dictation_stream(services);
     invalidate_previews(services);
     let cursor_session = services
         .cursor_snapshot
@@ -3170,10 +3193,6 @@ fn abort_live_recording(
     );
 }
 
-/// Once the polish was stopped at the deadline, how long the rest of the
-/// commit may take before the dictation counts as hung.
-const POLISH_STOP_GRACE: Duration = Duration::from_secs(30);
-
 /// Sleeps while dictation `dictation` is finishing, for up to `wait`. True
 /// when it is still finishing at the end.
 fn still_finishing_after(services: &AppServices, dictation: u64, wait: Duration) -> bool {
@@ -3192,62 +3211,43 @@ fn still_finishing_after(services: &AppServices, dictation: u64, wait: Duration)
 }
 
 /// The last resort for a finish that hangs. Once `deadline` has passed with
-/// dictation `dictation` still finishing: if its transcript is ready, only
-/// the polish is stopped and the unpolished text is delivered; otherwise (or
-/// if it is still stuck `POLISH_STOP_GRACE` later) it ends with a clear
-/// error, and the pill is told directly in case the stop never returns.
+/// dictation `dictation` still finishing, it ends with a clear error, and
+/// the pill is told directly in case the stop never returns.
 fn start_finishing_deadline(app: AppHandle, dictation: u64, deadline: Duration) {
     thread::Builder::new()
         .name("dictation-deadline".to_string())
         .spawn(move || {
             let services = app.state::<AppServices>();
-            let mut wait = deadline;
-            loop {
-                if !still_finishing_after(&services, dictation, wait) {
-                    return;
-                }
-                let (expiry, resources) = services.lifecycle(|lifecycle| {
-                    let expiry = lifecycle.expire(dictation);
-                    let resources =
-                        (expiry == Expiry::End).then(|| take_finishing_resources(&services));
-                    (expiry, resources)
-                });
-                match expiry {
-                    Expiry::NotCurrent => return,
-                    Expiry::StopPolish => {
-                        emit_backend_event(
-                            &app,
-                            "warning",
-                            format!(
-                                "Dictation {dictation}: passed its {}s deadline while polishing; delivering the transcript unpolished",
-                                deadline.as_secs()
-                            ),
-                        );
-                        wait = POLISH_STOP_GRACE;
-                    }
-                    Expiry::End => {
-                        if let Some(resources) = resources {
-                            resources.release(&app);
-                        }
-                        emit_backend_event(
-                            &app,
-                            "error",
-                            format!(
-                                "Dictation {dictation}: transcription passed its {}s deadline and was stopped",
-                                deadline.as_secs()
-                            ),
-                        );
-                        let _ = app.emit(
-                            "dictation-timed-out",
-                            DictationTimedOutEvent {
-                                dictation_id: dictation,
-                                message: FINISH_TIMED_OUT.to_string(),
-                            },
-                        );
-                        return;
-                    }
-                }
+            if !still_finishing_after(&services, dictation, deadline) {
+                return;
             }
+            let (expiry, resources) = services.lifecycle(|lifecycle| {
+                let expiry = lifecycle.expire(dictation);
+                let resources =
+                    (expiry == Expiry::End).then(|| take_finishing_resources(&services));
+                (expiry, resources)
+            });
+            if expiry == Expiry::NotCurrent {
+                return;
+            }
+            if let Some(resources) = resources {
+                resources.release(&app);
+            }
+            emit_backend_event(
+                &app,
+                "error",
+                format!(
+                    "Dictation {dictation}: transcription passed its {}s deadline and was stopped",
+                    deadline.as_secs()
+                ),
+            );
+            let _ = app.emit(
+                "dictation-timed-out",
+                DictationTimedOutEvent {
+                    dictation_id: dictation,
+                    message: FINISH_TIMED_OUT.to_string(),
+                },
+            );
         })
         .ok();
 }
@@ -3421,339 +3421,7 @@ impl Drop for CursorSessionGuard {
 fn invalidate_previews(services: &AppServices) {
     if let Ok(_gate) = services.preview_gate.lock() {
         services.preview_generation.fetch_add(1, Ordering::SeqCst);
-        if let Ok(mut cancel) = services.preview_cancel.lock() {
-            if let Some(cancel) = cancel.take() {
-                cancel.store(true, Ordering::SeqCst);
-            }
-        }
     }
-}
-
-/// What the pill hears while a finishing dictation's polish pass runs, so it
-/// can offer Skip.
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct DictationPolishingEvent {
-    dictation_id: u64,
-    active: bool,
-}
-
-/// Runs the final polish `pass` for dictation `dictation` on a thread of its
-/// own and waits for it, unless the pass is stopped first: by Skip, by a
-/// cancel or by the finishing deadline. A stopped pass is not waited for. It
-/// sees the same stop flag, hangs up on its runtime or the cloud, and its
-/// answer is dropped. A pass that panics counts as a failure, so the
-/// unpolished text is still delivered.
-fn polish_unless_stopped(
-    app: &AppHandle,
-    services: &AppServices,
-    dictation: u64,
-    signals: &DictationSignals,
-    pass: impl FnOnce(&AppServices, &AtomicBool) -> polish::PolishDecision + Send + 'static,
-) -> polish::PolishDecision {
-    let (sender, receiver) = mpsc::channel();
-    let stop = signals.polish_stop_handle();
-    let pass_app = app.clone();
-    let spawned = thread::Builder::new()
-        .name("polish-pass".to_string())
-        .spawn(move || {
-            let services = pass_app.state::<AppServices>();
-            let _ = sender.send(pass(&services, &stop));
-        });
-    if let Err(err) = spawned {
-        return polish::PolishDecision::Failed(format!("could not start the pass: {err}"));
-    }
-    let _ = app.emit(
-        "dictation-polishing",
-        DictationPolishingEvent {
-            dictation_id: dictation,
-            active: true,
-        },
-    );
-    let waited = recv_unless_cancelled(
-        &receiver,
-        signals.polish_stop_flag(),
-        Duration::from_millis(10),
-    );
-    let _ = app.emit(
-        "dictation-polishing",
-        DictationPolishingEvent {
-            dictation_id: dictation,
-            active: false,
-        },
-    );
-    match waited {
-        Ok(decision) => decision,
-        Err(WaitError::Cancelled) => {
-            match services.lifecycle(|lifecycle| lifecycle.polish_stop(dictation)) {
-                Some(PolishStop::Skipped) => polish::PolishDecision::Skipped("Skip was pressed"),
-                Some(PolishStop::TimedOut) => polish::PolishDecision::Failed(
-                    "it passed the dictation's finishing deadline".to_string(),
-                ),
-                // The dictation was cancelled; its caller stops next.
-                None => polish::PolishDecision::Failed(polish::POLISH_STOPPED.to_string()),
-            }
-        }
-        Err(WaitError::Disconnected) => {
-            polish::PolishDecision::Failed("the pass stopped without an answer".to_string())
-        }
-    }
-}
-
-/// Skip on the pill: stops dictation `dictation_id`'s polish pass, so its
-/// unpolished text is delivered now. A Skip that comes too late (the text is
-/// already on its way) does nothing.
-#[tauri::command]
-fn skip_polish(app: AppHandle, services: State<'_, AppServices>, dictation_id: u64) {
-    if services.lifecycle(|lifecycle| lifecycle.skip_polish(dictation_id)) {
-        emit_backend_event(
-            &app,
-            "info",
-            format!("Dictation {dictation_id}: polish skipped"),
-        );
-    }
-}
-
-/// Runs one polish pass over a tail, through whichever provider is configured.
-/// The sealed prefix is supplied as surrounding context so the model continues
-/// the sentence instead of re-opening one; with nothing sealed, the caret text
-/// (`caret_context`, read only under context awareness) may stand in.
-#[allow(clippy::too_many_arguments)]
-fn run_polish_pass(
-    services: &AppServices,
-    job: &polish_stream::TailJob,
-    caret_context: Option<&str>,
-    settings: &Settings,
-    target: Option<&bark_core::polish::PolishTargetApp>,
-    cancel: &AtomicBool,
-    span: Option<&note_debug::Span>,
-) -> polish::PolishDecision {
-    let lead_in = (!job.context.is_empty()).then_some(job.context.as_str());
-    if settings.polish_provider == settings::PolishProvider::Local {
-        services.local_models.polish_traced(
-            &job.raw,
-            settings,
-            target,
-            lead_in.or(caret_context),
-            cancel,
-            span,
-        )
-    } else {
-        polish::maybe_polish_traced(
-            &job.raw,
-            settings,
-            target,
-            lead_in,
-            caret_context,
-            cancel,
-            span,
-        )
-    }
-}
-
-/// What a pass contributes to the stream. Anything short of polished output —
-/// a guardrail trip, a skip, a timeout — contributes the raw tail, so the
-/// composed transcript always covers every word and polish failure stays
-/// invisible to the dictation, exactly as the one-shot pass behaved.
-///
-/// A tail is a fragment: it may continue the sealed text mid-sentence and,
-/// until release (`is_final`), may stop mid-sentence too. The model polishes
-/// it as if it were whole, so its edges are repaired here against `lead_in`
-/// (the sealed prefix, or the caret text when nothing is sealed). The repair
-/// is local, so the caret text never leaves the device for it.
-fn pass_text(
-    decision: &polish::PolishDecision,
-    job: &polish_stream::TailJob,
-    lead_in: &str,
-    is_final: bool,
-) -> String {
-    match decision {
-        polish::PolishDecision::Polished(outcome) => bark_core::cursor::repair_fragment_edges(
-            &job.raw,
-            &outcome.text,
-            lead_in,
-            is_final,
-        ),
-        _ => job.raw.clone(),
-    }
-}
-
-/// Reports polish activity on the preview so the box can show that its text is
-/// still moving.
-fn set_polish_activity(app: &AppHandle, session: u64, active: bool) {
-    update_cursor_snapshot(app, |s| s.set_polishing(session, active));
-}
-
-fn start_transcript_preview_forwarder(
-    app: AppHandle,
-    settings: Settings,
-    trace: Option<note_debug::Trace>,
-) -> TranscriptionPreviewSender {
-    let generation = app
-        .state::<AppServices>()
-        .preview_generation
-        .load(Ordering::SeqCst);
-    let preview_cancel = Arc::new(AtomicBool::new(false));
-    if let Ok(mut current) = app.state::<AppServices>().preview_cancel.lock() {
-        *current = Some(preview_cancel.clone());
-    }
-    let (tx, rx) = mpsc::channel::<TranscriptPreview>();
-    // One current inference plus one replaceable pending revision, never a backlog.
-    let pending = Arc::new(preview::LatestPreview::default());
-    // Both providers stream now: there is no whole-transcript pass at release
-    // to fall back on, so whatever polish the user gets is earned here.
-    if settings.polish_enabled {
-        let app = app.clone();
-        let pending = pending.clone();
-        let trace = trace.clone();
-        thread::spawn(move || {
-            #[cfg(target_os = "macos")]
-            let mut target = macos_input::frontmost_app().map(|a| bark_core::polish::PolishTargetApp {
-                bundle_id: a.bundle_id,
-                name: a.name,
-                format: polish_input::Format::Plain,
-            });
-            #[cfg(not(target_os = "macos"))]
-            let mut target: Option<bark_core::polish::PolishTargetApp> = None;
-            if settings.polish_provider == settings::PolishProvider::Local {
-                // Load cleanup weights alongside capture and ASR initialization.
-                let _ = app
-                    .state::<AppServices>()
-                    .local_models
-                    .warm(&settings, &preview_cancel);
-            }
-            // Every pass of a dictation uses one format, so the first waits
-            // for a classifier still answering (only ever for a site or app
-            // seen for the first time); the runtime is free for it meanwhile.
-            if let Some(session) =
-                format_context::current_session(&app.state::<AppServices>().format_session)
-            {
-                let decision = session.wait_settled(format_context::FIRST_PASS_WAIT);
-                if let Some(target) = target.as_mut() {
-                    target.format = decision.for_target(&target.bundle_id).format;
-                }
-            }
-            loop {
-                let services = app.state::<AppServices>();
-                if services.preview_generation.load(Ordering::SeqCst) != generation {
-                    break;
-                }
-                // Woken by the next preview; the timeout only bounds how long
-                // a finished dictation's worker lingers before it sees the
-                // generation move on.
-                let Some((rev, preview)) = pending.wait_take(Duration::from_millis(500)) else {
-                    set_polish_activity(&app, generation, false);
-                    continue;
-                };
-                // Seal newly frozen chunks first, then polish the volatile
-                // window — at most two bounded passes per preview.
-                loop {
-                    if services.preview_generation.load(Ordering::SeqCst) != generation {
-                        break;
-                    }
-                    let job = services.polish_stream.lock().ok().and_then(|mut stream| {
-                        stream.next_job(generation, &preview.text, preview.sealed_len)
-                    });
-                    let Some(job) = job else {
-                        set_polish_activity(&app, generation, false);
-                        break;
-                    };
-                    set_polish_activity(&app, generation, true);
-                    let span = trace
-                        .as_ref()
-                        .map(|t| t.span(&format!("preview-{rev}"), &job.raw, target.as_ref()));
-                    let result = run_polish_pass(
-                        &services,
-                        &job,
-                        None,
-                        &settings,
-                        target.as_ref(),
-                        &preview_cancel,
-                        span.as_ref(),
-                    );
-                    if let Some(trace) = &trace {
-                        trace.event("preview-disposition", serde_json::json!({"revision":rev,"asrChunkIndex":preview.index,"tailChars":job.raw.len(),"sealedAfter":job.seal,"current":services.preview_generation.load(Ordering::SeqCst) == generation && pending.is_current(rev),"hasPolishedOutput":matches!(&result,polish::PolishDecision::Polished(_))}));
-                    }
-                    if matches!(result, polish::PolishDecision::Disabled) {
-                        set_polish_activity(&app, generation, false);
-                        break;
-                    }
-                    let text = pass_text(&result, &job, &job.context, false);
-                    let sealed = job.seal;
-                    if let Ok(_gate) = services.preview_gate.lock() {
-                        if services.preview_generation.load(Ordering::SeqCst) != generation {
-                            break;
-                        }
-                        // A superseded revision still seals its work — that is
-                        // what keeps the tail short — but only the newest pass is
-                        // allowed to repaint the box.
-                        let composed = services
-                            .polish_stream
-                            .lock()
-                            .ok()
-                            .and_then(|mut stream| {
-                                let outcome = match &result {
-                                    polish::PolishDecision::Polished(outcome) => Some(outcome),
-                                    _ => None,
-                                };
-                                stream
-                                    .apply_pass(generation, &job, &text, outcome)
-                                    .then(|| stream.composed())
-                            })
-                            .filter(|_| pending.is_current(rev));
-                        if let Some(composed) = composed {
-                            emit_transcript_preview(
-                                &app,
-                                TranscriptPreviewEvent {
-                                    session_id: generation,
-                                    revision: rev,
-                                    polished: true,
-                                    index: preview.index,
-                                    text: composed,
-                                    final_preview: false,
-                                },
-                            );
-                        }
-                    };
-                    if !sealed || !pending.is_current(rev) {
-                        break;
-                    }
-                }
-            }
-            set_polish_activity(&app, generation, false);
-        });
-    }
-
-    thread::spawn(move || {
-        for preview in rx {
-            let services = app.state::<AppServices>();
-            let Ok(_gate) = services.preview_gate.lock() else {
-                break;
-            };
-            if services.preview_generation.load(Ordering::SeqCst) != generation {
-                break;
-            }
-            let rev = pending.submit(preview.clone());
-            if let Ok(mut stream) = services.polish_stream.lock() {
-                stream.observe(generation, preview.sealed_len);
-            }
-            if let Some(trace) = &trace {
-                trace.event("transcript-preview", serde_json::json!({"revision":rev,"asrChunkIndex":preview.index,"text":preview.text,"sealedLen":preview.sealed_len,"finalPreview":preview.final_preview,"note":"Cumulative merged raw text; sealedLen is the frozen prefix (silence gap or all but the last three chunks). A preview without a matching polish-start was coalesced or finalization began before it ran."}));
-            }
-            emit_transcript_preview(
-                &app,
-                TranscriptPreviewEvent {
-                    session_id: generation,
-                    revision: rev,
-                    polished: false,
-                    index: preview.index,
-                    text: preview.text.clone(),
-                    final_preview: preview.final_preview,
-                },
-            );
-        }
-    });
-    tx
 }
 
 /// Once a minute while the app runs: frees a local polish model left idle,
@@ -3786,50 +3454,20 @@ fn start_housekeeping(app: AppHandle) {
         .ok();
 }
 
+/// The location that history records for a dictation.
 fn location_id(location: TranscriptionLocation) -> &'static str {
     match location {
         TranscriptionLocation::Local => "local",
         TranscriptionLocation::RemoteHost => "remote-host",
-        TranscriptionLocation::Cloud => "cloud",
     }
 }
 
-fn cancel_transcription_for_location(
-    services: &AppServices,
-    location: TranscriptionLocation,
-) -> Result<(), String> {
-    match location {
-        TranscriptionLocation::Local => cancel_local_transcription_if_needed(services),
-        TranscriptionLocation::RemoteHost | TranscriptionLocation::Cloud => {
-            cancel_remote_transcription_if_needed(services)
-        }
+/// Drops the dictation stream, if one is open, so that its server drops
+/// the job too.
+fn cancel_dictation_stream(services: &AppServices) {
+    if let Some(active) = lock_unpoisoned(&services.dictation_stream).take() {
+        active.session.cancel();
     }
-}
-
-fn cancel_local_transcription_if_needed(services: &AppServices) -> Result<(), String> {
-    lock_transcription_within(services, START_WAIT_FOR_FINISH)?.cancel_session();
-    clear_local_transcription_cancel(services)?;
-    Ok(())
-}
-
-fn clear_local_transcription_cancel(services: &AppServices) -> Result<(), String> {
-    *services
-        .local_transcription_cancel
-        .lock()
-        .map_err(|_| "Transcription cancellation lock failed".to_string())? = None;
-    Ok(())
-}
-
-fn cancel_remote_transcription_if_needed(services: &AppServices) -> Result<(), String> {
-    if let Some(session) = services
-        .remote_transcription
-        .lock()
-        .map_err(|_| "Remote transcription service lock failed".to_string())?
-        .take()
-    {
-        session.cancel();
-    }
-    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -3870,23 +3508,19 @@ pub fn run() {
             preview_generation: AtomicU64::new(0),
             preview_gate: Mutex::new(()),
             cursor_snapshot: Mutex::new(live_preview::Snapshot::default()),
-            preview_cancel: Mutex::new(None),
-            local_models: local_models::LocalModels::default(),
+            local_models: Arc::new(local_models::LocalModels::default()),
             audio: Mutex::new(AudioService::default()),
             clipboard: ClipboardService,
             models: ModelService::default(),
             dictations: Mutex::new(DictationLifecycle::default()),
             model_prepare_running: Arc::new(AtomicBool::new(false)),
-            local_transcription_cancel: Mutex::new(None),
             settings: Mutex::new(SettingsService::default()),
             transcript_history: Mutex::new(TranscriptHistoryService::default()),
             notes: Mutex::new(NotesService::default()),
             usage_stats: Mutex::new(UsageStatsService::default()),
             speed_test: Mutex::new(SpeedTestService::default()),
-            transcription: Mutex::new(TranscriptionService::default()),
-            remote_transcription: Mutex::new(None),
-            polish_stream: Mutex::new(polish_stream::PolishStream::default()),
-            session_vocabulary: Mutex::new(Vec::new()),
+            server: Mutex::new(None),
+            dictation_stream: Mutex::new(None),
             format_session: Mutex::new(None),
             format_memory: Arc::new(Mutex::new(format_context::FormatMemory::default())),
             transcript_shelf_positioned: AtomicBool::new(false),
@@ -3902,7 +3536,13 @@ pub fn run() {
                 emit_backend_event(handle, "warning", format!("Could not position pill: {err}"));
             }
             start_housekeeping(handle.clone());
-            spawn_transcription_warm_up(handle.clone());
+            // This computer's server starts in the background, so that the
+            // windows do not wait for it. A dictation that comes first says
+            // that the server is not running yet.
+            let server_app = handle.clone();
+            let _ = thread::Builder::new()
+                .name("start-server".to_string())
+                .spawn(move || start_server(&server_app));
             training_capture::start_retention_sweeper(handle.clone());
             vocabulary_packs::warm_in_background(
                 app.state::<AppServices>()
@@ -3926,7 +3566,6 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            skip_polish,
             get_cursor_preview_state,
             set_cursor_preview_interacting,
             set_cursor_preview_claimed,
@@ -3947,7 +3586,8 @@ pub fn run() {
             remove_local_model,
             get_app_status,
             get_settings,
-            get_cloud_available,
+            get_server_status,
+            set_server_pairing_password,
             save_settings,
             save_shortcut_settings,
             save_dictionary,
@@ -4012,7 +3652,11 @@ pub fn run() {
                 services.local_models.cancel_download();
                 // Stop whatever dictation is in flight.
                 services.lifecycle(|lifecycle| lifecycle.request_cancel(None));
+                cancel_dictation_stream(&services);
                 invalidate_previews(&services);
+                if let Some(server) = lock_unpoisoned(&services.server).take() {
+                    server.shutdown();
+                }
                 services.local_models.unload();
             }
             _ => {}

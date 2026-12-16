@@ -59,7 +59,7 @@ pub struct CaptureEntry {
     /// Epoch seconds.
     pub created_at: u64,
     pub duration_seconds: f32,
-    /// `Settings::speech_model_id`.
+    /// The model id that the server reported for the dictation.
     pub speech_model: String,
     /// `AppCategory::id` of the app dictated into.
     pub app_category: String,
@@ -114,6 +114,8 @@ pub struct CaptureSummary {
 
 /// The texts of one dictation, borrowed from the commit path.
 pub struct DictationTexts<'a> {
+    /// The speech model that the server ran.
+    pub speech_model: &'a str,
     pub raw: &'a str,
     pub polished: Option<&'a str>,
     pub final_text: &'a str,
@@ -601,7 +603,7 @@ pub fn capture_dictation(
         id: uuid::Uuid::new_v4().to_string(),
         created_at: now_seconds(),
         duration_seconds: 0.0,
-        speech_model: settings.speech_model_id(),
+        speech_model: texts.speech_model.to_string(),
         app_category: app_category.to_string(),
         raw_text: texts.raw.to_string(),
         polished_text: texts.polished.map(str::to_string),

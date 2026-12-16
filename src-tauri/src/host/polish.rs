@@ -9,7 +9,7 @@ use super::*;
 use crate::local_models::LocalModels;
 use crate::model_link::ModelLink;
 use crate::polish::PolishDecision;
-use crate::settings::{LocalPolishPrompt, PolishProvider};
+use crate::settings::LocalPolishPrompt;
 use bark_core::polish::PolishTargetApp;
 use bark_core::polish::LOCAL_POLISH_MAX_CHARS;
 use bark_core::polish_input::Format;
@@ -318,7 +318,6 @@ impl HostPolish {
         let overrides = lock_unpoisoned(&self.overrides).clone();
         Settings {
             polish_enabled: true,
-            polish_provider: PolishProvider::Local,
             polish_model: self.model().unwrap_or_default().to_string(),
             polish_local_model_path: overrides.local_model_path,
             polish_local_model_prompt: overrides.local_model_prompt,
@@ -531,7 +530,7 @@ pub(super) fn polish_text(request: &PolishRequest, polish: &HostPolish) -> Polis
             text = outcome.text;
             steps.push("model");
         }
-        PolishDecision::Unchanged { .. } => {
+        PolishDecision::Unchanged => {
             text = raw.trim().to_string();
             steps.push("model");
         }

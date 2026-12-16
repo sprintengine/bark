@@ -71,33 +71,10 @@ body { box-sizing: border-box; padding: var(--sem-space-xl); user-select: none; 
   animation-duration: calc(var(--sem-motion-duration-pulse) * 4);
 }
 
-/* Polish mark: a brush in the top corner that lights while a pass is rewriting
-   text. The rim says the session is live; this says the words are changing. */
+/* The corner that the copy button takes in the top right of the box. */
 .cursor-preview {
-  --preview-brush-size: 17px;
-  /* The glyph leans toward the text — its bristles reach further left than its
-     box does — so the gap is set from how it reads, not from its bounds. */
-  --preview-brush-gap: var(--sem-space-lg);
-}
-.cursor-preview-polish-mark {
-  position: absolute;
-  top: var(--sem-space-sm);
-  inset-inline-end: var(--sem-space-sm);
-  width: var(--preview-brush-size);
-  height: var(--preview-brush-size);
-  color: var(--sem-color-activity-glow-end);
-  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--sem-color-activity-glow-end) 70%, transparent));
-  opacity: 0;
-  transform: scale(0.82);
-  transition:
-    opacity calc(var(--sem-motion-duration-deliberate) * 2) var(--sem-motion-ease-standard),
-    transform calc(var(--sem-motion-duration-deliberate) * 2) var(--sem-motion-ease-standard);
-  pointer-events: none;
-}
-.cursor-preview.is-polishing .cursor-preview-polish-mark {
-  opacity: 1;
-  transform: none;
-  animation: preview-brush-pulse calc(var(--sem-motion-duration-pulse) * 2) var(--sem-motion-ease-standard) infinite;
+  --preview-corner-size: 17px;
+  --preview-corner-gap: var(--sem-space-lg);
 }
 .cursor-preview-copy {
   position: absolute;
@@ -118,17 +95,10 @@ body { box-sizing: border-box; padding: var(--sem-space-xl); user-select: none; 
   pointer-events: auto;
   transform: none;
 }
-.cursor-preview:hover.is-polishing .cursor-preview-polish-mark {
-  opacity: 0;
-}
 .cursor-preview-text.is-editing {
   user-select: text;
   caret-color: var(--sem-color-text-primary);
   outline: none;
-}
-@keyframes preview-brush-pulse {
-  0%, 100% { filter: drop-shadow(0 0 3px color-mix(in srgb, var(--sem-color-activity-glow-end) 70%, transparent)); }
-  50% { filter: drop-shadow(0 0 9px var(--sem-color-activity-glow-end)); }
 }
 @keyframes preview-glow-sweep {
   to { --preview-glow-angle: 360deg; }
@@ -155,11 +125,12 @@ body { box-sizing: border-box; padding: var(--sem-space-xl); user-select: none; 
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 1.1em);
   mask-image: linear-gradient(to bottom, transparent 0, #000 1.1em);
 }
-/* Clearance = how far the brush reaches past the text column (its offset plus
-   its width, less the box padding the text already sits inside), plus a gap. */
+/* Clearance is how far the corner reaches past the text column (its offset
+   plus its width, less the box padding that the text already sits inside),
+   plus a gap. */
 .cursor-preview.is-live .cursor-preview-text {
   padding-right: calc(
-    var(--sem-space-sm) + var(--preview-brush-size) - var(--sem-space-lg) + var(--preview-brush-gap)
+    var(--sem-space-sm) + var(--preview-corner-size) - var(--sem-space-lg) + var(--preview-corner-gap)
   );
 }
 .cursor-preview-text::-webkit-scrollbar { width: var(--sem-space-xs); }
@@ -195,11 +166,9 @@ body { box-sizing: border-box; padding: var(--sem-space-xl); user-select: none; 
 @media (prefers-reduced-motion: reduce) {
   .cursor-preview-insertion, .cursor-preview-deletion { animation: none; }
   /* The rim still has to say "live", so it stays lit — it just stops sweeping,
-     resolving to a static green-to-silver arc. The brush holds a steady glow
-     rather than pulsing. */
+     resolving to a static green-to-silver arc. */
   .cursor-preview.is-live::before,
-  .cursor-preview.is-live::after,
-  .cursor-preview.is-polishing .cursor-preview-polish-mark { animation: none; }
+  .cursor-preview.is-live::after { animation: none; }
 }
 @media (prefers-reduced-transparency: reduce) {
   .cursor-preview {

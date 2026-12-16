@@ -2,7 +2,7 @@
 use crate::model_link::{self, ModelLink};
 use crate::polish::{PolishDecision, PolishOutcome};
 use crate::polish_adapters::{self, AdapterRequest, ValidAdapter};
-use crate::settings::{LocalPolishPrompt, PolishProvider, Settings};
+use crate::settings::{LocalPolishPrompt, Settings};
 use bark_core::polish::{
     PolishPrompt, PolishTargetApp, ReplyFormat, LOCAL_POLISH_MAX_CHARS, SPEAKOFLOW_SYSTEM_PROMPT,
     TAGGED_SYSTEM_PROMPT,
@@ -378,16 +378,16 @@ impl LocalModels {
                 }
             })
         });
-        let client = crate::polish::shared_client().ok();
+        let client = reqwest::blocking::Client::builder().build().ok();
         let mut metadata_error = None;
         let polish = MODELS.iter().map(|m| {
             let downloads = if refresh {
-                let result = client.ok_or_else(|| "Hub client unavailable".to_string()).and_then(|c| {
+                let result = client.as_ref().ok_or_else(|| "Hub client unavailable".to_string()).and_then(|c| {
                     c.get(format!("https://huggingface.co/api/models/{}", m.repo)).timeout(Duration::from_secs(8)).send().and_then(|r| r.error_for_status()).and_then(|r| r.json::<serde_json::Value>()).map_err(|e| e.to_string())
                 });
                 match result { Ok(v) => v["downloads"].as_u64(), Err(_) => { metadata_error = Some("Hugging Face is unavailable. Showing the built-in compatible catalog.".into()); None } }
             } else { None };
-            CatalogModel { id: m.id.into(), name: m.name.into(), publisher: m.publisher.into(), description: m.description.into(), bytes: m.bytes, installed: self.installed(m.id) && self.runtime_executable().is_ok(), selected: settings.polish_enabled && settings.polish_provider == PolishProvider::Local && settings.polish_model == m.id && settings.polish_local_model_path.is_empty(), loaded: loaded.as_deref() == Some(m.id), source: format!("https://huggingface.co/{}", m.repo), downloads, supported: runtime_asset().is_ok() }
+            CatalogModel { id: m.id.into(), name: m.name.into(), publisher: m.publisher.into(), description: m.description.into(), bytes: m.bytes, installed: self.installed(m.id) && self.runtime_executable().is_ok(), selected: settings.polish_enabled && settings.polish_model == m.id && settings.polish_local_model_path.is_empty(), loaded: loaded.as_deref() == Some(m.id), source: format!("https://huggingface.co/{}", m.repo), downloads, supported: runtime_asset().is_ok() }
         }).collect();
         Catalog {
             polish,
@@ -1029,9 +1029,7 @@ impl LocalModels {
             ))
         })();
         match result {
-            Ok(Ok(text)) if text == raw.trim() => PolishDecision::Unchanged {
-                duration_ms: start.elapsed().as_millis() as u64,
-            },
+            Ok(Ok(text)) if text == raw.trim() => PolishDecision::Unchanged,
             Ok(Ok(text)) => PolishDecision::Polished(PolishOutcome {
                 text,
                 model: model
@@ -1624,7 +1622,6 @@ mod tests {
         let service = LocalModels::new(f.dir.path().join("polish"));
         let mut settings = Settings {
             polish_enabled: true,
-            polish_provider: PolishProvider::Local,
             ..Settings::default()
         };
         // No local file: the catalog model, which is not downloaded here.
@@ -1681,7 +1678,6 @@ mod tests {
         let service = LocalModels::new(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
         let settings = Settings {
             polish_enabled: true,
-            polish_provider: PolishProvider::Local,
             ..Settings::default()
         };
         assert!(
@@ -1807,7 +1803,6 @@ mod tests {
         let service = LocalModels::new(dir);
         let settings = Settings {
             polish_enabled: true,
-            polish_provider: PolishProvider::Local,
             polish_model: crate::app_dirs::env_var("FAIRSPOKEN_POLISH_MODEL")
                 .unwrap_or_else(|| MODELS[0].id.into()),
             language: "en".into(),
@@ -1861,7 +1856,6 @@ mod tests {
         let service = LocalModels::new(PathBuf::from(env("FAIRSPOKEN_POLISH_MODEL_DIR")));
         let settings = Settings {
             polish_enabled: true,
-            polish_provider: PolishProvider::Local,
             polish_model: env("FAIRSPOKEN_POLISH_MODEL"),
             language: "en".into(),
             vocabulary_hints: serde_json::from_value(bench["vocab"].clone()).unwrap(),
@@ -1964,7 +1958,6 @@ mod tests {
         let service = LocalModels::new(dir.clone());
         let mut settings = Settings {
             polish_enabled: true,
-            polish_provider: PolishProvider::Local,
             ..Settings::default()
         };
         let mut failures = Vec::new();
@@ -2002,7 +1995,7 @@ mod tests {
             assert!(metadata.events.iter().any(|e| e.kind == "polish-response"));
             assert!(!serde_json::to_string(&metadata).unwrap().contains("Bearer"));
             println!("{raw:?}: {result:?}");
-            if !matches!(result, PolishDecision::Polished(_) | PolishDecision::Unchanged { .. }) {
+            if !matches!(result, PolishDecision::Polished(_) | PolishDecision::Unchanged) {
                 for event in metadata.events.iter().filter(|e| e.kind == "polish-response") {
                     println!("response: {}", event.data);
                 }
