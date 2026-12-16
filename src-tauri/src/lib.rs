@@ -2652,6 +2652,27 @@ fn validate_stopped_recording(
         return Err("No speech detected - raise input gain or change microphone".to_string());
     }
 
+    // The volume check above only catches a dead microphone. The speech
+    // detection model also rejects a recording that holds nothing but
+    // background sound, such as a fan, typing or a room. It stops at the first
+    // speech it hears, so a normal dictation costs little. When the model is
+    // off, missing or broken, the recording goes on to be transcribed.
+    if settings.voice_activity_detection
+        && vad::has_speech_with_model(
+            &recording.pcm_i16,
+            recording.sample_rate,
+            &services.models.vad_model_path(),
+        ) == Some(false)
+    {
+        emit_backend_event(
+            app,
+            "warning",
+            "Recording rejected: the speech detection model heard no speech",
+        );
+        cancel_transcription_for_location(services, settings.transcription_location)?;
+        return Err("No speech detected. Only background sound was heard.".to_string());
+    }
+
     Ok(recording)
 }
 
