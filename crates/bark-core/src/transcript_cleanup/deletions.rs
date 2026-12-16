@@ -2,6 +2,8 @@
 //! corrections and clause takebacks, partial restarts and soft fillers, in
 //! that order (`shared/cleanup-conformance/README.md`, "Stage 2").
 
+use std::ops::Range;
+
 use super::{CleanupOptions, EditKind, Work};
 use crate::lexicon::{self, has};
 use crate::text;
@@ -14,6 +16,7 @@ enum RepairClass {
     Month,
     Number,
     Name,
+    Term,
     NounPhrase,
 }
 
@@ -64,14 +67,20 @@ impl Work {
         let mut i = 0;
         while i < self.len() {
             let t = &self.tokens[i];
-            if !t.quoted && !t.is_all_caps() && t.lead.is_empty() && self.is_hard_filler(t.lower())
+            if !t.quoted
+                && !t.is_all_caps()
+                && t.lead.is_empty()
+                && self.is_hard_filler(t.lower())
+                && self.guard_allows(i..i + 1, 0..0, i + 1..i + 1)
             {
                 self.remove(i, i + 1, EditKind::Filler, true, true);
                 continue;
             }
             if let Some(length) = self.back_channel(i) {
-                self.remove(i, i + length, EditKind::Filler, false, true);
-                continue;
+                if self.guard_allows(i..i + length, 0..0, i + length..i + length) {
+                    self.remove(i, i + length, EditKind::Filler, false, true);
+                    continue;
+                }
             }
             i += 1;
         }
@@ -115,9 +124,9 @@ impl Work {
     /// "I-I-I think" becomes "I think". Only words in the stutter list:
     /// "bye-bye" and "so-so" are words.
     fn collapse_hyphen_stutters(&mut self) {
-        for i in 0..self.len() {
+        for (i, in_term) in self.term_mask().into_iter().enumerate() {
             let t = &self.tokens[i];
-            if t.quoted || !t.core().contains('-') {
+            if t.quoted || !t.core().contains('-') || in_term {
                 continue;
             }
             let parts: Vec<&str> = t.core().split('-').collect();
@@ -158,6 +167,7 @@ impl Work {
                 && t.core().chars().all(char::is_alphabetic)
                 && next.core().chars().count() > letters
                 && next.lower().starts_with(t.lower())
+                && self.guard_allows(i..i + 1, 0..0, i + 1..i + 1)
             {
                 self.remove(i, i + 1, EditKind::Repetition, false, true);
                 continue;
@@ -199,7 +209,9 @@ impl Work {
                 i = j + 1;
                 continue;
             }
-            if j > i {
+            // "We hired With With": a stutter that holds a dictionary term,
+            // a negation or a number is never removed.
+            if j > i && self.guard_allows(i..j, 0..0, j..j) {
                 self.remove(i, j, EditKind::Repetition, false, true);
                 continue;
             }
@@ -224,7 +236,9 @@ impl Work {
                 if (n == 2 && !short) || (n > 2 && !long) {
                     continue;
                 }
-                if self.is_phrase_repeat(i, n) {
+                if self.is_phrase_repeat(i, n)
+                    && self.guard_allows(i..i + n, 0..0, self.window_after(i + n, n))
+                {
                     matched = n;
                     break;
                 }
@@ -314,7 +328,12 @@ impl Work {
             };
             let cue_end = c + cue.len();
             if c > 0 {
-                if let Some((repair, reparandum)) = self.first_correction(c, cue_end) {
+                if let Some((repair, reparandum)) =
+                    self.first_correction(c, cue_end)
+                        .filter(|(repair, reparandum)| {
+                            self.correction_is_allowed(*reparandum, repair, c..cue_end)
+                        })
+                {
                     let restart_at = reparandum.0;
                     self.apply_correction(reparandum, repair);
                     c = restart_at;
@@ -327,6 +346,23 @@ impl Work {
             }
             c += 1;
         }
+    }
+
+    /// The sentence rule and the guard for a cue correction. The removed words
+    /// may cross a sentence end only where the cue opens the sentence right
+    /// after the reparandum ("See you on Tuesday. Sorry, Wednesday."). Each
+    /// negation, number or term that they remove, other than the cue's own
+    /// words, needs one of its kind in the repair.
+    fn correction_is_allowed(
+        &self,
+        reparandum: (usize, usize),
+        repair: &Repair,
+        cue: Range<usize>,
+    ) -> bool {
+        let (from, to) = (reparandum.0, repair.start);
+        let crosses = (from..to.saturating_sub(1))
+            .any(|k| self.tokens[k].ends_sentence() && k + 1 != cue.start);
+        !crosses && self.guard_allows(from..to, cue, repair.start..repair.end + 1)
     }
 
     fn first_correction(
@@ -386,6 +422,19 @@ impl Work {
             return Vec::new();
         }
         let mut candidates = Vec::new();
+        // A dictionary term written exactly as the term.
+        for (term_start, term_end) in self.written_terms() {
+            if term_start == j {
+                candidates.push(Repair {
+                    start,
+                    core_start: j,
+                    end: term_end - 1,
+                    class: RepairClass::Term,
+                    unit: None,
+                    prefixes: prefixes.clone(),
+                });
+            }
+        }
         let word = &self.tokens[j];
         let make = |end: usize, class: RepairClass, unit: Option<usize>| Repair {
             start,
@@ -530,6 +579,12 @@ impl Work {
                 }
                 s
             }
+            RepairClass::Term => self
+                .term_occurrences()
+                .into_iter()
+                .filter(|(s, end)| *end == e + 1 && !self.any_quoted(*s, *end))
+                .map(|(s, _)| s)
+                .min()?,
             RepairClass::NounPhrase => {
                 let mut found = None;
                 for length in 1..=3 {
@@ -553,14 +608,8 @@ impl Work {
                 if repair_words.abs_diff(e - d) > 1 {
                     return None;
                 }
-                // "the 3rd, correction, the 5th" swaps one number for another,
-                // but "the 5 boxes, sorry, the boxes" would lose a number that
-                // nothing replaces.
-                let has_number =
-                    |from: usize, to: usize| (from..=to).any(|k| is_number(&self.tokens[k]));
-                if has_number(d + 1, e) && !has_number(repair.core_start + 1, repair.end) {
-                    return None;
-                }
+                // The guard keeps "the 5 boxes, sorry, the boxes", which would
+                // lose a number that nothing replaces.
                 d
             }
         };
@@ -697,7 +746,8 @@ impl Work {
                     && (p..k).all(|i| self.tokens[i].trail.is_empty())
                     && !self.any_quoted(p, c + m)
                     && !(p > 0 && has(lexicon::SUBORDINATORS, self.lower(p - 1)))
-                    && self.restart_keeps_what_it_removes(p, c)
+                    && !self.crosses_sentence_end(p, c)
+                    && self.guard_allows(p..c, 0..0, self.window_after(c, c - p))
                 {
                     return Some((p, c));
                 }
@@ -706,26 +756,67 @@ impl Work {
         None
     }
 
-    /// The guard for a partial restart: a negation or a number in the
-    /// abandoned words needs one of its kind in as many words after them,
-    /// within the sentence. "We should not be, we should be there" stays,
-    /// because removing "not" would flip what was said.
-    fn restart_keeps_what_it_removes(&self, from: usize, to: usize) -> bool {
-        let removed = &self.tokens[from..to];
-        let mut window = Vec::new();
-        for token in &self.tokens[to..] {
-            if window.len() == removed.len() {
-                break;
-            }
-            window.push(token);
-            if token.ends_sentence() {
+    // The guard and the sentence rule.
+
+    /// The words after removed words that may hold what replaces them: as
+    /// many as were removed, stopping after a sentence end or at the end of
+    /// the line.
+    fn window_after(&self, from: usize, count: usize) -> Range<usize> {
+        let mut end = from;
+        while end < self.len() && end - from < count {
+            end += 1;
+            if self.tokens[end - 1].ends_sentence() {
                 break;
             }
         }
-        let needs = |kind: fn(&text::Token) -> bool| {
-            !removed.iter().any(kind) || window.iter().any(|t| kind(t))
-        };
-        needs(is_negation) && needs(is_number)
+        from..end
+    }
+
+    /// Words `from..to` have a sentence end before their last word.
+    fn crosses_sentence_end(&self, from: usize, to: usize) -> bool {
+        (from..to.saturating_sub(1)).any(|k| self.tokens[k].ends_sentence())
+    }
+
+    /// The guard (`shared/cleanup-conformance/README.md`, "The guard"): for
+    /// each kind of protected item that removing `removed` would lose, other
+    /// than in the cue's own words `cue`, the repair window `window` must hold
+    /// an item of the same kind. The kinds are negations, numbers and
+    /// dictionary terms, and a term needs a whole occurrence in the window.
+    /// "We should not be, we should be there" stays, because removing "not"
+    /// would flip what was said.
+    pub(super) fn guard_allows(
+        &self,
+        removed: Range<usize>,
+        cue: Range<usize>,
+        window: Range<usize>,
+    ) -> bool {
+        let terms = self.term_occurrences();
+        let removed: Vec<usize> = removed.filter(|k| !cue.contains(k)).collect();
+        let window_has =
+            |kind: fn(&text::Token) -> bool| window.clone().any(|k| kind(&self.tokens[k]));
+        let removes =
+            |kind: fn(&text::Token) -> bool| removed.iter().any(|&k| kind(&self.tokens[k]));
+        let removes_term = removed
+            .iter()
+            .any(|&k| terms.iter().any(|&(s, e)| s <= k && k < e));
+        let window_has_term = terms
+            .iter()
+            .any(|&(s, e)| s >= window.start && e <= window.end);
+        (!removes(is_negation) || window_has(is_negation))
+            && (!removes(is_number) || window_has(is_number))
+            && (!removes_term || window_has_term)
+    }
+
+    /// The occurrences of dictionary terms that are written exactly as the
+    /// term, for a repair of the term class.
+    fn written_terms(&self) -> Vec<(usize, usize)> {
+        self.term_occurrences()
+            .into_iter()
+            .filter(|&(s, e)| {
+                !self.any_quoted(s, e)
+                    && self.is_written_term(&text::join_cores(&self.tokens[s..e]))
+            })
+            .collect()
     }
 
     // 5. Soft fillers: "you know", "I mean" and "like".
@@ -733,7 +824,10 @@ impl Work {
     fn remove_soft_fillers(&mut self) {
         let mut i = 0;
         while i < self.len() {
-            if let Some(length) = self.soft_filler(i) {
+            if let Some(length) = self
+                .soft_filler(i)
+                .filter(|&length| self.guard_allows(i..i + length, 0..0, i + length..i + length))
+            {
                 self.remove(i, i + length, EditKind::Filler, true, true);
                 continue;
             }

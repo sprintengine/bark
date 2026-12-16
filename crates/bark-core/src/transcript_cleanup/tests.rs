@@ -168,3 +168,47 @@ fn spoken_commands_run_before_the_deletions() {
         "The list\nThe second item"
     );
 }
+
+fn deletions_with(text: &str, terms: &[&str]) -> String {
+    let options = StageOptions {
+        language: "en".into(),
+        dictionary: terms.iter().map(|t| DictionaryEntry::new(t)).collect(),
+        ..StageOptions::default()
+    };
+    remove_disfluencies(text, &options)
+}
+
+#[test]
+fn the_guard_keeps_terms_that_nothing_replaces() {
+    // A stutter or a filler that is part of a term is never removed.
+    assert_eq!(
+        deletions_with("We hired the the With With crew.", &["With With"]),
+        "We hired the With With crew."
+    );
+    assert_eq!(
+        deletions_with("Ask Um Bongo now.", &["Um Bongo"]),
+        "Ask Um Bongo now."
+    );
+    // A cue correction may swap one term for another, written as the term.
+    assert_eq!(
+        deletions_with("Deploy to brk, sorry, to npm.", &["brk", "npm"]),
+        "Deploy to npm."
+    );
+    // But not lose a term to an ordinary word.
+    assert_eq!(
+        deletions_with("Deploy to Tidewell, sorry, to Cork.", &["Tidewell"]),
+        "Deploy to Tidewell, sorry, to Cork."
+    );
+}
+
+#[test]
+fn a_cue_correction_crosses_only_the_sentence_end_before_its_cue() {
+    assert_eq!(
+        deletions_with("See you on Tuesday. Sorry, Wednesday.", &[]),
+        "See you on Wednesday."
+    );
+    assert_eq!(
+        deletions_with("It is 5. Then 6, sorry, 7.", &[]),
+        "It is 5. Then 7."
+    );
+}

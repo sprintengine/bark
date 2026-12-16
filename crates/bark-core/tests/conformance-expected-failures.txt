@@ -2,11 +2,6 @@
 # conformance test fails when a case that is not listed here fails, and when a
 # listed case passes, so remove an id as soon as its rule is built.
 
-# The deletion guard for dictionary terms. The guard for negations and numbers
-# in partial restarts is built.
-deletion.band-name
-deletion.restart-drops-term
-
 # The number grammar, times, years, units, flags, underscores, casing cues and
 # dotted email names of the spoken forms stage.
 spoken.a-hundred-and-twenty
