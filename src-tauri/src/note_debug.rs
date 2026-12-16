@@ -127,6 +127,7 @@ impl Span {
             PolishDecision::Unchanged { .. } => ("unchanged", raw, None),
             PolishDecision::Disabled => ("disabled", raw, None),
             PolishDecision::Skipped(reason) => ("skipped", raw, Some(reason.to_string())),
+            PolishDecision::Rejected(reason) => ("rejected", raw, Some(reason.clone())),
             PolishDecision::Failed(reason) => ("failed", raw, Some(reason.clone())),
         };
         self.event("polish-result", json!({"status":status,"acceptedOutput":output,"reason":reason,"durationMs":self.started.elapsed().as_millis() as u64}));
@@ -152,7 +153,7 @@ mod tests {
         span.event("polish-response", json!({"text":"invented answer"}));
         span.finish(
             "raw words",
-            &PolishDecision::Failed("guard rejected".into()),
+            &PolishDecision::Rejected("guard rejected".into()),
         );
         let metadata = trace.finish("raw words", "raw words", "Raw words.", "Raw words. ");
         assert_eq!(metadata.events.len(), 4);

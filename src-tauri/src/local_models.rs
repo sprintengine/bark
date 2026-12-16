@@ -4,7 +4,7 @@ use crate::polish::{PolishDecision, PolishOutcome};
 use crate::polish_adapters::{self, AdapterRequest, ValidAdapter};
 use crate::settings::{LocalPolishPrompt, PolishProvider, Settings};
 use bark_core::polish::{
-    PolishPrompt, PolishTargetApp, LOCAL_POLISH_MAX_CHARS, SPEAKOFLOW_SYSTEM_PROMPT,
+    PolishPrompt, PolishTargetApp, ReplyFormat, LOCAL_POLISH_MAX_CHARS, SPEAKOFLOW_SYSTEM_PROMPT,
     TAGGED_SYSTEM_PROMPT,
 };
 use bark_core::polish_input::{Layout, Tone};
@@ -819,7 +819,7 @@ impl LocalModels {
         if timeout.is_zero() {
             return Err("no time left".into());
         }
-        let request = completion_request(&messages, max_tokens as usize, None);
+        let request = completion_request(&messages, max_tokens as usize, ReplyFormat::Text, None);
         let body = local_client()?
             .post(format!("{url}/v1/chat/completions"))
             .timeout(timeout)
@@ -918,7 +918,18 @@ impl LocalModels {
         let result = (|| {
             let _gate = {
                 let _waiting = WaitingForRuntime::new(&self.polish_waiting);
-                self.inference.lock().map_err(|e| e.to_string())?
+                // Another pass may hold the runtime; a stopped pass stops
+                // waiting for it.
+                loop {
+                    match self.inference.try_lock() {
+                        Ok(gate) => break gate,
+                        Err(std::sync::TryLockError::WouldBlock) => {
+                            check_cancel(cancel)?;
+                            std::thread::sleep(Duration::from_millis(15));
+                        }
+                        Err(std::sync::TryLockError::Poisoned(e)) => return Err(e.to_string()),
+                    }
+                }
             };
             let (url, token, adapters) = self.ensure_runtime(&model, &requests, cancel, span)?;
             check_cancel(cancel)?;
@@ -974,6 +985,7 @@ impl LocalModels {
             let request = completion_request(
                 &messages,
                 output_budget,
+                model.prompt.reply(),
                 polish_adapters::request_field(&adapters, &packs),
             );
             if let Some(span) = span {
@@ -1004,20 +1016,23 @@ impl LocalModels {
                 span.event("polish-response", response.clone());
             }
             check_cancel(cancel)?;
-            bark_core::polish::validate_output(
+            // A reply that the checks turn down is a rejection, not a
+            // failure: the runtime worked, and its answer was not safe to use.
+            Ok(bark_core::polish::validate_output(
                 cleaned,
                 &response,
+                model.prompt.reply(),
                 &settings.vocabulary_hints,
                 |text| {
                     crate::vocabulary_packs::check_polish(cleaned, text, &settings.enabled_packs)
                 },
-            )
+            ))
         })();
         match result {
-            Ok(text) if text == raw.trim() => PolishDecision::Unchanged {
+            Ok(Ok(text)) if text == raw.trim() => PolishDecision::Unchanged {
                 duration_ms: start.elapsed().as_millis() as u64,
             },
-            Ok(text) => PolishDecision::Polished(PolishOutcome {
+            Ok(Ok(text)) => PolishDecision::Polished(PolishOutcome {
                 text,
                 model: model
                     .catalog
@@ -1025,6 +1040,7 @@ impl LocalModels {
                     .unwrap_or_else(|| "local-file".into()),
                 duration_ms: start.elapsed().as_millis() as u64,
             }),
+            Ok(Err(reason)) => PolishDecision::Rejected(reason),
             Err(e) => PolishDecision::Failed(e),
         }
     }
@@ -1035,13 +1051,22 @@ impl LocalModels {
 /// Always streamed, so a caller can stop between tokens
 /// (`read_streamed_completion`): llama-server abandons a generation once its
 /// client disconnects, which frees the single slot without killing the
-/// runtime.
+/// runtime. A JSON reply is held to `bark_core::polish::reply_schema`:
+/// llama-server turns the schema into a grammar, so the model cannot write
+/// anything before or after the object.
 fn completion_request(
     messages: &serde_json::Value,
     max_tokens: usize,
+    reply: ReplyFormat,
     lora: Option<serde_json::Value>,
 ) -> serde_json::Value {
     let mut request = serde_json::json!({"messages": messages, "temperature":0, "max_tokens":max_tokens, "stream":true, "chat_template_kwargs":{"enable_thinking":false}});
+    if reply == ReplyFormat::Json {
+        request["response_format"] = serde_json::json!({
+            "type": "json_schema",
+            "json_schema": {"name": "polish", "schema": bark_core::polish::reply_schema()},
+        });
+    }
     if let Some(lora) = lora {
         request["lora"] = lora;
     }
@@ -1330,14 +1355,15 @@ mod tests {
     use bark_core::polish::{polish_messages, tagged_messages, FORMAT_EXAMPLES, POLISH_EXAMPLES};
     use bark_core::polish_input::Format;
 
-    /// `validate_output` with the vocabulary pack check that the desktop adds.
+    /// `validate_output` for a plain text reply, with the vocabulary pack
+    /// check that the desktop adds.
     fn validate_output(
         raw: &str,
         value: &serde_json::Value,
         vocabulary: &[String],
         enabled_packs: &[String],
     ) -> Result<String, String> {
-        bark_core::polish::validate_output(raw, value, vocabulary, |text| {
+        bark_core::polish::validate_output(raw, value, ReplyFormat::Text, vocabulary, |text| {
             crate::vocabulary_packs::check_polish(raw, text, enabled_packs)
         })
     }
@@ -1463,7 +1489,12 @@ mod tests {
         let body = local_client()
             .unwrap()
             .post(format!("http://127.0.0.1:{port}/v1/chat/completions"))
-            .json(&completion_request(&serde_json::json!([]), 16, None))
+            .json(&completion_request(
+                &serde_json::json!([]),
+                16,
+                ReplyFormat::Text,
+                None,
+            ))
             .send()
             .unwrap();
         let cancel = AtomicBool::new(false);
@@ -1528,7 +1559,7 @@ mod tests {
         assert_eq!(&with[..with.len() - 3], &text[..]);
 
         let messages = serde_json::json!([{"role":"user","content":"x"}]);
-        let bare = completion_request(&messages, 256, None);
+        let bare = completion_request(&messages, 256, ReplyFormat::Text, None);
         assert!(bare.get("lora").is_none());
         assert_eq!(bare["max_tokens"], 256);
         assert_eq!(bare["stream"], true);
@@ -1536,9 +1567,56 @@ mod tests {
         let applied = completion_request(
             &messages,
             256,
+            ReplyFormat::Text,
             polish_adapters::request_field(&[adapter], &packs),
         );
         assert_eq!(applied["lora"], serde_json::json!([{"id":0,"scale":1.0}]));
+        assert!(applied.get("response_format").is_none());
+    }
+    #[test]
+    fn a_json_reply_holds_the_model_to_the_schema_and_no_shipped_prompt_asks_for_one() {
+        let messages = serde_json::json!([{"role":"user","content":"x"}]);
+        let json = completion_request(&messages, 256, ReplyFormat::Json, None);
+        assert_eq!(json["response_format"]["type"], "json_schema");
+        assert_eq!(
+            json["response_format"]["json_schema"]["schema"],
+            bark_core::polish::reply_schema()
+        );
+        // Every shipped prompt replies in plain text, with no schema.
+        for prompt in [
+            PolishPrompt::Instructed,
+            PolishPrompt::Trained(SPEAKOFLOW_SYSTEM_PROMPT),
+            PolishPrompt::Tagged(TAGGED_SYSTEM_PROMPT),
+        ] {
+            let text = completion_request(&messages, 256, prompt.reply(), None);
+            assert!(text.get("response_format").is_none(), "{prompt:?}");
+        }
+    }
+    #[test]
+    fn a_streamed_json_reply_is_parsed_and_a_chatty_one_is_rejected() {
+        let stream = |content: &str| {
+            format!(
+                "data: {}\n\ndata: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"stop\"}}]}}\n\ndata: [DONE]\n\n",
+                serde_json::json!({"choices":[{"delta":{"content":content},"finish_reason":null}]})
+            )
+        };
+        let check = |content: &str| {
+            let value = read_streamed_completion(stream(content).as_bytes(), || Ok(())).unwrap();
+            bark_core::polish::validate_output(
+                "um hello there",
+                &value,
+                ReplyFormat::Json,
+                &[],
+                |_| Ok(()),
+            )
+        };
+        assert_eq!(
+            check(r#"{"text": "Hello there."}"#).unwrap(),
+            "Hello there."
+        );
+        assert!(check("Sure! Here you go: Hello there.")
+            .unwrap_err()
+            .contains("did not reply with the JSON"));
     }
     #[test]
     fn a_local_model_file_is_served_with_its_chosen_prompt_and_vetted_adapters() {
@@ -1763,11 +1841,15 @@ mod tests {
 
     // Run explicitly with FAIRSPOKEN_POLISH_MODEL_DIR and FAIRSPOKEN_POLISH_MODEL
     // as above, FAIRSPOKEN_POLISH_BENCH_CASES naming a file written by
-    // `scripts/polish-bench.py --export-cases=<file>` and
-    // FAIRSPOKEN_POLISH_BENCH_RESULTS naming where to write what each dictation
-    // would insert, for `polish-bench.py --score=<file>`. Unlike the bench
+    // `scripts/polish-bench.py --export-cases=<file>` (or the cases of
+    // `training/polish/prompt_eval.py`) and FAIRSPOKEN_POLISH_BENCH_RESULTS
+    // naming where to write what each dictation would insert, for
+    // `polish-bench.py --score=<file>` and `prompt_eval.py`. Unlike the bench
     // itself this is the whole local path: tidy, the model's own prompt and
-    // the output guards, with the raw text kept whenever a guard rejects.
+    // reply format, and the output checks, with the raw text kept whenever a
+    // check rejects. Each result also holds the text that the model was given
+    // (`sent`), its reply exactly as it came back (`reply`) and the shape that
+    // the reply was asked for (`replyFormat`, "json" or "text").
     #[test]
     #[ignore = "requires an installed local runtime and model"]
     fn benchmark_cases_through_the_app_path() {
@@ -1810,16 +1892,50 @@ mod tests {
                     .polish_tones
                     .insert(row.id().to_string(), tone.to_string());
             }
+            // A trace keeps the model's reply as it came back.
+            let trace = crate::note_debug::Trace::new(true).expect("tests trace");
+            let span = trace.span("bench", raw, Some(&target));
             let started = Instant::now();
-            let result =
-                service.polish(raw, &settings, Some(&target), None, &AtomicBool::new(false));
+            let result = service.polish_traced(
+                raw,
+                &settings,
+                Some(&target),
+                None,
+                &AtomicBool::new(false),
+                Some(&span),
+            );
             let ms = started.elapsed().as_millis() as u64;
+            let events = trace.finish(raw, raw, raw, raw).events;
+            let reply = events
+                .iter()
+                .find(|event| event.kind == "polish-response")
+                .map(|event| event.data["value"]["choices"][0]["message"]["content"].clone());
+            let request = events
+                .iter()
+                .find(|event| event.kind == "polish-request")
+                .map(|event| &event.data["value"]["body"]);
+            let sent = request.and_then(|body| {
+                body["messages"]
+                    .as_array()
+                    .and_then(|messages| messages.last())
+                    .map(|message| message["content"].clone())
+            });
+            let reply_format = request.map(|body| {
+                if body.get("response_format").is_some() {
+                    "json"
+                } else {
+                    "text"
+                }
+            });
             let (decision, out) = match &result {
                 PolishDecision::Polished(outcome) => ("polished".to_string(), outcome.text.clone()),
-                PolishDecision::Failed(reason) => (format!("rejected: {reason}"), raw.to_string()),
+                PolishDecision::Rejected(reason) => {
+                    (format!("rejected: {reason}"), raw.to_string())
+                }
+                PolishDecision::Failed(reason) => (format!("failed: {reason}"), raw.to_string()),
                 other => (format!("{other:?}"), raw.to_string()),
             };
-            results.push(serde_json::json!({"name":case["name"], "raw":raw, "out":out, "decision":decision, "ms":ms}));
+            results.push(serde_json::json!({"name":case["name"], "raw":raw, "out":out, "decision":decision, "ms":ms, "sent":sent, "reply":reply, "replyFormat":reply_format}));
         }
         service.unload();
         fs::write(

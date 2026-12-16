@@ -56,6 +56,15 @@ pub enum Expiry {
     NotCurrent,
 }
 
+/// Why a dictation's polish pass was stopped while the rest of it went on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PolishStop {
+    /// The user pressed Skip: the unpolished text is wanted now.
+    Skipped,
+    /// The finishing deadline passed during the pass.
+    TimedOut,
+}
+
 /// The flags one dictation's work watches. Each dictation has its own, so a
 /// cancel or deadline for one can never reach another.
 #[derive(Clone, Debug, Default)]
@@ -70,10 +79,15 @@ impl DictationSignals {
         &self.cancel
     }
 
-    /// Set when the polish pass must stop: on a cancel, or when the deadline
-    /// passes after the transcript is ready.
+    /// Set when the polish pass must stop: on a cancel, on Skip, or when the
+    /// deadline passes after the transcript is ready.
     pub fn polish_stop_flag(&self) -> &AtomicBool {
         &self.stop_polish
+    }
+
+    /// The same flag, for a pass that runs on a thread of its own.
+    pub fn polish_stop_handle(&self) -> Arc<AtomicBool> {
+        self.stop_polish.clone()
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -107,7 +121,7 @@ struct Active {
     ended_by: Option<EndReason>,
     /// The raw transcript is ready; what is left is polish and delivery.
     transcribed: bool,
-    polish_stopped: bool,
+    polish_stopped: Option<PolishStop>,
     /// Claimed by the max-duration watchdog, which is waiting for the
     /// dictation lock to commit it.
     awaiting_commit: bool,
@@ -121,7 +135,7 @@ impl Active {
             phase,
             ended_by: None,
             transcribed: false,
-            polish_stopped: false,
+            polish_stopped: None,
             awaiting_commit: false,
             signals: DictationSignals::default(),
         }
@@ -257,8 +271,8 @@ impl DictationLifecycle {
                     && active.phase == Phase::Finishing
                     && active.ended_by.is_none() =>
             {
-                if active.transcribed && !active.polish_stopped {
-                    active.polish_stopped = true;
+                if active.transcribed && active.polish_stopped.is_none() {
+                    active.polish_stopped = Some(PolishStop::TimedOut);
                     active.signals.stop_polish();
                     Expiry::StopPolish
                 } else {
@@ -269,6 +283,36 @@ impl DictationLifecycle {
             }
             _ => Expiry::NotCurrent,
         }
+    }
+
+    /// The user pressed Skip while dictation `id` was being polished. The
+    /// pass is stopped and the unpolished text is delivered. Returns `false`,
+    /// and changes nothing, unless `id` is the current dictation, its
+    /// transcript is ready, it has not been delivered or ended, and its
+    /// polish was not already stopped.
+    pub fn skip_polish(&mut self, id: u64) -> bool {
+        match self.current.as_mut() {
+            Some(active)
+                if active.id == id
+                    && active.phase == Phase::Finishing
+                    && active.transcribed
+                    && active.ended_by.is_none()
+                    && active.polish_stopped.is_none() =>
+            {
+                active.polish_stopped = Some(PolishStop::Skipped);
+                active.signals.stop_polish();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Why dictation `id`'s polish pass was stopped, while it is current.
+    pub fn polish_stop(&self, id: u64) -> Option<PolishStop> {
+        self.current
+            .as_ref()
+            .filter(|active| active.id == id)
+            .and_then(|active| active.polish_stopped)
     }
 
     /// The text for dictation `id` is ready. Returns `Ok` when it may be
@@ -642,5 +686,44 @@ mod tests {
             Duration::from_secs(45)
         );
         assert_eq!(finishing_deadline(false, 30, 1.0e9), FINISHING_MAX);
+    }
+
+    #[test]
+    fn skip_stops_only_the_polish_of_the_dictation_being_polished() {
+        let mut lifecycle = DictationLifecycle::default();
+        let (id, _) = lifecycle.begin_recording();
+        // Nothing to skip while recording, or before the transcript is ready.
+        assert!(!lifecycle.skip_polish(id));
+        let finishing = lifecycle.begin_finishing();
+        assert!(!lifecycle.skip_polish(id));
+        lifecycle.transcribed(id);
+        // A Skip for an earlier dictation does nothing.
+        assert!(!lifecycle.skip_polish(id - 1));
+        assert!(!is_set(finishing.signals.polish_stop_flag()));
+
+        assert!(lifecycle.skip_polish(id));
+        assert!(is_set(finishing.signals.polish_stop_flag()));
+        assert!(!finishing.signals.is_cancelled());
+        assert_eq!(lifecycle.polish_stop(id), Some(PolishStop::Skipped));
+        // A second Skip, or the deadline, does not change why it stopped.
+        assert!(!lifecycle.skip_polish(id));
+        assert_eq!(lifecycle.expire(id), Expiry::End);
+        assert_eq!(lifecycle.polish_stop(id), Some(PolishStop::Skipped));
+    }
+
+    #[test]
+    fn the_deadline_records_that_the_polish_timed_out() {
+        let mut lifecycle = DictationLifecycle::default();
+        let (id, _) = lifecycle.begin_recording();
+        lifecycle.begin_finishing();
+        lifecycle.transcribed(id);
+        assert_eq!(lifecycle.expire(id), Expiry::StopPolish);
+        assert_eq!(lifecycle.polish_stop(id), Some(PolishStop::TimedOut));
+        // Too late to skip, and nothing to skip once delivery has begun.
+        assert!(!lifecycle.skip_polish(id));
+        assert_eq!(lifecycle.begin_delivery(id), Ok(()));
+        assert!(!lifecycle.skip_polish(id));
+        assert!(lifecycle.end(id));
+        assert_eq!(lifecycle.polish_stop(id), None);
     }
 }

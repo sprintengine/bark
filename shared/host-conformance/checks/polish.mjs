@@ -80,6 +80,21 @@ export default [
     },
   },
   {
+    name: 'polish.model-text',
+    description: 'when a model polished the text, the answer is the text itself, never the model\'s JSON reply, and no assistant chatter',
+    async run(ctx) {
+      await requirePolish(ctx);
+      const p = expectPolished(
+        await polish(ctx, { text: 'what time does the office open on saturdays', language: 'en' }),
+        'POST /v1/polish',
+      );
+      if (!p.polished) skip('the host answered without a polish model, so there is no model reply to check');
+      check(!/^\s*[{[]/.test(p.text) && !/"text"\s*:/.test(p.text), `the model's structured reply leaked into the text: ${JSON.stringify(p.text)}`);
+      check(!/^(sure|certainly|here is|here's)\b/i.test(p.text.trim()), `the text opens like a chat reply: ${JSON.stringify(p.text)}`);
+      check(/office open on saturdays/i.test(p.text), `the question was not kept as dictated: ${JSON.stringify(p.text)}`);
+    },
+  },
+  {
     name: 'polish.invalid-body',
     description: 'a missing or non-string text, a non-array vocabulary, an unknown format or a non-JSON body answers 400',
     async run(ctx) {

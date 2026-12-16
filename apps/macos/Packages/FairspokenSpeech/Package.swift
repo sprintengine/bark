@@ -17,7 +17,10 @@ let package = Package(
         .library(name: "FairspokenWhisper", targets: ["FairspokenWhisper"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.17.5"),
+        // No traits: this leaves out FluidAudio's NeMo text normalisation, a prebuilt Rust
+        // static library that Bark doesn't use and whose Rust runtime would clash with
+        // bark-core's at link time. It also makes the apps about 8 MB smaller.
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.17.5", traits: []),
         .package(url: "https://github.com/argmaxinc/WhisperKit.git", exact: "1.1.1"),
         .package(path: "../FairspokenCore"),
     ],

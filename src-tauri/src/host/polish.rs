@@ -410,7 +410,7 @@ pub(super) fn polish_text(request: &PolishRequest, polish: Option<&HostPolish>) 
                     PolishDecision::Skipped(reason) => {
                         eprintln!("Polish model pass skipped: {reason}");
                     }
-                    PolishDecision::Failed(reason) => {
+                    PolishDecision::Rejected(reason) | PolishDecision::Failed(reason) => {
                         eprintln!("Polish model pass not used: {reason}");
                     }
                     PolishDecision::Disabled => {}

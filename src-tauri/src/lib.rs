@@ -62,7 +62,7 @@ use audio::{AudioService, LevelSample, Recording, StreamErrorCallback};
 use clipboard::ClipboardService;
 use dictation_lifecycle::{
     recv_unless_cancelled, CancelDecision, DictationLifecycle, DictationSignals, EndReason, Expiry,
-    Phase, WaitError,
+    Phase, PolishStop, WaitError,
 };
 use models::{ModelPrepareProgress, ModelService, ModelStatus, SttModel};
 use notes::{NewNote, Note, NotesService};
@@ -959,6 +959,8 @@ fn pill_window_bounds(state: &str) -> Option<(f64, f64)> {
         // "Copied — press ⌘V to paste" and the other delivery notices.
         "notice" => Some((248.0, 46.0)),
         "polished" => Some((204.0, 46.0)),
+        // "Polishing…" with the spinner, cancel and Skip.
+        "polishing" => Some((220.0, 46.0)),
         "error" => Some((280.0, 46.0)),
         _ => None,
     }
@@ -1608,6 +1610,8 @@ struct RecordingAutoStoppedEvent {
     message: String,
     /// Where the text went, when it was committed.
     delivery: Option<DictationDelivery>,
+    /// The polish pass failed or timed out, so the text is unpolished.
+    polish_failed: bool,
 }
 
 /// Where a finished dictation went, so the pill can say what the user has to do.
@@ -1629,6 +1633,8 @@ enum DictationDelivery {
 struct DictationOutcome {
     transcript: String,
     delivery: DictationDelivery,
+    /// The polish pass failed or timed out, so the text is unpolished.
+    polish_failed: bool,
 }
 
 /// Backend enforcement of the recording cap. The frontend stops recordings on
@@ -1687,6 +1693,7 @@ fn start_max_duration_watchdog(app: AppHandle, dictation: u64, max_recording_sec
                         committed: true,
                         message: "Recording hit the maximum duration and was transcribed".to_string(),
                         delivery: Some(outcome.delivery),
+                        polish_failed: outcome.polish_failed,
                     },
                     Err(err) => RecordingAutoStoppedEvent {
                         dictation_id: dictation,
@@ -1695,6 +1702,7 @@ fn start_max_duration_watchdog(app: AppHandle, dictation: u64, max_recording_sec
                             "Recording hit the maximum duration but could not be transcribed: {err}"
                         ),
                         delivery: None,
+                        polish_failed: false,
                     },
                 };
                 let _ = app.emit("recording-auto-stopped", event);
@@ -1750,6 +1758,7 @@ fn start_max_duration_watchdog(app: AppHandle, dictation: u64, max_recording_sec
                             "Recording hit the maximum duration but could not be transcribed: {err}"
                         ),
                     },
+                    polish_failed: result.as_ref().is_ok_and(|outcome| outcome.polish_failed),
                     delivery: result.ok().map(|outcome| outcome.delivery),
                 },
             );
@@ -2008,33 +2017,50 @@ fn commit_dictation(
             duration_ms: 0,
             ..outcome.clone()
         }),
-        Some(job) => run_polish_pass(
-            services,
-            job,
-            caret_lead_in,
-            &settings,
-            frontmost_app.as_ref(),
-            signals.polish_stop_flag(),
-            final_span.as_ref(),
-        ),
-        None if settings.polish_provider == settings::PolishProvider::Local => {
-            services.local_models.polish_traced(
-                &raw_transcript,
-                &settings,
-                frontmost_app.as_ref(),
-                caret_before,
-                signals.polish_stop_flag(),
-                final_span.as_ref(),
-            )
+        _ if !settings.polish_enabled => polish::PolishDecision::Disabled,
+        _ => {
+            // The pass runs on a thread of its own, so that Skip, a cancel or
+            // the deadline deliver the unpolished text without waiting for it.
+            let job = tail_job.clone();
+            let caret_lead_in = caret_lead_in.map(str::to_string);
+            let caret_before = caret_before.map(str::to_string);
+            let settings = settings.clone();
+            let target = frontmost_app.clone();
+            let raw = raw_transcript.clone();
+            let span = final_span;
+            polish_unless_stopped(app, services, dictation, signals, move |services, stop| {
+                match &job {
+                    Some(job) => run_polish_pass(
+                        services,
+                        job,
+                        caret_lead_in.as_deref(),
+                        &settings,
+                        target.as_ref(),
+                        stop,
+                        span.as_ref(),
+                    ),
+                    None if settings.polish_provider == settings::PolishProvider::Local => {
+                        services.local_models.polish_traced(
+                            &raw,
+                            &settings,
+                            target.as_ref(),
+                            caret_before.as_deref(),
+                            stop,
+                            span.as_ref(),
+                        )
+                    }
+                    None => polish::maybe_polish_traced(
+                        &raw,
+                        &settings,
+                        target.as_ref(),
+                        None,
+                        caret_before.as_deref(),
+                        stop,
+                        span.as_ref(),
+                    ),
+                }
+            })
         }
-        None => polish::maybe_polish_traced(
-            &raw_transcript,
-            &settings,
-            frontmost_app.as_ref(),
-            None,
-            caret_before,
-            final_span.as_ref(),
-        ),
     };
     set_polish_activity(app, cursor_session, false);
     let polish_ms = match &decision {
@@ -2061,11 +2087,17 @@ fn commit_dictation(
         polish::PolishDecision::Skipped(reason) => {
             emit_backend_event(app, "info", format!("Polish skipped: {reason}"))
         }
+        polish::PolishDecision::Rejected(reason) => {
+            emit_backend_event(app, "info", format!("Polished text not used: {reason}"))
+        }
         polish::PolishDecision::Failed(reason) => {
-            emit_backend_event(app, "warning", format!("Polish skipped: {reason}"))
+            emit_backend_event(app, "warning", format!("Polish failed: {reason}"))
         }
         polish::PolishDecision::Disabled => {}
     }
+    // A failure or a timeout is the one outcome that the pill mentions: the
+    // text arrives unpolished, and the user did not ask for that.
+    let polish_failed = matches!(decision, polish::PolishDecision::Failed(_));
     let (transcript_for_rules, polished) = match &tail_job {
         // Sealing the commit pass yields the whole transcript: the polished
         // prefix plus this tail. The dictation counts as polished when any
@@ -2342,6 +2374,7 @@ fn commit_dictation(
     Ok(DictationOutcome {
         transcript,
         delivery,
+        polish_failed,
     })
 }
 
@@ -2522,14 +2555,19 @@ mod tests {
             serde_json::to_value(DictationOutcome {
                 transcript: "Hello.".to_string(),
                 delivery,
+                polish_failed: delivery == DictationDelivery::Copied,
             })
             .unwrap()
         };
         assert_eq!(
             outcome(DictationDelivery::InsertFailed),
-            serde_json::json!({"transcript": "Hello.", "delivery": "insertFailed"})
+            serde_json::json!({"transcript": "Hello.", "delivery": "insertFailed", "polishFailed": false})
         );
-        assert_eq!(outcome(DictationDelivery::NotCopied)["delivery"], "notCopied");
+        assert_eq!(outcome(DictationDelivery::Copied)["polishFailed"], true);
+        assert_eq!(
+            outcome(DictationDelivery::NotCopied)["delivery"],
+            "notCopied"
+        );
         assert_eq!(outcome(DictationDelivery::Inserted)["delivery"], "inserted");
         assert_eq!(outcome(DictationDelivery::Copied)["delivery"], "copied");
     }
@@ -3390,6 +3428,91 @@ fn invalidate_previews(services: &AppServices) {
     }
 }
 
+/// What the pill hears while a finishing dictation's polish pass runs, so it
+/// can offer Skip.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DictationPolishingEvent {
+    dictation_id: u64,
+    active: bool,
+}
+
+/// Runs the final polish `pass` for dictation `dictation` on a thread of its
+/// own and waits for it, unless the pass is stopped first: by Skip, by a
+/// cancel or by the finishing deadline. A stopped pass is not waited for. It
+/// sees the same stop flag, hangs up on its runtime or the cloud, and its
+/// answer is dropped. A pass that panics counts as a failure, so the
+/// unpolished text is still delivered.
+fn polish_unless_stopped(
+    app: &AppHandle,
+    services: &AppServices,
+    dictation: u64,
+    signals: &DictationSignals,
+    pass: impl FnOnce(&AppServices, &AtomicBool) -> polish::PolishDecision + Send + 'static,
+) -> polish::PolishDecision {
+    let (sender, receiver) = mpsc::channel();
+    let stop = signals.polish_stop_handle();
+    let pass_app = app.clone();
+    let spawned = thread::Builder::new()
+        .name("polish-pass".to_string())
+        .spawn(move || {
+            let services = pass_app.state::<AppServices>();
+            let _ = sender.send(pass(&services, &stop));
+        });
+    if let Err(err) = spawned {
+        return polish::PolishDecision::Failed(format!("could not start the pass: {err}"));
+    }
+    let _ = app.emit(
+        "dictation-polishing",
+        DictationPolishingEvent {
+            dictation_id: dictation,
+            active: true,
+        },
+    );
+    let waited = recv_unless_cancelled(
+        &receiver,
+        signals.polish_stop_flag(),
+        Duration::from_millis(10),
+    );
+    let _ = app.emit(
+        "dictation-polishing",
+        DictationPolishingEvent {
+            dictation_id: dictation,
+            active: false,
+        },
+    );
+    match waited {
+        Ok(decision) => decision,
+        Err(WaitError::Cancelled) => {
+            match services.lifecycle(|lifecycle| lifecycle.polish_stop(dictation)) {
+                Some(PolishStop::Skipped) => polish::PolishDecision::Skipped("Skip was pressed"),
+                Some(PolishStop::TimedOut) => polish::PolishDecision::Failed(
+                    "it passed the dictation's finishing deadline".to_string(),
+                ),
+                // The dictation was cancelled; its caller stops next.
+                None => polish::PolishDecision::Failed(polish::POLISH_STOPPED.to_string()),
+            }
+        }
+        Err(WaitError::Disconnected) => {
+            polish::PolishDecision::Failed("the pass stopped without an answer".to_string())
+        }
+    }
+}
+
+/// Skip on the pill: stops dictation `dictation_id`'s polish pass, so its
+/// unpolished text is delivered now. A Skip that comes too late (the text is
+/// already on its way) does nothing.
+#[tauri::command]
+fn skip_polish(app: AppHandle, services: State<'_, AppServices>, dictation_id: u64) {
+    if services.lifecycle(|lifecycle| lifecycle.skip_polish(dictation_id)) {
+        emit_backend_event(
+            &app,
+            "info",
+            format!("Dictation {dictation_id}: polish skipped"),
+        );
+    }
+}
+
 /// Runs one polish pass over a tail, through whichever provider is configured.
 /// The sealed prefix is supplied as surrounding context so the model continues
 /// the sentence instead of re-opening one; with nothing sealed, the caret text
@@ -3415,7 +3538,15 @@ fn run_polish_pass(
             span,
         )
     } else {
-        polish::maybe_polish_traced(&job.raw, settings, target, lead_in, caret_context, span)
+        polish::maybe_polish_traced(
+            &job.raw,
+            settings,
+            target,
+            lead_in,
+            caret_context,
+            cancel,
+            span,
+        )
     }
 }
 
@@ -3794,6 +3925,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            skip_polish,
             get_cursor_preview_state,
             set_cursor_preview_interacting,
             set_cursor_preview_claimed,
