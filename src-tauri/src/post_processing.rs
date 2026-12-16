@@ -6,6 +6,12 @@ pub struct TranscriptPostProcessResult {
     pub corrections_applied: usize,
 }
 
+/// The deterministic text steps for a desktop dictation, through the shared
+/// pipeline (`bark_core::pipeline`): the dictionary, the tidy, the user's
+/// corrections and snippets. It runs whether or not a polish pass ran: it is
+/// the whole cleanup when polish is off, and a pass that tripped a guard
+/// contributes its raw tail. The tidy leaves casing at the start of the text
+/// alone, because the caret decides it (`bark_core::cursor::adjust_for_caret`).
 pub fn apply_transcript_post_processing(
     transcript: &str,
     settings: &Settings,
@@ -16,123 +22,48 @@ pub fn apply_transcript_post_processing(
             corrections_applied: 0,
         };
     }
-
-    // The model-free cleanup goes first, whether or not a polish pass ran: it
-    // is the whole cleanup when polish is off, and a pass that tripped a guard
-    // contributes its raw tail.
-    let mut text = crate::transcript_cleanup::tidy(
-        transcript,
-        &settings.language,
-        &crate::vocabulary_packs::capitalised_terms(transcript, settings),
-    );
-    let mut corrections_applied = 0;
-    // A scoped (learned) correction only fixes the speech models that made
-    // the mishearing; another model may hear that phrase correctly.
-    let speech_model = settings.speech_model_id();
-    for correction in &settings.transcript_corrections {
-        if !correction.enabled
-            || !(correction.models.is_empty() || correction.models.contains(&speech_model))
-        {
-            continue;
-        }
-
-        let (next_text, count) = replace_phrase(
-            &text,
-            correction.from.trim(),
-            correction.to.trim(),
-            correction.case_sensitive,
-            correction.whole_phrase,
-        );
-        text = next_text;
-        corrections_applied += count;
-    }
-
-    // Snippets expand a dictated trigger phrase into longer text.
-    for snippet in &settings.snippets {
-        if !snippet.enabled {
-            continue;
-        }
-        let (next_text, count) = replace_phrase(
-            &text,
-            snippet.trigger.trim(),
-            &snippet.expansion,
-            false,
-            true,
-        );
-        text = next_text;
-        corrections_applied += count;
-    }
-
+    let processed = bark_core::pipeline::process(transcript, &dictation(transcript, settings));
     TranscriptPostProcessResult {
-        text,
-        corrections_applied,
+        text: processed.text,
+        corrections_applied: processed.corrections_applied,
     }
 }
 
-fn replace_phrase(
-    text: &str,
-    from: &str,
-    to: &str,
-    case_sensitive: bool,
-    whole_phrase: bool,
-) -> (String, usize) {
-    if text.is_empty() || from.is_empty() {
-        return (text.to_string(), 0);
+/// What the shared pipeline needs from the desktop settings.
+pub fn dictation(transcript: &str, settings: &Settings) -> bark_core::pipeline::Dictation {
+    bark_core::pipeline::Dictation {
+        language: settings.language.clone(),
+        style: bark_core::style::Style::Clean,
+        cleanup: bark_core::transcript_cleanup::CleanupOptions::TIDY,
+        vocabulary: settings.vocabulary_hints.clone(),
+        kept_terms: crate::vocabulary_packs::capitalised_terms(transcript, settings),
+        corrections: settings
+            .transcript_corrections
+            .iter()
+            .map(|c| bark_core::corrections::Correction {
+                enabled: c.enabled,
+                from: c.from.clone(),
+                to: c.to.clone(),
+                case_sensitive: c.case_sensitive,
+                whole_phrase: c.whole_phrase,
+                models: c.models.clone(),
+            })
+            .collect(),
+        snippets: settings
+            .snippets
+            .iter()
+            .map(|s| bark_core::corrections::Snippet {
+                enabled: s.enabled,
+                trigger: s.trigger.clone(),
+                expansion: s.expansion.clone(),
+            })
+            .collect(),
+        speech_model: settings.speech_model_id(),
+        allows_multiline: true,
+        allows_rich_text: false,
+        layout: false,
+        spoken_cues: true,
     }
-
-    let haystack = if case_sensitive {
-        text.to_string()
-    } else {
-        text.to_ascii_lowercase()
-    };
-    let needle = if case_sensitive {
-        from.to_string()
-    } else {
-        from.to_ascii_lowercase()
-    };
-
-    let mut output = String::with_capacity(text.len());
-    let mut search_cursor = 0;
-    let mut emit_cursor = 0;
-    let mut count = 0;
-    while let Some(relative_index) = haystack[search_cursor..].find(&needle) {
-        let index = search_cursor + relative_index;
-        let end = index + from.len();
-        if !text.is_char_boundary(index)
-            || !text.is_char_boundary(end)
-            || (whole_phrase && !is_phrase_boundary(text, index, end))
-        {
-            search_cursor = text[index..]
-                .char_indices()
-                .nth(1)
-                .map(|(offset, _)| index + offset)
-                .unwrap_or(text.len());
-            continue;
-        }
-
-        output.push_str(&text[emit_cursor..index]);
-        output.push_str(to);
-        emit_cursor = end;
-        search_cursor = end;
-        count += 1;
-    }
-
-    if count == 0 {
-        return (text.to_string(), 0);
-    }
-
-    output.push_str(&text[emit_cursor..]);
-    (output, count)
-}
-
-fn is_phrase_boundary(text: &str, start: usize, end: usize) -> bool {
-    let before = text[..start].chars().next_back();
-    let after = text[end..].chars().next();
-    !before.map(is_word_char).unwrap_or(false) && !after.map(is_word_char).unwrap_or(false)
-}
-
-fn is_word_char(ch: char) -> bool {
-    ch.is_alphanumeric() || ch == '_'
 }
 
 #[cfg(test)]

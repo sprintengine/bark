@@ -58,10 +58,13 @@ public enum LiveTranscript {
     }
 }
 
-/// Where to cut the live tail into a finished segment. Parakeet sees 15 s windows, so once
-/// 12 s are waiting the audio is cut at the quietest 20 ms between 7 and 12 s (a pause between
-/// words), as Bark Server's `StreamSegmenter` does; the segment is decoded once and only
-/// the newer audio is decoded again as the user keeps speaking.
+/// Where to cut the live tail into a finished segment. Parakeet sees 15 s windows, so a
+/// segment is cut somewhere between 7 and 12 s, as Bark Server's `StreamSegmenter` does; the
+/// segment is decoded once and only the newer audio is decoded again as the user keeps speaking.
+///
+/// With voice activity, the cut goes in the middle of the longest pause after 7 s as soon as
+/// there is one, so it never splits a word. Without it, or with no pause by 12 s, the audio is
+/// cut at the quietest 20 ms between 7 and 12 s.
 public struct LiveSegmenter: Sendable, Equatable {
     public var triggerSeconds = 12.0
     public var earliestCutSeconds = 7.0
@@ -70,9 +73,15 @@ public struct LiveSegmenter: Sendable, Equatable {
     public init() {}
 
     /// Number of leading samples to cut off as a finished segment, or nil to keep growing.
-    public func cutPoint(_ samples: ArraySlice<Float>, sampleRate: Int) -> Int? {
+    /// `activity` covers the whole recording, and `offset` is where `samples` starts in it.
+    public func cutPoint(_ samples: ArraySlice<Float>, sampleRate: Int, activity: VoiceActivity? = nil, offset: Int = 0) -> Int? {
         let rate = Double(sampleRate)
         let trigger = Int(triggerSeconds * rate)
+        let earliest = Int(earliestCutSeconds * rate)
+        if let activity, sampleRate == VoiceActivity.sampleRate, samples.count >= earliest,
+           let cut = activity.pauseCut(earliest: offset + earliest, latest: offset + min(samples.count, trigger)) {
+            return cut - offset
+        }
         guard samples.count >= trigger else { return nil }
         let window = max(1, Int(windowSeconds * rate))
         var best = trigger

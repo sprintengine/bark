@@ -3,6 +3,8 @@
 // SSE parser, host event model + reducer, settings/history schemas shared with the
 // Rust app, audio maths and the engine seams. No AppKit, no FluidAudio: everything
 // here is unit-testable on any Mac (and on CI runners without a Neural Engine).
+// The text pipeline (cleanup, styles and their layouts) is bark-core, through the
+// BarkCore package, which this package re-exports.
 import PackageDescription
 
 let package = Package(
@@ -11,8 +13,11 @@ let package = Package(
     products: [
         .library(name: "FairspokenCore", targets: ["FairspokenCore"])
     ],
+    dependencies: [
+        .package(path: "../BarkCore")
+    ],
     targets: [
-        .target(name: "FairspokenCore"),
-        .testTarget(name: "FairspokenCoreTests", dependencies: ["FairspokenCore"], resources: [.copy("Fixtures")]),
+        .target(name: "FairspokenCore", dependencies: [.product(name: "BarkCore", package: "BarkCore")]),
+        .testTarget(name: "FairspokenCoreTests", dependencies: ["FairspokenCore"]),
     ]
 )

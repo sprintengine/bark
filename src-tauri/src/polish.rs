@@ -2,14 +2,18 @@
 //! Worker's `/v1/polish` between ASR and the user's deterministic
 //! post-processing rules. Polish failure is never a dictation failure — any
 //! error, timeout, or suspicious response falls back to the raw transcript
-//! and the pipeline continues exactly as if polish were off.
+//! and the pipeline continues exactly as if polish were off. A pass that is
+//! stopped (the user skipped it, or the dictation was cancelled) hangs up on
+//! the Worker at once.
 
-use crate::app_categories::{categorize, AppCategory};
-use crate::polish_input::Format;
 use crate::settings::{cloud_url, Settings, CLOUD_UNAVAILABLE};
+use bark_core::app_categories::AppCategory;
+use bark_core::polish::{polish_gate, GateRefusal, PolishGate, PolishTargetApp};
+use bark_core::polish_input::Format;
 use reqwest::blocking::Client;
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION};
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 /// Matches the Worker's POLISH_MAX_CHARS; longer dictations skip polish
@@ -35,41 +39,50 @@ pub fn shared_client() -> Result<&'static Client, String> {
         .map_err(Clone::clone)
 }
 
-/// Resolve the polish tone for a category from the user's `polish_tones`
-/// setting; missing key = "default".
-pub fn tone_for_category(settings: &Settings, category: AppCategory) -> String {
-    settings
-        .polish_tones
-        .get(category.id())
-        .cloned()
-        .unwrap_or_else(|| "default".to_string())
+/// The asynchronous client for the polish call. A blocking request cannot be
+/// abandoned halfway, and an asynchronous one can: dropping it closes the
+/// connection.
+fn polish_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> =
+        std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .build()
+                .map_err(|err| format!("HTTP client failed: {err}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
-/// Which `polish_tones` row applies. A recognised app keeps its own category;
-/// a browser or unknown app (`Other`) takes the category of the format decided
-/// for it, so a Gmail tab uses the Email tone and Slack in a browser the
-/// Messaging tone.
-pub fn tone_category(app: AppCategory, format: Format) -> AppCategory {
-    if app != AppCategory::Other {
-        return app;
-    }
-    match format {
-        Format::Email => AppCategory::Email,
-        Format::Chat => AppCategory::Messaging,
-        Format::Document | Format::Notes => AppCategory::Docs,
-        Format::Code => AppCategory::Code,
-        Format::Plain => AppCategory::Other,
-    }
-}
+/// What a stopped polish call returns.
+pub const POLISH_STOPPED: &str = "Cancelled";
 
-/// The app the transcript will be pasted into (platform-neutral mirror of
-/// `macos_input::FrontmostApp`), with the layout decided for it at recording
-/// start (`format_context`).
-#[derive(Clone, Debug)]
-pub struct PolishTargetApp {
-    pub bundle_id: String,
-    pub name: String,
-    pub format: Format,
+/// Runs `request` on the async runtime and waits for it, unless `stop` is set
+/// first. Then the request is aborted, which hangs up on the server, and the
+/// call returns `POLISH_STOPPED` straight away.
+fn send_unless_stopped<F>(request: F, stop: &AtomicBool) -> Result<serde_json::Value, String>
+where
+    F: std::future::Future<Output = Result<serde_json::Value, String>> + Send + 'static,
+{
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let task = tauri::async_runtime::spawn(async move {
+        let _ = sender.send(request.await);
+    });
+    match crate::dictation_lifecycle::recv_unless_cancelled(
+        &receiver,
+        stop,
+        Duration::from_millis(10),
+    ) {
+        Ok(result) => result,
+        Err(crate::dictation_lifecycle::WaitError::Cancelled) => {
+            task.abort();
+            Err(POLISH_STOPPED.to_string())
+        }
+        Err(crate::dictation_lifecycle::WaitError::Disconnected) => {
+            Err("polish request ended without an answer".to_string())
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -130,7 +143,13 @@ pub enum PolishDecision {
     /// The call succeeded but the text is unchanged (includes Worker
     /// guardrail trips, which return the raw text with changed=false).
     Unchanged { duration_ms: u64 },
-    /// The call failed — timeout, network, non-2xx, bad body.
+    /// The model answered, but the answer did not parse or failed the output
+    /// checks, so the unpolished text is used. The reason is recorded; the
+    /// user is not told, because nothing went wrong that they could act on.
+    Rejected(String),
+    /// The call failed: a timeout, the network, a non-2xx status, a bad body,
+    /// or a local model that is missing or would not run. The unpolished text
+    /// is used and the user is told that polish failed.
     Failed(String),
 }
 
@@ -141,21 +160,31 @@ pub fn maybe_polish(
     target: Option<&PolishTargetApp>,
     caret_context: Option<&str>,
 ) -> PolishDecision {
-    maybe_polish_traced(raw, settings, target, None, caret_context, None)
+    maybe_polish_traced(
+        raw,
+        settings,
+        target,
+        None,
+        caret_context,
+        &AtomicBool::new(false),
+        None,
+    )
 }
 /// `lead_in` is this dictation's own polished text before `raw` (a streamed
 /// tail's sealed prefix); `caret_context` is the field's text before the
 /// caret, read through Accessibility. Only the latter is screen content.
+/// Setting `stop` abandons the request.
 pub fn maybe_polish_traced(
     raw: &str,
     settings: &Settings,
     target: Option<&PolishTargetApp>,
     lead_in: Option<&str>,
     caret_context: Option<&str>,
+    stop: &AtomicBool,
     span: Option<&crate::note_debug::Span>,
 ) -> PolishDecision {
     let surrounding = surrounding_text(settings, lead_in, caret_context);
-    let result = maybe_polish_impl(raw, settings, target, surrounding, span);
+    let result = maybe_polish_impl(raw, settings, target, surrounding, stop, span);
     if let Some(span) = span {
         span.finish(raw, &result);
     }
@@ -174,15 +203,18 @@ fn surrounding_text<'a>(
     caret_context: Option<&'a str>,
 ) -> Option<&'a str> {
     let present = |text: &&str| !text.trim().is_empty();
-    lead_in
-        .filter(present)
-        .or_else(|| caret_context.filter(present).filter(|_| settings.context_awareness))
+    lead_in.filter(present).or_else(|| {
+        caret_context
+            .filter(present)
+            .filter(|_| settings.context_awareness)
+    })
 }
 fn maybe_polish_impl(
     raw_transcript: &str,
     settings: &Settings,
     target_app: Option<&PolishTargetApp>,
     surrounding: Option<&str>,
+    stop: &AtomicBool,
     span: Option<&crate::note_debug::Span>,
 ) -> PolishDecision {
     if !settings.polish_enabled {
@@ -193,13 +225,14 @@ fn maybe_polish_impl(
     }
     let PolishGate { category, tone, .. } = match polish_gate(
         raw_transcript,
-        settings,
+        settings.polish_enabled,
+        &settings.polish_tones,
         target_app,
         POLISH_MAX_CHARS,
         "transcript too long",
     ) {
         Ok(gate) => gate,
-        Err(decision) => return decision,
+        Err(refusal) => return refusal.into(),
     };
     if cloud_url().is_none() {
         return PolishDecision::Skipped("Bark Cloud is not available in this build");
@@ -212,6 +245,7 @@ fn maybe_polish_impl(
         category,
         tone,
         surrounding,
+        stop,
         span,
     ) {
         Ok(response) => {
@@ -224,7 +258,7 @@ fn maybe_polish_impl(
                 &settings.vocabulary_hints,
                 &settings.enabled_packs,
             ) {
-                return PolishDecision::Failed(format!("polish {reason}"));
+                return PolishDecision::Rejected(format!("polish {reason}"));
             }
             if !response.changed || text.is_empty() || text == raw_transcript.trim() {
                 PolishDecision::Unchanged {
@@ -242,72 +276,30 @@ fn maybe_polish_impl(
     }
 }
 
-/// What the shared pre-polish checks decided about a pass.
-pub struct PolishGate {
-    pub category: AppCategory,
-    pub format: Format,
-    pub tone: String,
-}
-
-/// The checks every provider makes before a pass, in order: polish on, a
-/// transcript to polish, no longer than `max_chars` (`too_long` is the skip
-/// reason; the limit is the provider's own), not a terminal, and a tone that
-/// is not "off". Provider-specific checks (a cloud token, a cloud endpoint)
-/// stay with the provider.
-pub fn polish_gate(
-    raw: &str,
-    settings: &Settings,
-    target: Option<&PolishTargetApp>,
-    max_chars: usize,
-    too_long: &'static str,
-) -> Result<PolishGate, PolishDecision> {
-    if !settings.polish_enabled {
-        return Err(PolishDecision::Disabled);
-    }
-    if raw.trim().is_empty() {
-        return Err(PolishDecision::Skipped("empty transcript"));
-    }
-    if raw.chars().count() > max_chars {
-        return Err(PolishDecision::Skipped(too_long));
-    }
-    let category = target
-        .map(|app| categorize(&app.bundle_id))
-        .unwrap_or(AppCategory::Other);
-    if category == AppCategory::Terminal {
-        return Err(PolishDecision::Skipped("terminal app frontmost"));
-    }
-    let format = target.map(|app| app.format).unwrap_or_default();
-    let tone = tone_for_category(settings, tone_category(category, format));
-    if tone == "off" {
-        return Err(PolishDecision::Skipped("polish is off for this app type"));
-    }
-    Ok(PolishGate {
-        category,
-        format,
-        tone,
-    })
-}
-
-/// The guards every provider applies to a polished `output`, checked against
-/// exactly the text the model was given (`input`: the raw transcript for the
-/// cloud, the tidied one locally — tidying never adds a word, so a term
-/// grounded in it was spoken). The reason reads after "polish".
+/// The guards that the cloud pass applies to a polished `output`: the shared
+/// dictionary guard (`bark_core::polish::vocabulary_guard`), then the
+/// vocabulary packs' check for pack terms nobody said and for one medicine
+/// turned into another. The reason reads after "polish".
 pub fn polish_guards(
     input: &str,
     output: &str,
     vocabulary: &[String],
     enabled_packs: &[String],
 ) -> Result<(), String> {
-    // Whatever the model, a dictionary term nobody said is invented.
-    if let Some(term) = crate::transcript_cleanup::ungrounded_vocabulary(input, output, vocabulary) {
-        return Err(format!(
-            "inserted the dictionary term \"{term}\" that was not spoken"
-        ));
-    }
-    // Pack terms nobody said, and one medicine turned into another.
+    bark_core::polish::vocabulary_guard(input, output, vocabulary)?;
     crate::vocabulary_packs::check_polish(input, output, enabled_packs)
 }
 
+impl From<GateRefusal> for PolishDecision {
+    fn from(refusal: GateRefusal) -> Self {
+        match refusal {
+            GateRefusal::Disabled => PolishDecision::Disabled,
+            GateRefusal::Skipped(reason) => PolishDecision::Skipped(reason),
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn polish_transcript(
     raw_transcript: &str,
     settings: &Settings,
@@ -315,11 +307,11 @@ fn polish_transcript(
     category: AppCategory,
     tone: String,
     surrounding_text: Option<&str>,
+    stop: &AtomicBool,
     span: Option<&crate::note_debug::Span>,
 ) -> Result<PolishResponse, String> {
-    let base_url =
-        reqwest::Url::parse(&cloud_url().ok_or_else(|| CLOUD_UNAVAILABLE.to_string())?)
-            .map_err(|err| format!("invalid cloud URL: {err}"))?;
+    let base_url = reqwest::Url::parse(&cloud_url().ok_or_else(|| CLOUD_UNAVAILABLE.to_string())?)
+        .map_err(|err| format!("invalid cloud URL: {err}"))?;
     let url = base_url
         .join("v1/polish")
         .map_err(|err| format!("invalid polish URL: {err}"))?;
@@ -358,19 +350,27 @@ fn polish_transcript(
     if let Some(span) = span {
         span.event("polish-request", serde_json::json!({"provider":"cloud","body":request,"prompt":"The cloud service owns its system prompt; it is not available to this client."}));
     }
-    let response = shared_client()?
+    let request = polish_client()?
         .post(url)
         .timeout(POLISH_TIMEOUT)
         .headers(headers)
-        .json(&request)
-        .send()
-        .map_err(|err| format!("polish request failed: {err}"))?;
-    if !response.status().is_success() {
-        return Err(format!("polish returned {}", response.status()));
-    }
-    let value = response
-        .json::<serde_json::Value>()
-        .map_err(|err| format!("polish response was invalid: {err}"))?;
+        .json(&request);
+    let value = send_unless_stopped(
+        async move {
+            let response = request
+                .send()
+                .await
+                .map_err(|err| format!("polish request failed: {err}"))?;
+            if !response.status().is_success() {
+                return Err(format!("polish returned {}", response.status()));
+            }
+            response
+                .json::<serde_json::Value>()
+                .await
+                .map_err(|err| format!("polish response was invalid: {err}"))
+        },
+        stop,
+    )?;
     if let Some(span) = span {
         span.event("polish-response", value.clone());
     }
@@ -510,27 +510,69 @@ mod tests {
         );
         // Text read from the field stays on the device without consent.
         assert_eq!(surrounding_text(&settings, None, Some("Dear Sam,")), None);
-        assert_eq!(surrounding_text(&settings, Some("  "), Some("Dear Sam,")), None);
+        assert_eq!(
+            surrounding_text(&settings, Some("  "), Some("Dear Sam,")),
+            None
+        );
         settings.context_awareness = true;
-        assert_eq!(surrounding_text(&settings, Some(""), Some("Dear Sam,")), Some("Dear Sam,"));
-        assert_eq!(surrounding_text(&settings, Some("Okay."), Some("Dear Sam,")), Some("Okay."));
+        assert_eq!(
+            surrounding_text(&settings, Some(""), Some("Dear Sam,")),
+            Some("Dear Sam,")
+        );
+        assert_eq!(
+            surrounding_text(&settings, Some("Okay."), Some("Dear Sam,")),
+            Some("Okay.")
+        );
     }
 
     #[test]
-    fn the_shared_gate_takes_each_providers_length_limit() {
-        let long = "a ".repeat(2500);
-        assert!(matches!(
-            polish_gate(&long, &polish_settings(), None, POLISH_MAX_CHARS, "cloud limit"),
-            Err(PolishDecision::Skipped("cloud limit"))
-        ));
-        let gate = polish_gate(&long, &polish_settings(), None, 8000, "local limit")
-            .unwrap_or_else(|_| panic!("within the local limit"));
-        assert_eq!(gate.category, AppCategory::Other);
-        assert_eq!(gate.tone, "default");
-        assert!(matches!(
-            polish_gate("hi", &Settings::default(), None, 8000, "x"),
-            Err(PolishDecision::Disabled)
-        ));
+    fn a_stopped_request_returns_at_once_and_hangs_up() {
+        use std::io::Read;
+        use std::sync::atomic::Ordering;
+        use std::sync::Arc;
+        // A server that takes the request and never answers it.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1/polish", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut buffer = [0u8; 4096];
+            // Read until the client hangs up; a timeout would mean it never did.
+            loop {
+                match stream.read(&mut buffer) {
+                    Ok(0) => return true,
+                    Ok(_) => {}
+                    Err(_) => return false,
+                }
+            }
+        });
+        let stop = Arc::new(AtomicBool::new(false));
+        let setter = {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                stop.store(true, Ordering::SeqCst);
+            })
+        };
+        let request = polish_client()
+            .unwrap()
+            .post(url)
+            .timeout(Duration::from_secs(30))
+            .json(&serde_json::json!({"text": "um hello"}));
+        let started = std::time::Instant::now();
+        let result = send_unless_stopped(
+            async move {
+                let response = request.send().await.map_err(|err| err.to_string())?;
+                response.json().await.map_err(|err| err.to_string())
+            },
+            &stop,
+        );
+        assert_eq!(result.unwrap_err(), POLISH_STOPPED);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        setter.join().unwrap();
+        assert!(server.join().unwrap(), "the request was not hung up");
     }
 
     #[test]
@@ -592,43 +634,7 @@ mod tests {
     }
 
     #[test]
-    fn tone_resolution_reads_the_setting_with_default_fallback() {
-        let mut settings = polish_settings();
-        settings
-            .polish_tones
-            .insert("messaging".to_string(), "casual".to_string());
-
-        assert_eq!(
-            tone_for_category(&settings, AppCategory::Messaging),
-            "casual"
-        );
-        assert_eq!(tone_for_category(&settings, AppCategory::Email), "default");
-    }
-
-    #[test]
     fn a_browser_takes_the_tone_of_its_decided_format() {
-        assert_eq!(
-            tone_category(AppCategory::Other, Format::Email),
-            AppCategory::Email
-        );
-        assert_eq!(
-            tone_category(AppCategory::Other, Format::Chat),
-            AppCategory::Messaging
-        );
-        assert_eq!(
-            tone_category(AppCategory::Other, Format::Notes),
-            AppCategory::Docs
-        );
-        assert_eq!(
-            tone_category(AppCategory::Other, Format::Plain),
-            AppCategory::Other
-        );
-        // A recognised app keeps its own row whatever the format.
-        assert_eq!(
-            tone_category(AppCategory::Messaging, Format::Email),
-            AppCategory::Messaging
-        );
-
         // Email tone "off" now covers a Gmail tab too.
         let mut settings = polish_settings();
         settings

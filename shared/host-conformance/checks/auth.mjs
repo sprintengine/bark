@@ -11,6 +11,7 @@ const ROUTES = [
   ['GET', '/v1/events'],
   ['POST', '/v1/config'],
   ['POST', '/v1/models/download'],
+  ['POST', '/v1/polish'],
   ['GET', '/v1/update'],
   ['POST', '/v1/transcriptions'],
   ['POST', '/v1/transcriptions/stream'],
@@ -109,6 +110,7 @@ export default [
       ctx.requireToken();
       expectUnauthorized(await ctx.host.post('/v1/config', {}, { auth: 'query' }), 'POST /v1/config?token=<token> without a header');
       expectUnauthorized(await ctx.host.post('/v1/models/download', { model: 'x' }, { auth: 'query' }), 'POST /v1/models/download?token=<token> without a header');
+      expectUnauthorized(await ctx.host.post('/v1/polish', { text: 'x' }, { auth: 'query' }), 'POST /v1/polish?token=<token> without a header');
       expectUnauthorized(await ctx.host.post('/v1/transcriptions', '', { auth: 'query' }), 'POST /v1/transcriptions?token=<token> without a header');
       expectUnauthorized(await ctx.host.post('/v1/transcriptions/stream', '', { auth: 'query' }), 'POST /v1/transcriptions/stream?token=<token> without a header');
     },

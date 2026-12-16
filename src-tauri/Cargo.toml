@@ -21,6 +21,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+# The text pipeline, shared with the Mac app.
+bark-core = { path = "../crates/bark-core" }
 tauri = { version = "2", features = ["macos-private-api"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
@@ -31,6 +33,9 @@ cpal = "0.17.3"
 # Parakeet TDT in-process via ONNX Runtime (pulled in transitively as the `ort`
 # crate), mirroring how `whisper-rs` wraps whisper.cpp.
 parakeet-rs = "0.3.6"
+# Silero VAD runs on the same ONNX Runtime that parakeet-rs loads, so this is
+# pinned to the version that parakeet-rs uses, with the same feature set.
+ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "api-24"] }
 # Whisper ships by default. `--no-default-features` produces a smaller
 # Parakeet-only build without the whisper.cpp/GGML toolchain.
 whisper-rs = { version = "0.16.0", optional = true }
@@ -69,6 +74,12 @@ rphonetic = { version = "4", default-features = false }
 minisign = "0.7"
 tempfile = "3"
 
+[target.'cfg(unix)'.dependencies]
+# The transcription host stops its polish runtime (a separate llama-server
+# process) when it is told to stop with SIGTERM, SIGINT or SIGHUP. Already in
+# the tree through other dependencies.
+libc = "0.2"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = "0.25.0"
 core-foundation = "0.10.1"
@@ -98,13 +109,3 @@ whisper = ["dep:whisper-rs"]
 # vendor-neutral option. Both imply the whisper feature.
 cuda = ["whisper", "whisper-rs/cuda"]
 vulkan = ["whisper", "whisper-rs/vulkan"]
-
-[patch.crates-io]
-# tiny_http 0.12.0 (MIT OR Apache-2.0) with one patch, in
-# vendor/tiny_http/src/util/equal_reader.rs: an unread request body is
-# drained through a fixed 8 KiB buffer (up to 16 MiB) instead of a buffer of
-# whatever length the client claimed, which let one unauthenticated request
-# with a huge Content-Length crash or abort the transcription host. Only
-# src/, Cargo.toml, the licences and the README were copied. Drop this once
-# upstream drains without allocating the claimed length.
-tiny_http = { path = "vendor/tiny_http" }

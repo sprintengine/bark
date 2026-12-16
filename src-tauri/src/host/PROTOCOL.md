@@ -70,12 +70,20 @@ Identifies a Bark host to a scanning client. Answers `200`:
   "protocol": 1,                  // bumps only on incompatible discovery/pairing changes
   "name": "Studio Mac",           // operator-set display name, else the machine's host name
   "serverVersion": "0.4.0",
-  "auth": "password"              // none: no token | password: pair with POST /v1/pair | token: token set, no pairing password
+  "auth": "password",             // none: no token | password: pair with POST /v1/pair | token: token set, no pairing password
+  "features": ["polish"]          // optional routes this host serves (below)
 }
 ```
 
 It reveals nothing else (no models, clients or stats). Hosts answer it
 cheaply; clients probe many addresses at once.
+
+`features` names the optional routes that the host serves. Today the only
+name is `polish`, for [`POST /v1/polish`](#post-v1polish-optional). A client
+checks for a name before it calls the route. A host that answers without
+`features`, or without the name in it, does not serve the route, and the
+client carries on without it. Clients ignore names they do not know. Adding a
+name does not change `protocol`.
 
 ### POST /v1/pair (no auth)
 
@@ -159,6 +167,7 @@ remote-host settings and runs its normal connection test.
 | GET | `/v1/events` | Live Server-Sent Events feed (below) |
 | POST | `/v1/config` | Change live configuration |
 | POST | `/v1/models/download` | Install a model on the host |
+| POST | `/v1/polish` | Clean up a transcript (optional, below) |
 | POST | `/v1/transcriptions` | Transcribe a complete WAV upload |
 | POST | `/v1/transcriptions/stream` | Transcribe PCM frames while the client speaks |
 | GET | `/v1/update` | Self-update status (optional, below) |
@@ -218,6 +227,98 @@ are restart-only.
 Body `{"model": "<id>"}`. Answers `202 {model, status: "downloading"}`;
 `409` if a download is already running. Progress appears as
 `modelDownload` in `/v1/stats` and as `model_download` events.
+
+### POST /v1/polish (optional)
+
+Cleans up a transcript that the client already has, such as the text of
+`POST /v1/transcriptions`. A host that serves it lists `polish` in the
+`features` of `GET /v1/hello`. The Rust host serves it; the Swift host does
+not yet. It needs the token like any other route.
+
+The body is the Bark Cloud `/v1/polish` request plus `afterText`, so a client
+can send one body to either service. At most 256 KB, else `413`. Unknown
+fields are ignored.
+
+```jsonc
+{
+  "text": "um so i think we should uh go with the second option",  // required
+  "language": "en",               // optional; without it only rules that suit every language run
+  "appContext": {                 // optional, as are its fields
+    "bundleId": "com.example.mail", "appName": "Mail",
+    "category": "email",          // accepted; the host categorizes bundleId itself
+    "tone": "default"             // default | casual | formal | off (no model pass)
+  },
+  "surroundingText": "Hi Sam,",   // optional: the text before the cursor
+  "afterText": "Thanks",          // optional: the text after the cursor
+  "vocabulary": ["Railway"],      // optional: the user's dictionary terms
+  "format": "email"               // optional: email | chat | document | notes | code | plain
+}
+```
+
+The answer is `200`:
+
+```jsonc
+{
+  "text": "So I think we should go with the second option.",
+  "polished": true,               // the text is a polish model's answer
+  "steps": ["tidy", "model"]      // what shaped the text, in order
+}
+```
+
+What the host does, in order:
+
+1. **tidy**, always: the desktop app's deterministic cleanup
+   (`transcript_cleanup::tidy`). It removes fillers and stutters and fixes
+   stray capitals, and it never adds a word. Vocabulary terms keep their
+   capitals. English-only rules run when `language` starts with `en`.
+2. **model**, when the operator configured a polish model (below): the
+   desktop app's local polish pass on the same managed llama.cpp runtime,
+   with the same reply format and output guards. Among them, a dictionary
+   term that was not spoken, or one medicine turned into another, rejects
+   the answer. The client only ever gets the text. The model
+   gets the `vocabulary` terms that the transcript sounds like, `format` and
+   the tone. It is not shown `surroundingText` or `afterText`: small models
+   copy that text into their answer (see docs/polish-input.md).
+3. The edges are fitted to the cursor without a model. After
+   `surroundingText` that ends mid-sentence, a capital that the cleanup added
+   comes off the first word. Before `afterText` that carries on the sentence
+   (it starts with a lowercase letter or with `,`, `;`, `:` or `)`), a final
+   period that was not spoken comes off.
+
+`polished` is `false`, and `steps` is `["tidy"]`, whenever the model's answer
+is not used: no model is configured, it is still being installed or loaded,
+the transcript is empty or only fillers, `tone` is `off`, the
+destination is a terminal, a guard rejected the answer, or four passes are
+already running or waiting for the model. That is never an error; the text is
+still the tidied transcript. The host logs the reason without the text.
+
+| Status | When |
+| --- | --- |
+| `200` | Always, once the request is valid. |
+| `400` | Not JSON, `text` missing or not a string, a field of the wrong type, an unknown `format`, or a `language` longer than 35 characters. The message never quotes the request. |
+| `413` | The body is over 256 KB; `text`, `surroundingText` or `afterText` is over 8,000 characters (the local model's limit); or `vocabulary` has over 1,000 terms or a term over 200 characters. |
+
+A model pass usually takes well under a second. The first one after the host
+starts may wait for the model to load, and a pass can take up to 45 seconds,
+so give the request a generous timeout.
+
+**Configuration.** `FAIRSPOKEN_HOST_POLISH_MODEL` or `polishModel` in the
+host config file names the model: a catalog id (`speakoflow-mini`, `qwen3.5-0.8b`,
+`qwen3.5-2b`, `qwen3.5-4b`) or `off`. The environment variable wins when it is
+set. The file's value is kept as found when the host rewrites the file. Unset
+means no model pass. An unknown id fails startup. Restart-only; it is not part
+of `POST /v1/config`.
+
+The host keeps polish models in the `polish` folder of its model directory,
+which the desktop app on the same computer also uses. At startup it installs
+the runtime and the model when they are missing (from `modelLinks`,
+`FAIRSPOKEN_MODEL_LINKS` or `--model-link` when one names the model, else
+from Hugging Face), then loads the model and keeps it loaded. Progress goes to
+the host's log. The runtime is a separate process. The host stops it before
+an update restart and when it gets `SIGTERM`, `SIGINT` or `SIGHUP` (one
+that it was started ignoring, as `nohup` ignores `SIGHUP`, stays ignored). A host
+that is killed outright, or ended from outside on Windows, leaves it running
+until it is stopped by hand.
 
 ### Self-update (optional): /v1/update…
 

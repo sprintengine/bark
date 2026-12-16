@@ -337,7 +337,7 @@ pub fn retrieve_terms(
     enabled_packs: &[String],
     limit: usize,
 ) -> Vec<String> {
-    let mut terms = crate::transcript_cleanup::relevant_vocabulary(raw, user_terms);
+    let mut terms = bark_core::vocabulary::relevant_vocabulary(raw, user_terms);
     if terms.len() >= limit {
         return terms;
     }
@@ -830,7 +830,7 @@ mod tests {
         let cases = bench["cases"].as_array().unwrap();
         for case in cases {
             let raw = case["raw"].as_str().unwrap();
-            let before = crate::transcript_cleanup::relevant_vocabulary(raw, &vocab);
+            let before = bark_core::vocabulary::relevant_vocabulary(raw, &vocab);
             let after = retrieve_terms(raw, &vocab, &both, DEFAULT_RETRIEVAL_LIMIT);
             before_total += before.len();
             after_total += after.len();
@@ -865,7 +865,7 @@ mod tests {
         let raw = "deploy hyper cube to rail way and note the met forming dose";
         assert_eq!(
             retrieve_terms(raw, &user, &[], DEFAULT_RETRIEVAL_LIMIT),
-            crate::transcript_cleanup::relevant_vocabulary(raw, &user)
+            bark_core::vocabulary::relevant_vocabulary(raw, &user)
         );
         let merged = retrieve_terms(raw, &user, &ids(&[GP]), DEFAULT_RETRIEVAL_LIMIT);
         assert_eq!(&merged[..3], &["Hypercube", "Railway", "Metformin"]);
@@ -877,7 +877,7 @@ mod tests {
         // Unknown pack ids are ignored, not an error.
         assert_eq!(
             retrieve_terms(raw, &user, &ids(&["not-a-pack"]), 15),
-            crate::transcript_cleanup::relevant_vocabulary(raw, &user)
+            bark_core::vocabulary::relevant_vocabulary(raw, &user)
         );
     }
 

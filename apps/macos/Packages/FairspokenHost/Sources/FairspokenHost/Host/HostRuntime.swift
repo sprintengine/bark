@@ -1,3 +1,4 @@
+import FairspokenCore
 import Foundation
 import Synchronization
 
@@ -23,6 +24,7 @@ public final class HostRuntime: Sendable {
     public let pairingLimiter: PairingLimiter
     let queue: JobQueue
     private let live: Mutex<HostLiveSettings>
+    private let voiceActivityOn: Mutex<Bool>
     private let access: Mutex<HostCredentials>
     private let name: Mutex<String>
     private let configURL: URL?
@@ -56,6 +58,7 @@ public final class HostRuntime: Sendable {
         name = Mutex(config.displayName.isEmpty ? MachineName.current() : config.displayName)
         metrics = HostMetrics(workerCount: config.workerCount, queueCapacity: config.queueCapacity)
         queue = JobQueue(capacity: config.queueCapacity)
+        voiceActivityOn = Mutex(config.voiceActivityDetection)
         live = Mutex(HostLiveSettings(maxActiveStreams: config.maxActiveStreams, maxRecordingSeconds: config.maxRecordingSeconds,
                                       useGpu: config.useGpu, workerModels: config.workerModels))
         refreshModelSizes()
@@ -75,6 +78,24 @@ public final class HostRuntime: Sendable {
     public func setDisplayName(_ next: String) {
         let clean = HostConfiguration.cleanName(next)
         name.withLock { $0 = clean ?? MachineName.current() }
+    }
+
+    /// Whether new jobs find speech with the voice activity model (`voiceActivityDetection`). A job already
+    /// running keeps the choice it started with.
+    public var voiceActivityEnabled: Bool { voiceActivityOn.withLock { $0 } }
+
+    public func setVoiceActivityEnabled(_ on: Bool) { voiceActivityOn.withLock { $0 = on } }
+
+    /// A voice activity pass for one job, or nil when it is turned off or the model isn't ready,
+    /// in which case the job is decoded whole and cut by loudness, as before.
+    private func voiceActivityAnalyzer(job: UInt64) -> VoiceActivityAnalyzer? {
+        guard voiceActivityEnabled, let model = backend.voiceActivity else { return nil }
+        let analyzer = VoiceActivityAnalyzer(model: model)
+        if let failure = analyzer.failure {
+            voiceActivityLog.error("Job \(job): voice activity detection is off for this job; \(failure, privacy: .public)")
+            return nil
+        }
+        return analyzer
     }
 
     public func setLiveChangeHandler(_ handler: (@Sendable (HostLiveSettings) -> Void)?) {
@@ -381,10 +402,13 @@ public final class HostRuntime: Sendable {
             metrics.workerModelReady(index, model: model)
             switch job.audio {
             case .recording(let recording):
-                result = .success(try await decode(Resampler.to16k(recording.samples[...], sampleRate: recording.sampleRate),
-                                                   worker: index, language: job.language))
+                let samples = Resampler.to16k(recording.samples[...], sampleRate: recording.sampleRate)
+                let analyzer = voiceActivityAnalyzer(job: job.id)
+                analyzer?.append(samples)
+                logFailure(analyzer, job: job.id)
+                result = .success(try await decodeFinal(samples, at: 0, activity: analyzer?.result, job: job.id, worker: index, language: job.language) ?? "")
             case .stream(let feed):
-                let streamed = try await transcribeStream(feed, worker: index, language: job.language)
+                let streamed = try await transcribeStream(feed, job: job.id, worker: index, language: job.language)
                 duration = streamed.duration
                 // Report the wait after the client stopped sending, not the time spent listening.
                 started = streamed.uploadFinishedAt
@@ -425,14 +449,76 @@ public final class HostRuntime: Sendable {
         var uploadFinishedAt: ContinuousClock.Instant
     }
 
+    /// Decodes `samples16k`, all of it or the range given, and drops text that noise decoded to
+    /// (`PhantomChunk`): nil when there is nothing to keep.
+    private func decodeKept(_ samples16k: ArraySlice<Float>, worker: Int, language: String) async throws -> String? {
+        guard !samples16k.isEmpty else { return nil }
+        let text = try await decode(Array(samples16k), worker: worker, language: language)
+        return PhantomChunk.isPhantom(text, audio: samples16k) ? nil : text
+    }
+
+    /// The part of a job's audio to decode, given the voice activity so far
+    /// (`VoiceActivity.decision`). `start` is where `samples16k` begins in the job, at 16 kHz.
+    /// Without voice activity, all of it.
+    private func decision(_ samples16k: [Float], at start: Int, activity: VoiceActivity?) -> VoiceActivity.PartDecision {
+        guard let activity else { return .decode(start..<(start + samples16k.count)) }
+        return activity.decision(for: start..<(start + samples16k.count), samples: samples16k[...])
+    }
+
+    private func slice(_ samples16k: [Float], at start: Int, _ range: Range<Int>) -> ArraySlice<Float> {
+        let lower = max(0, range.lowerBound - start)
+        let upper = min(samples16k.count, range.upperBound - start)
+        return lower < upper ? samples16k[lower..<upper] : []
+    }
+
+    /// Decodes a part whose voice activity is complete (a WAV upload, or the end of a stream). A
+    /// part still undecided then means the model heard no speech anywhere in the job while the
+    /// energy thresholds hear sound: it is decoded whole, since losing a whisper is worse than
+    /// decoding some noise, and the disagreement is logged.
+    private func decodeFinal(_ samples16k: [Float], at start: Int, activity: VoiceActivity?, job: UInt64, worker: Int, language: String) async throws -> String? {
+        switch decision(samples16k, at: start, activity: activity) {
+        case .decode(let range):
+            return try await decodeKept(slice(samples16k, at: start, range), worker: worker, language: language)
+        case .skip:
+            return nil
+        case .undecided:
+            logUndecided(samples16k.count, job: job)
+            return try await decodeKept(samples16k[...], worker: worker, language: language)
+        }
+    }
+
+    private func logUndecided(_ count: Int, job: UInt64) {
+        voiceActivityLog.notice("Job \(job): the model heard no speech in the job, but the energy thresholds hear sound in \(Double(count) / 16_000, format: .fixed(precision: 1)) s of it, so that is decoded anyway")
+    }
+
+    private func logFailure(_ analyzer: VoiceActivityAnalyzer?, job: UInt64) {
+        guard let failure = analyzer?.failure else { return }
+        voiceActivityLog.error("Job \(job): voice activity detection stopped, so this job is decoded whole; \(failure, privacy: .public)")
+    }
+
     /// Decodes a live stream in segments while the client speaks (see `StreamSegmenter`),
-    /// leaving only the tail for after the upload ends.
-    private func transcribeStream(_ feed: StreamFeed, worker: Int, language: String) async throws -> StreamedTranscript {
+    /// leaving only the tail for after the upload ends. With voice activity, segments are cut
+    /// at pauses and trimmed to their speech, and once the model has heard speech a segment
+    /// without any is skipped. A segment with sound in it from before the model has heard any
+    /// speech waits until the end: it is dropped if the model hears speech later in the stream,
+    /// and decoded if it never does.
+    private func transcribeStream(_ feed: StreamFeed, job: UInt64, worker: Int, language: String) async throws -> StreamedTranscript {
         let segmenter = StreamSegmenter()
+        let analyzer = voiceActivityAnalyzer(job: job)
         var pending: [Int16] = []
+        // Samples (at the stream's rate) already cut off into segments: where `pending` starts.
+        var consumed = 0
         var rate = 16_000
         var total = 0
         var texts: [String] = []
+        // Segments that wait for the end of the stream (`PartDecision.undecided`), with the place
+        // in `texts` where their text belongs.
+        var undecided: [(samples: [Float], place: Int)] = []
+        func keep(_ text: String?) {
+            let clean = (text ?? "").trimmingCharacters(in: .whitespaces)
+            if !clean.isEmpty { texts.append(clean) }
+        }
+        func position16k(_ position: Int) -> Int { Int(Double(position) * Double(VoiceActivity.sampleRate) / Double(max(1, rate))) }
         for await input in feed.stream {
             switch input {
             case .abort:
@@ -441,19 +527,45 @@ public final class HostRuntime: Sendable {
                 rate = sampleRate
                 total += samples.count
                 pending += samples
-                if let cut = segmenter.cutPoint(pending[...], sampleRate: rate) {
+                if let analyzer, analyzer.failure == nil {
+                    analyzer.append(Resampler.to16k(samples[...], sampleRate: rate))
+                    logFailure(analyzer, job: job)
+                }
+                let activity = analyzer?.result
+                if let cut = segmenter.cutPoint(pending[...], sampleRate: rate, activity: activity, offset: consumed) {
                     let segment = Resampler.to16k(pending[..<cut], sampleRate: rate)
+                    let start = position16k(consumed)
                     pending.removeFirst(cut)
-                    let text = try await decode(segment, worker: worker, language: language)
-                    if !text.trimmingCharacters(in: .whitespaces).isEmpty { texts.append(text.trimmingCharacters(in: .whitespaces)) }
+                    consumed += cut
+                    switch decision(segment, at: start, activity: activity) {
+                    case .decode(let range): keep(try await decodeKept(slice(segment, at: start, range), worker: worker, language: language))
+                    case .skip: break
+                    case .undecided: undecided.append((segment, texts.count))
+                    }
                 }
             }
         }
         if Task.isCancelled { throw StreamAborted() }
         let finishedAt = feed.endedAt ?? ContinuousClock.now
+        let activity = analyzer?.result
+        if activity?.hasSpeech != true {
+            // The model heard no speech in the whole stream (or stopped working part-way): the
+            // energy thresholds decide, so nothing with sound in it is lost.
+            // Later segments may have been decoded already if the model failed, so each text goes
+            // back to where its segment was.
+            var inserted = 0
+            for part in undecided {
+                logUndecided(part.samples.count, job: job)
+                let text = (try await decodeKept(part.samples[...], worker: worker, language: language) ?? "").trimmingCharacters(in: .whitespaces)
+                if !text.isEmpty {
+                    texts.insert(text, at: part.place + inserted)
+                    inserted += 1
+                }
+            }
+        }
         if !pending.isEmpty {
-            let text = try await decode(Resampler.to16k(pending[...], sampleRate: rate), worker: worker, language: language)
-            if !text.trimmingCharacters(in: .whitespaces).isEmpty { texts.append(text.trimmingCharacters(in: .whitespaces)) }
+            keep(try await decodeFinal(Resampler.to16k(pending[...], sampleRate: rate), at: position16k(consumed),
+                                       activity: activity, job: job, worker: worker, language: language))
         }
         return StreamedTranscript(text: texts.joined(separator: " "), duration: Double(total) / Double(max(1, rate)), uploadFinishedAt: finishedAt)
     }

@@ -22,6 +22,8 @@ pub(super) struct HostRuntime {
     pub(super) batch_admissions: Slots,
     pub(super) public_handlers: Slots,
     pub(super) authenticated_handlers: Slots,
+    /// The polish model, when the operator configured one.
+    pub(super) polish: Option<Arc<HostPolish>>,
 }
 
 pub(super) struct TranscriptionJob {
@@ -89,6 +91,7 @@ impl HostRuntime {
         config: HostRuntimeConfig,
         metrics: Arc<Mutex<HostMetrics>>,
         config_path: PathBuf,
+        polish: Option<Arc<HostPolish>>,
     ) -> Result<Self, String> {
         let (job_tx, job_rx) = mpsc::sync_channel::<TranscriptionJob>(config.queue_capacity);
         let job_rx = Arc::new(Mutex::new(job_rx));
@@ -124,6 +127,7 @@ impl HostRuntime {
             batch_admissions: Slots::new(config.worker_count + config.queue_capacity),
             public_handlers: Slots::new(MAX_PUBLIC_HANDLERS),
             authenticated_handlers: Slots::new(MAX_AUTHENTICATED_HANDLERS),
+            polish,
         })
     }
 
@@ -327,6 +331,7 @@ pub(super) fn run_host_worker(
                     let settings = Settings {
                         model: assigned_model,
                         use_gpu: target.1,
+                        voice_activity_detection: live.voice_activity_detection(),
                         ..Settings::default()
                     };
                     match transcription.preload(&settings, &models) {
@@ -403,6 +408,7 @@ pub(super) fn run_host_worker(
         let mut settings = Settings {
             model: assigned_model,
             use_gpu: target.1,
+            voice_activity_detection: live.voice_activity_detection(),
             ..job.settings
         };
         // A super mode grant rides in the job's settings (see

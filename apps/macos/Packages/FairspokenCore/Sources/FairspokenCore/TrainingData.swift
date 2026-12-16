@@ -1,34 +1,5 @@
 import Foundation
 
-/// The kind of app a dictation went into: `AppCategory` in `src-tauri/src/app_categories.rs`
-/// (same bundle-id prefixes, same ids). Only the category is kept with a recording, never the
-/// app's name or window contents.
-public enum AppCategory: String, Sendable, CaseIterable {
-    case messaging, email, docs, code, terminal, other
-
-    /// Bundle-id prefixes, as in the Rust table (JetBrains ships many ids under `com.jetbrains.`).
-    static let table: [(String, AppCategory)] = [
-        ("com.tinyspeck.slackmacgap", .messaging), ("com.apple.MobileSMS", .messaging),
-        ("net.whatsapp.WhatsApp", .messaging), ("com.hnc.Discord", .messaging),
-        ("org.telegram.desktop", .messaging), ("ru.keepcoder.Telegram", .messaging),
-        ("com.microsoft.teams2", .messaging), ("us.zoom.xos", .messaging),
-        ("com.apple.mail", .email), ("com.microsoft.Outlook", .email), ("com.superhuman.electron", .email),
-        ("com.readdle.SparkDesktop", .email), ("com.mimestream.Mimestream", .email),
-        ("com.apple.iWork.Pages", .docs), ("com.microsoft.Word", .docs), ("com.apple.Notes", .docs),
-        ("md.obsidian", .docs), ("notion.id", .docs), ("com.literatureandlatte.scrivener3", .docs),
-        ("com.microsoft.VSCode", .code), ("com.todesktop.230313mzl4w4u92", .code), ("com.jetbrains.", .code),
-        ("dev.zed.Zed", .code), ("com.sublimetext.4", .code), ("com.apple.dt.Xcode", .code),
-        ("com.apple.Terminal", .terminal), ("com.googlecode.iterm2", .terminal), ("dev.warp.Warp-Stable", .terminal),
-        ("com.github.wez.wezterm", .terminal), ("net.kovidgoyal.kitty", .terminal),
-        ("com.mitchellh.ghostty", .terminal), ("co.zeit.hyper", .terminal),
-    ]
-
-    public static func of(bundleID: String?) -> AppCategory {
-        guard let bundleID, !bundleID.isEmpty else { return .other }
-        return table.first { bundleID.hasPrefix($0.0) }?.1 ?? .other
-    }
-}
-
 /// One kept dictation: `CaptureEntry` in `src-tauri/src/training_capture.rs`, field for field
 /// (camelCase, absent optionals omitted), so both apps' folders read the same way and
 /// `training/` tools take either.

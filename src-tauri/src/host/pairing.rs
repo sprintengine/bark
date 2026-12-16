@@ -204,7 +204,13 @@ pub(super) struct Hello<'a> {
     name: &'a str,
     server_version: &'static str,
     auth: &'static str,
+    /// Optional routes this host serves. A client checks for a name here
+    /// before it calls the route; a host without the field has none of them.
+    features: &'static [&'static str],
 }
+
+/// What `features` in `/v1/hello` lists: `polish` is `POST /v1/polish`.
+pub(super) const HELLO_FEATURES: &[&str] = &["polish"];
 
 impl<'a> Hello<'a> {
     pub(super) fn new(name: &'a str, server_version: &'static str, auth: AuthMode) -> Self {
@@ -214,6 +220,7 @@ impl<'a> Hello<'a> {
             name,
             server_version,
             auth: auth.as_str(),
+            features: HELLO_FEATURES,
         }
     }
 }
@@ -587,7 +594,8 @@ mod tests {
         assert_eq!(
             hello,
             serde_json::json!({"service": "fairspoken-host", "protocol": 1,
-                "name": "Studio Mac", "serverVersion": "0.4.0", "auth": "password"})
+                "name": "Studio Mac", "serverVersion": "0.4.0", "auth": "password",
+                "features": ["polish"]})
         );
     }
 

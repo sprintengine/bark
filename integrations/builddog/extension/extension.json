@@ -1,0 +1,33 @@
+{
+  "$schema": "../node_modules/@builddog/extension-sdk/extension.schema.json",
+  "manifestVersion": 1,
+  "id": "bark",
+  "version": "0.1.0",
+  "engines": {
+    "studio": ">=0.13.0"
+  },
+  "tier": "worker",
+  "name": "Bark",
+  "description": "Turns your dictation into text with Bark, on this computer or on another of your machines on your tailnet.",
+  "license": "MIT",
+  "permissions": ["speech:provide", "storage:own"],
+  "main": "src/main.ts",
+  "contributes": {
+    "speechProviders": [
+      {
+        "id": "bark",
+        "name": "Bark",
+        "transcribe": "transcribe",
+        "polish": "polish"
+      }
+    ],
+    "settingsSections": [
+      {
+        "id": "connection",
+        "title": "Bark",
+        "icon": "settings",
+        "entry": "src/settings.ts"
+      }
+    ]
+  }
+}

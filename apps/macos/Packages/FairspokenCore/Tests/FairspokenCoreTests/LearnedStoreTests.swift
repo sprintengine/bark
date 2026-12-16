@@ -242,23 +242,6 @@ struct LearnedStoreTests {
         #expect(!off.learnFromEdits)
     }
 
-    @Test func correctionsApplyInOrderWithinTheirScope() {
-        let corrections = [
-            TranscriptCorrection(from: "cloud code", to: "Claude Code", origin: .learned, models: [model]),
-            TranscriptCorrection(from: "neve", to: "Niamh"),
-        ]
-        #expect(TranscriptCorrections.apply("ask Cloud Code and neve.", corrections: corrections, speechModel: model)
-            == "ask Claude Code and Niamh.")
-        // Another model may hear the phrase correctly: the scoped correction leaves it alone.
-        #expect(TranscriptCorrections.apply("ask cloud code and neve", corrections: corrections, speechModel: "remote-host")
-            == "ask cloud code and Niamh")
-        // Whole phrases only.
-        #expect(TranscriptCorrections.apply("Genevieve", corrections: corrections, speechModel: model) == "Genevieve")
-        var disabled = corrections[1]
-        disabled.enabled = false
-        #expect(TranscriptCorrections.apply("neve", corrections: [disabled], speechModel: model) == "neve")
-    }
-
     @Test func postProcessorAppliesCorrectionsAfterCasing() async {
         let context = PostProcessContext(appBundleID: nil, vocabulary: ["HbA1c"],
                                          corrections: [TranscriptCorrection(from: "neve", to: "Niamh")], speechModel: model)

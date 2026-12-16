@@ -17,9 +17,9 @@
 //! A single-line field (a subject line, a search box) never gets a layout
 //! with line breaks, whatever the site.
 
-use crate::app_categories::{categorize, AppCategory};
+use bark_core::app_categories::{categorize, AppCategory};
 use crate::note_debug::Trace;
-use crate::polish_input::Format;
+use bark_core::polish_input::Format;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;

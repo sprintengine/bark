@@ -2,7 +2,7 @@
 
 How one dictation is presented to a polish model. Every prompt variant that
 takes tags builds its user turn with `polish_input::user_turn`
-(`src-tauri/src/polish_input.rs`); change that function and this page
+(`crates/bark-core/src/polish_input.rs`); change that function and this page
 together.
 
 ## The user turn
@@ -47,6 +47,40 @@ Output only the cleaned transcript.
 Output only the cleaned transcript.
 ```
 
+## The reply
+
+Every model replies with the cleaned transcript as plain text, and the output
+checks (`polish::validate_output`) decide whether it may replace what was
+said. A reply that they turn down is a rejection (`PolishDecision::Rejected`):
+the unpolished text is used, and the reason is recorded in the Activity log
+and in the debug trace.
+
+A JSON reply was tried for the instruct models and is off. The support for it
+stays in bark-core for larger models: `ReplyFormat::Json`, the schema that the
+request sends as `response_format` (`polish::reply_schema`, which llama-server
+turns into a grammar), the sentence that asks for it
+(`polish::JSON_REPLY_INSTRUCTION`) and `polish::parse_reply`, which accepts
+exactly `{"text": "…"}`. To turn it on for a model, make
+`PolishPrompt::reply` return `ReplyFormat::Json` for it and add the sentence to
+its system prompt; the worked examples follow the reply format on their own.
+
+It is off because it measured worse. On the bench (`scripts/polish-bench.py`,
+Apple M4, the app's runtime flags, CASES / HELD_OUT / FORMAT_CASES), against
+the same prompt with plain replies:
+
+| Model | Plain reply | JSON reply | Median latency |
+| --- | --- | --- | --- |
+| Qwen3.5 0.8B Q4_0 | 13/23, 12/19, 9/10 | 15/23, 12/19, 7/10 | 172 ms, then 281 ms |
+| Qwen3.5 2B Q4_K_M | 19/23, 14/19, 9/10 | 17/23, 14/19, 10/10 | 390 ms, then 591 ms |
+
+Through the app's own path (`--score`), the 0.8B model went from 20/23,
+14/19, 8/10 with plain replies to 17/23, 13/19, 7/10 with JSON, which is worse
+on all three sets. With JSON the models stopped answering and obeying
+dictated text, but the output checks were already catching those replies.
+They also resolved fewer spoken corrections, the 0.8B model often dropped line
+breaks and final periods, and each pass took about 60 percent longer. The
+`shipped-json` variant of the bench repeats the measurement.
+
 ## What stays fixed
 
 The system prompt and the worked examples never vary per dictation, so
@@ -61,6 +95,19 @@ plain bench score fell from 17/23 to 13/23.
 Never put window titles, URLs or text from around the caret into a local
 prompt. Small models repeat any lead-in they are shown. The destination
 reaches the model only as the compact `<format>` label.
+
+This was measured again in December 2026 on the bench's three lead-in cases
+(`cont-*` in `scripts/polish-bench.py`). The lead-in went in a `<before>` tag,
+with a system prompt rule never to copy it, and the layout was also tried
+with worked examples, with the tag after the transcript and with a longer
+tag name. Qwen3.5 0.8B copied the lead-in in one to three of the cases,
+depending on the layout, and Qwen3.5 2B in up to two. Where the 2B model did
+not copy it, it finished a fragment with a word that was not spoken. Neither
+model kept the lowercase continuation that the lead-in was meant to give. So
+the text around the cursor is used only deterministically: the desktop app
+repairs the edges of a pass with `transcript_cleanup::repair_fragment_edges`,
+and the transcription host's `POST /v1/polish` does the same with
+`surroundingText` and `afterText`.
 
 `validate_output` rejects any output containing `<transcript`, `<spelling`,
 `<format` or `<tone` (`polish_input::ECHO_MARKERS`).

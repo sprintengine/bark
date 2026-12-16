@@ -210,7 +210,7 @@ pub struct Merged {
 /// retrieval (the vocabulary packs' phonetic index) can replace it in one
 /// place.
 pub fn vocabulary_terms(text: &str, dictionary: &[String]) -> Vec<String> {
-    crate::transcript_cleanup::relevant_vocabulary(text, dictionary)
+    bark_core::vocabulary::relevant_vocabulary(text, dictionary)
 }
 
 /// Whisper's prompt window is 224 tokens; this leaves room for the prefix.
@@ -262,23 +262,6 @@ pub fn targeted_prompt(
 fn estimate_tokens(text: &str) -> usize {
     text.chars().count().div_ceil(3).max(1)
 }
-
-/// What speech models decode from a breath or room noise.
-pub(crate) const PHANTOM_PHRASES: &[&str] = &[
-    "thank you",
-    "thank you very much",
-    "thank you so much",
-    "thanks for watching",
-    "thank you for watching",
-    "please subscribe",
-    "bye",
-    "bye bye",
-    "you",
-    "mm hmm",
-    "mhm",
-    "uh huh",
-    "hmm",
-];
 
 pub fn merge(input: &MergeInput<'_>, config: &MergeConfig) -> Merged {
     let primary = &input.primary.words;
@@ -496,7 +479,8 @@ fn resolve_insertion(
     };
 
     let phrase = s_keys.join(" ");
-    if PHANTOM_PHRASES.contains(&phrase.as_str()) {
+    // What speech models decode from a breath or room noise (bark_core::phantom).
+    if bark_core::phantom::is_stock_phrase(&phrase) || bark_core::phantom::is_lone_filler(&phrase) {
         return rejected(Reason::PhantomPhrase);
     }
     // The alignment may place a doubled phrase before its first copy rather

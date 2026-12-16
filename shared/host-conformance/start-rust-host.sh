@@ -20,7 +20,7 @@ port=$1
 token=${2:-}
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-bin=${HOST_BIN:-$repo/src-tauri/target/release/transcription-host}
+bin=${HOST_BIN:-$repo/target/release/transcription-host}
 if [[ ! -x $bin ]]; then
   echo "no host binary at $bin; build it with: (cd src-tauri && cargo build --release --bin transcription-host)" >&2
   exit 1

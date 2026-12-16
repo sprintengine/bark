@@ -52,6 +52,7 @@ const fnPushToTalk = required<HTMLInputElement>("fnPushToTalk");
 const fnPushToTalkRow = required<HTMLElement>("fnPushToTalkRow");
 const useGpu = required<HTMLInputElement>("useGpu");
 const useGpuRow = required<HTMLElement>("useGpuRow");
+const voiceActivityDetection = required<HTMLInputElement>("voiceActivityDetection");
 const superModeSelect = required<HTMLSelectElement>("superModeSelect");
 const superModeRow = required<HTMLElement>("superModeRow");
 const superModeHelp = required<HTMLElement>("superModeHelp");
@@ -193,6 +194,7 @@ function applyToForm(settings: Settings): void {
   accessibilityInsert.checked = settings.accessibilityInsert;
   fnPushToTalk.checked = settings.fnPushToTalk;
   useGpu.checked = settings.useGpu;
+  voiceActivityDetection.checked = settings.voiceActivityDetection;
   superModeSelect.value = settings.superMode;
   superModeModelSelect.value = settings.superModeModel;
   polishEnabled.checked = settings.polishEnabled;
@@ -257,6 +259,7 @@ function readFromForm(): Settings {
     recordingShortcutMode: recordingModeSeg.get() as RecordingShortcutMode,
     ...readShortcutChips(DEFAULTS),
     useGpu: useGpu.checked,
+    voiceActivityDetection: voiceActivityDetection.checked,
     superMode: superModeSelect.value as SuperMode,
     superModeModel: superModeModelSelect.value,
     insertAtCursor: insertAtCursor.checked,
@@ -446,6 +449,7 @@ const PERSIST_ON_CHANGE: Array<[HTMLInputElement | HTMLSelectElement, PersistOnC
   [trainingCapture],
   [trainingRetentionDays],
   [useGpu],
+  [voiceActivityDetection],
   [superModeSelect, { before: updateSuperModeUi }],
   [superModeModelSelect],
   [insertAtCursor],

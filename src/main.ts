@@ -12,7 +12,9 @@ import { holdAction, toggleAction, type TriggerAction } from "./dictationTrigger
 
 // The pill window: the recording state machine and its capsule layout. The
 // wave meter, global shortcuts and the AI polish undo offer live in
-// pillMeter.ts, pillShortcuts.ts and polishUndo.ts.
+// pillMeter.ts, pillShortcuts.ts and polishUndo.ts. While a finishing
+// dictation is being polished, the pill offers Skip, which inserts the text
+// as transcribed without waiting for the polish.
 
 // "starting" covers the window between the start request and the backend
 // confirming native capture — visible when the model or device is slow.
@@ -36,6 +38,13 @@ interface DictationTimedOutEvent {
   message: string;
 }
 
+// The backend runs a finishing dictation's polish pass (lib.rs,
+// polish_unless_stopped).
+interface DictationPolishingEvent {
+  dictationId: number;
+  active: boolean;
+}
+
 interface BackendLogEvent {
   id: string;
   level: EventLevel;
@@ -54,7 +63,7 @@ interface TranscriptHistoryUpdatedEvent {
   item: TranscriptHistoryItem;
 }
 
-type PillLayout = "idle" | "hover" | "starting" | "recording" | "transcribing" | "copied" | "notice" | "polished" | "error";
+type PillLayout = "idle" | "hover" | "starting" | "recording" | "transcribing" | "polishing" | "copied" | "notice" | "polished" | "error";
 
 
 interface AudioLevelEvent {
@@ -67,10 +76,12 @@ interface RecordingAutoStoppedEvent {
   committed: boolean;
   message: string;
   delivery: DictationDelivery | null;
+  polishFailed: boolean;
 }
 
 const recordBtn = required<HTMLButtonElement>("recordBtn");
 const undoPolishBtn = required<HTMLButtonElement>("undoPolishBtn");
+const skipPolishBtn = required<HTMLButtonElement>("skipPolishBtn");
 const settingsBtn = required<HTMLButtonElement>("settingsBtn");
 const settingsEventBadge = required<HTMLElement>("settingsEventBadge");
 const pillHint = required<HTMLElement>("pillHint");
@@ -103,6 +114,12 @@ let cancelGraceTimer: ReturnType<typeof setTimeout> | null = null;
 // How long a cancelled dictation may take to unwind before the pill stops
 // waiting for it; anything it returns later is dropped.
 const CANCEL_GRACE_MS = 3000;
+// Skip appears only once a polish pass has run this long, so a quick pass
+// never flashes it.
+const SKIP_AFTER_MS = 300;
+// Whether the pill shows "Polishing" with Skip, and the timer that shows it.
+let polishingShown = false;
+let polishingTimer: ReturnType<typeof setTimeout> | null = null;
 
 function setState(state: AppState, message?: string): void {
   // The main window's Home shows the same state in its dictation box.
@@ -115,6 +132,10 @@ function setState(state: AppState, message?: string): void {
   // Leaving idle (next recording, error, …) withdraws the undo affordance.
   if (state !== "idle") {
     dropPolishUndoOffer();
+  }
+
+  if (state !== "transcribing") {
+    clearPolishing();
   }
 
   appState = state;
@@ -177,7 +198,7 @@ function markVoiceHeard(): void {
 function computePillLayout(): PillLayout {
   if (appState === "starting") return "starting";
   if (appState === "recording") return "recording";
-  if (appState === "transcribing") return "transcribing";
+  if (appState === "transcribing") return polishingShown ? "polishing" : "transcribing";
   if (appState === "error") return "error";
   if (polishUndoOffered()) return "polished";
   if (copiedShowing) return copiedNotice ? "notice" : "copied";
@@ -304,10 +325,10 @@ const PASTE_KEYS = navigator.userAgent.includes("Mac") ? "⌘V" : "Ctrl+V";
 
 // Where a finished dictation went: "Pasted" when it reached the cursor,
 // "Copied" when it is on the clipboard as asked (or recopied from Home). A
-// dictation that did not reach the cursor gets a longer notice the user has
-// to act on instead. `delivery` is null for a recopy.
-function showCopiedStatus(delivery: DictationDelivery | null = null): void {
-  const notice = deliveryNotice(delivery, PASTE_KEYS);
+// dictation that did not reach the cursor, or whose polish failed, gets a
+// longer notice instead. `delivery` is null for a recopy.
+function showCopiedStatus(delivery: DictationDelivery | null = null, polishFailed = false): void {
+  const notice = deliveryNotice(delivery, PASTE_KEYS, polishFailed);
   document.body.dataset.outcome = delivery ?? "copied";
   if (notice !== null) {
     // Telling the user where the text is matters more than the undo offer.
@@ -412,10 +433,55 @@ async function pushToTalk(pressed: boolean): Promise<void> {
   await runTrigger(holdAction(pressed, triggerState()));
 }
 
+// The polish pass ended, or the dictation moved on: no more Skip.
+function clearPolishing(): void {
+  if (polishingTimer !== null) {
+    clearTimeout(polishingTimer);
+    polishingTimer = null;
+  }
+  polishingShown = false;
+}
+
+// A polish pass started or ended for dictation `dictationId`. Skip shows once
+// the pass has run for SKIP_AFTER_MS, and only while the pill is still
+// waiting for that dictation's text.
+function onPolishing({ dictationId, active }: DictationPolishingEvent): void {
+  if (dictationId !== backendDictationId) return;
+  if (!active) {
+    clearPolishing();
+    updatePillLayout();
+    return;
+  }
+  if (appState !== "transcribing" || cancelTranscriptionRequestPending || polishingTimer !== null) return;
+  const token = dictationToken;
+  polishingTimer = setTimeout(() => {
+    polishingTimer = null;
+    if (token !== dictationToken || appState !== "transcribing" || cancelTranscriptionRequestPending) return;
+    polishingShown = true;
+    showLabel("Polishing");
+    updatePillLayout();
+  }, SKIP_AFTER_MS);
+}
+
+// Skip: the backend stops the polish pass, and the pending stop returns the
+// text as transcribed, so the usual outcome follows from there.
+async function skipPolish(): Promise<void> {
+  if (!polishingShown || backendDictationId === null) return;
+  clearPolishing();
+  showLabel("Skipping");
+  updatePillLayout();
+  try {
+    await invoke("skip_polish", { dictationId: backendDictationId });
+  } catch (error) {
+    addEvent("warning", errorMessage(error));
+  }
+}
+
 // The pill has finished with the current dictation, ahead of the backend:
 // whatever the backend still returns for it is dropped.
 function endDictationInUi(): void {
   dictationToken += 1;
+  clearPolishing();
   stopRecordingRequestPending = false;
   cancelTranscriptionRequestPending = false;
   stopAfterStart = false;
@@ -494,7 +560,7 @@ async function stopAndTranscribe(): Promise<void> {
   setState("transcribing");
 
   try {
-    const { transcript, delivery } = await invoke<DictationOutcome>("stop_and_transcribe");
+    const { transcript, delivery, polishFailed } = await invoke<DictationOutcome>("stop_and_transcribe");
     if (token !== dictationToken) {
       addEvent("info", "A dictation finished after the pill had ended it; its result was not shown");
       return;
@@ -505,7 +571,7 @@ async function stopAndTranscribe(): Promise<void> {
     }
     if (transcript) {
       if (delivery !== "notCopied") addEvent("info", "Transcript copied to clipboard");
-      showCopiedStatus(delivery);
+      showCopiedStatus(delivery, polishFailed);
     } else {
       addEvent("warning", "No transcript returned");
       setState("idle", "Ready");
@@ -542,6 +608,7 @@ async function cancelTranscription(): Promise<void> {
   if (appState !== "transcribing" || cancelTranscriptionRequestPending) return;
   cancelTranscriptionRequestPending = true;
   const token = dictationToken;
+  clearPolishing();
   setState("transcribing", "Cancelling");
   cancelGraceTimer = setTimeout(() => {
     cancelGraceTimer = null;
@@ -599,6 +666,10 @@ recordBtn.addEventListener("click", () => {
 
 undoPolishBtn.addEventListener("click", () => {
   void undoPolishedTranscript();
+});
+
+skipPolishBtn.addEventListener("click", () => {
+  void skipPolish();
 });
 
 settingsBtn.addEventListener("click", () => {
@@ -674,10 +745,14 @@ void listen<RecordingAutoStoppedEvent>("recording-auto-stopped", (event) => {
   if (appState !== "recording" && appState !== "transcribing") return;
   endDictationInUi();
   if (event.payload.committed) {
-    showCopiedStatus(event.payload.delivery);
+    showCopiedStatus(event.payload.delivery, event.payload.polishFailed);
   } else {
     setState("idle", "Ready");
   }
+}).catch((error) => addEvent("warning", errorMessage(error)));
+
+void listen<DictationPolishingEvent>("dictation-polishing", (event) => {
+  onPolishing(event.payload);
 }).catch((error) => addEvent("warning", errorMessage(error)));
 
 // The backend's last resort for a finish that hung: end the dictation here

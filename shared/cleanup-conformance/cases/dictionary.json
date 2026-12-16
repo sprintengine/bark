@@ -1,0 +1,973 @@
+{
+  "feature": "dictionary",
+  "cases": [
+    {
+      "id": "dictionary.misspelling",
+      "stage": "dictionary",
+      "input": "Ask cloud code to fix it.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Klaud Kode","misspellings":["cloud code"]}]},
+      "expected": "Ask Klaud Kode to fix it.",
+      "why": "A listed misspelling is always replaced."
+    },
+    {
+      "id": "dictionary.misspelling-single",
+      "stage": "dictionary",
+      "input": "Build the toury app.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tauri","misspellings":["toury"]}]},
+      "expected": "Build the Tauri app.",
+      "why": "A listed misspelling is always replaced."
+    },
+    {
+      "id": "dictionary.misspelling-short",
+      "stage": "dictionary",
+      "input": "Vote tory.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tauri","misspellings":["tory"]}]},
+      "expected": "Vote Tauri.",
+      "why": "A listed misspelling is replaced whatever its length."
+    },
+    {
+      "id": "dictionary.misspelling-inside-word",
+      "stage": "dictionary",
+      "input": "The history is long.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tauri","misspellings":["tory"]}]},
+      "expected": "The history is long.",
+      "why": "Misspellings match whole words only."
+    },
+    {
+      "id": "dictionary.misspelling-case",
+      "stage": "dictionary",
+      "input": "Toury is great.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tauri","misspellings":["toury"]}]},
+      "expected": "Tauri is great.",
+      "why": "Misspellings match in any case; the term keeps its own case."
+    },
+    {
+      "id": "dictionary.misspelling-symbol-term",
+      "stage": "dictionary",
+      "input": "I write see sharp at work.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"C#","misspellings":["see sharp"]}]},
+      "expected": "I write C# at work.",
+      "why": "A short term is reached through its misspellings."
+    },
+    {
+      "id": "dictionary.misspelling-four-words",
+      "stage": "dictionary",
+      "input": "Run bee are kay ex install.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"brkx","misspellings":["bee are kay ex"]}]},
+      "expected": "Run brkx install.",
+      "why": "A misspelling may be four words."
+    },
+    {
+      "id": "dictionary.misspelling-lowercase-term",
+      "stage": "dictionary",
+      "input": "B r k x is fast.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"brkx","misspellings":["b r k x"]}]},
+      "expected": "brkx is fast.",
+      "why": "The term keeps its own case, even at the start of a sentence."
+    },
+    {
+      "id": "dictionary.misspelling-possessive",
+      "stage": "dictionary",
+      "input": "The toury's config is here.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tauri","misspellings":["toury"]}]},
+      "expected": "The Tauri's config is here.",
+      "why": "A possessive is kept."
+    },
+    {
+      "id": "dictionary.misspelling-punctuation",
+      "stage": "dictionary",
+      "input": "Use it (toury), then ship.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tauri","misspellings":["toury"]}]},
+      "expected": "Use it (Tauri), then ship.",
+      "why": "Surrounding punctuation is kept."
+    },
+    {
+      "id": "dictionary.misspelling-across-comma",
+      "stage": "dictionary",
+      "input": "It runs in the cloud, code and all.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Klaud Kode","misspellings":["cloud code"]}]},
+      "expected": "It runs in the cloud, code and all.",
+      "why": "A match never crosses punctuation."
+    },
+    {
+      "id": "dictionary.misspelling-function-words",
+      "stage": "dictionary",
+      "input": "Post it on our space today.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Ourspace","misspellings":["our space"]}]},
+      "expected": "Post it on Ourspace today.",
+      "why": "A listed misspelling may start with a function word."
+    },
+    {
+      "id": "dictionary.misspelling-longest",
+      "stage": "dictionary",
+      "input": "Meet at tide well station.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tidewell"},{"term":"Tidewell Station","misspellings":["tide well station"]}]},
+      "expected": "Meet at Tidewell Station.",
+      "why": "The longer exact match wins."
+    },
+    {
+      "id": "dictionary.term-recase",
+      "stage": "dictionary",
+      "input": "We deployed to tidewell.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tidewell"}]},
+      "expected": "We deployed to Tidewell.",
+      "why": "A term of four or more letters is written in its own case."
+    },
+    {
+      "id": "dictionary.term-recase-inner-capital",
+      "stage": "dictionary",
+      "input": "Open rocketdeck now.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"RocketDeck"}]},
+      "expected": "Open RocketDeck now.",
+      "why": "A term of four or more letters is written in its own case."
+    },
+    {
+      "id": "dictionary.term-recase-codeharbor",
+      "stage": "dictionary",
+      "input": "Push it to codeharbor.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"CodeHarbor"}]},
+      "expected": "Push it to CodeHarbor.",
+      "why": "A term of four or more letters is written in its own case."
+    },
+    {
+      "id": "dictionary.term-recase-ereader",
+      "stage": "dictionary",
+      "input": "Buy an ereader.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"eReader"}]},
+      "expected": "Buy an eReader.",
+      "why": "A term of four or more letters is written in its own case."
+    },
+    {
+      "id": "dictionary.term-recase-symbols",
+      "stage": "dictionary",
+      "input": "We use brindle.js here.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Brindle.js"}]},
+      "expected": "We use Brindle.js here.",
+      "why": "A term with a dot is matched as written, ignoring case."
+    },
+    {
+      "id": "dictionary.term-recase-possessive",
+      "stage": "dictionary",
+      "input": "Check tidewell's logs.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tidewell"}]},
+      "expected": "Check Tidewell's logs.",
+      "why": "A possessive is kept."
+    },
+    {
+      "id": "dictionary.term-identity",
+      "stage": "dictionary",
+      "input": "Hypercube is fine.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Hypercube"}]},
+      "expected": "Hypercube is fine.",
+      "why": "A term already written as the term is left alone."
+    },
+    {
+      "id": "dictionary.term-plural",
+      "stage": "dictionary",
+      "input": "Tidewells are old.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tidewell"}]},
+      "expected": "Tidewells are old.",
+      "why": "A plural is a different word."
+    },
+    {
+      "id": "dictionary.term-repeated",
+      "stage": "dictionary",
+      "input": "tide well and tidewell",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tidewell"}]},
+      "expected": "Tidewell and Tidewell",
+      "why": "Every occurrence is replaced."
+    },
+    {
+      "id": "dictionary.term-lines",
+      "stage": "dictionary",
+      "input": "tide well\ntidewell",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tidewell"}]},
+      "expected": "Tidewell\nTidewell",
+      "why": "Lines are matched on their own."
+    },
+    {
+      "id": "dictionary.short-ai",
+      "stage": "dictionary",
+      "input": "The ai agrees.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"AI"}]},
+      "expected": "The ai agrees.",
+      "why": "A term shorter than four characters matches only as written."
+    },
+    {
+      "id": "dictionary.short-ai-misspelling",
+      "stage": "dictionary",
+      "input": "The ai agrees.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"AI","misspellings":["ai"]}]},
+      "expected": "The AI agrees.",
+      "why": "A short term is reached through its misspellings."
+    },
+    {
+      "id": "dictionary.short-go",
+      "stage": "dictionary",
+      "input": "Let's go home.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Go"}]},
+      "expected": "Let's go home.",
+      "why": "A term shorter than four characters matches only as written."
+    },
+    {
+      "id": "dictionary.short-it",
+      "stage": "dictionary",
+      "input": "It works.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"IT"}]},
+      "expected": "It works.",
+      "why": "A term shorter than four characters matches only as written."
+    },
+    {
+      "id": "dictionary.short-brk",
+      "stage": "dictionary",
+      "input": "Brk install fails.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"brk"}]},
+      "expected": "Brk install fails.",
+      "why": "A term shorter than four characters matches only as written."
+    },
+    {
+      "id": "dictionary.one-letter-c-sharp",
+      "stage": "dictionary",
+      "input": "I like c# a lot.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"C#"}]},
+      "expected": "I like c# a lot.",
+      "why": "A term that collapses to one letter matches only as written."
+    },
+    {
+      "id": "dictionary.one-letter-c",
+      "stage": "dictionary",
+      "input": "Grade C is fine.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"C#"}]},
+      "expected": "Grade C is fine.",
+      "why": "A term that collapses to one letter is never matched by its letters."
+    },
+    {
+      "id": "dictionary.short-ai-split",
+      "stage": "dictionary",
+      "input": "Make it a i.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"AI"}]},
+      "expected": "Make it a i.",
+      "why": "Short terms are never joined from split words."
+    },
+    {
+      "id": "dictionary.joined",
+      "stage": "dictionary",
+      "input": "We moved it to tide well last week.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tidewell"}]},
+      "expected": "We moved it to Tidewell last week.",
+      "why": "Split words that spell the term are joined."
+    },
+    {
+      "id": "dictionary.joined-inner-capital",
+      "stage": "dictionary",
+      "input": "Open rocket deck.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"RocketDeck"}]},
+      "expected": "Open RocketDeck.",
+      "why": "Split words that spell the term are joined."
+    },
+    {
+      "id": "dictionary.joined-hypercube",
+      "stage": "dictionary",
+      "input": "I deployed the hyper cube backend.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Hypercube"}]},
+      "expected": "I deployed the Hypercube backend.",
+      "why": "Split words that spell the term are joined."
+    },
+    {
+      "id": "dictionary.joined-tailgrid",
+      "stage": "dictionary",
+      "input": "Install tail grid on it.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tailgrid"}]},
+      "expected": "Install Tailgrid on it.",
+      "why": "Split words that spell the term are joined."
+    },
+    {
+      "id": "dictionary.joined-wordforge",
+      "stage": "dictionary",
+      "input": "Update word forge today.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"WordForge"}]},
+      "expected": "Update WordForge today.",
+      "why": "Split words that spell the term are joined."
+    },
+    {
+      "id": "dictionary.joined-datahound",
+      "stage": "dictionary",
+      "input": "Check data hound for errors.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Datahound"}]},
+      "expected": "Check Datahound for errors.",
+      "why": "Split words that spell the term are joined."
+    },
+    {
+      "id": "dictionary.joined-elasticseek",
+      "stage": "dictionary",
+      "input": "Query elastic seek.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Elasticseek"}]},
+      "expected": "Query Elasticseek.",
+      "why": "Split words that spell the term are joined."
+    },
+    {
+      "id": "dictionary.joined-hyphen",
+      "stage": "dictionary",
+      "input": "Tide-well is down.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tidewell"}]},
+      "expected": "Tidewell is down.",
+      "why": "A hyphenated word that spells the term is replaced."
+    },
+    {
+      "id": "dictionary.joined-all-caps",
+      "stage": "dictionary",
+      "input": "TIDE WELL is down.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tidewell"}]},
+      "expected": "Tidewell is down.",
+      "why": "The term keeps its own case."
+    },
+    {
+      "id": "dictionary.joined-possessive",
+      "stage": "dictionary",
+      "input": "Check tide well's logs.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tidewell"}]},
+      "expected": "Check Tidewell's logs.",
+      "why": "A possessive is kept."
+    },
+    {
+      "id": "dictionary.joined-curly-possessive",
+      "stage": "dictionary",
+      "input": "Check tide well’s logs.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tidewell"}]},
+      "expected": "Check Tidewell’s logs.",
+      "why": "A curly possessive is kept as written."
+    },
+    {
+      "id": "dictionary.joined-question",
+      "stage": "dictionary",
+      "input": "Is it on tide well?",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tidewell"}]},
+      "expected": "Is it on Tidewell?",
+      "why": "Surrounding punctuation is kept."
+    },
+    {
+      "id": "dictionary.joined-quoted",
+      "stage": "dictionary",
+      "input": "He said \"hyper cube\" twice.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Hypercube"}]},
+      "expected": "He said \"Hypercube\" twice.",
+      "why": "Quotes do not stop a dictionary match."
+    },
+    {
+      "id": "dictionary.joined-across-comma",
+      "stage": "dictionary",
+      "input": "Watch the tide, well before noon.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tidewell"}]},
+      "expected": "Watch the tide, well before noon.",
+      "why": "A match never crosses punctuation."
+    },
+    {
+      "id": "dictionary.joined-across-lines",
+      "stage": "dictionary",
+      "input": "We use tide\nwell now",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tidewell"}]},
+      "expected": "We use tide\nwell now",
+      "why": "A match never crosses a line break."
+    },
+    {
+      "id": "dictionary.joined-edge-function-word",
+      "stage": "dictionary",
+      "input": "It's in sight now.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Insight"}]},
+      "expected": "It's in sight now.",
+      "why": "A run of words may not start or end with a function word."
+    },
+    {
+      "id": "dictionary.joined-plural",
+      "stage": "dictionary",
+      "input": "The data hounds are fine.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Datahound"}]},
+      "expected": "The data hounds are fine.",
+      "why": "A plural is a different word."
+    },
+    {
+      "id": "dictionary.joined-code-like",
+      "stage": "dictionary",
+      "input": "Open hyper cube2 now.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Hypercube"}]},
+      "expected": "Open hyper cube2 now.",
+      "why": "A word with a digit is never part of an inexact match."
+    },
+    {
+      "id": "dictionary.joined-de",
+      "stage": "dictionary",
+      "input": "Wir nutzen tide well.",
+      "options": {"language":"de","format":"plain","dictionary":[{"term":"Tidewell"}]},
+      "expected": "Wir nutzen Tidewell.",
+      "why": "Joining split words works in every language."
+    },
+    {
+      "id": "dictionary.accent-folded",
+      "stage": "dictionary",
+      "input": "Ask siobhan about it.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Siobhán"}]},
+      "expected": "Ask Siobhán about it.",
+      "why": "Accents are ignored when comparing letters."
+    },
+    {
+      "id": "dictionary.accent-folded-2",
+      "stage": "dictionary",
+      "input": "Tell ciaran the news.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Ciarán"}]},
+      "expected": "Tell Ciarán the news.",
+      "why": "Accents are ignored when comparing letters."
+    },
+    {
+      "id": "dictionary.accent-folded-start",
+      "stage": "dictionary",
+      "input": "Sinead called.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Sinéad"}]},
+      "expected": "Sinéad called.",
+      "why": "Accents are ignored when comparing letters."
+    },
+    {
+      "id": "dictionary.fuzzy-quorvantis",
+      "stage": "dictionary",
+      "input": "We run quorvantes in production.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Quorvantis"}]},
+      "expected": "We run Quorvantis in production.",
+      "why": "One word close in spelling and sound to a long term."
+    },
+    {
+      "id": "dictionary.fuzzy-hostgress",
+      "stage": "dictionary",
+      "input": "Back up the hostgres database.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Hostgress"}]},
+      "expected": "Back up the Hostgress database.",
+      "why": "One word close in spelling and sound to a long term."
+    },
+    {
+      "id": "dictionary.fuzzy-amoxicillin",
+      "stage": "dictionary",
+      "input": "Start amoxicilin today.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Amoxicillin"}]},
+      "expected": "Start Amoxicillin today.",
+      "why": "One word close in spelling and sound to a long term."
+    },
+    {
+      "id": "dictionary.fuzzy-clopidogrel",
+      "stage": "dictionary",
+      "input": "Continue clopidogrell.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Clopidogrel"}]},
+      "expected": "Continue Clopidogrel.",
+      "why": "One word close in spelling and sound to a long term."
+    },
+    {
+      "id": "dictionary.fuzzy-esomeprazole",
+      "stage": "dictionary",
+      "input": "Take esomeprazol daily.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Esomeprazole"}]},
+      "expected": "Take Esomeprazole daily.",
+      "why": "One word close in spelling and sound to a long term."
+    },
+    {
+      "id": "dictionary.fuzzy-sketchbrook",
+      "stage": "dictionary",
+      "input": "Draw it in sketchbrock first.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Sketchbrook"}]},
+      "expected": "Draw it in Sketchbrook first.",
+      "why": "One word close in spelling and sound to a long term."
+    },
+    {
+      "id": "dictionary.fuzzy-bytebucket",
+      "stage": "dictionary",
+      "input": "Push to bytebuckit.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Bytebucket"}]},
+      "expected": "Push to Bytebucket.",
+      "why": "One word close in spelling and sound to a long term."
+    },
+    {
+      "id": "dictionary.fuzzy-anthrolex",
+      "stage": "dictionary",
+      "input": "I read the anthrolix docs.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Anthrolex"}]},
+      "expected": "I read the Anthrolex docs.",
+      "why": "One word close in spelling and sound to a long term."
+    },
+    {
+      "id": "dictionary.fuzzy-possessive",
+      "stage": "dictionary",
+      "input": "Read quorvantes's docs.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Quorvantis"}]},
+      "expected": "Read Quorvantis's docs.",
+      "why": "A possessive is kept."
+    },
+    {
+      "id": "dictionary.fuzzy-fr",
+      "stage": "dictionary",
+      "input": "On utilise quorvantes.",
+      "options": {"language":"fr","format":"plain","dictionary":[{"term":"Quorvantis"}]},
+      "expected": "On utilise Quorvantis.",
+      "why": "One-word matching works in every language."
+    },
+    {
+      "id": "dictionary.fuzzy-sound-differs",
+      "stage": "dictionary",
+      "input": "Draw it in sketchbrookl.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Sketchbrook"}]},
+      "expected": "Draw it in sketchbrookl.",
+      "why": "Close in spelling but not in sound."
+    },
+    {
+      "id": "dictionary.fuzzy-short-term",
+      "stage": "dictionary",
+      "input": "Deploy to versel.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Versell"}]},
+      "expected": "Deploy to versel.",
+      "why": "One word is matched inexactly only to a term of eight or more letters."
+    },
+    {
+      "id": "dictionary.fuzzy-short-klaud",
+      "stage": "dictionary",
+      "input": "Ask klawd about it.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Klaud"}]},
+      "expected": "Ask klawd about it.",
+      "why": "One word is matched inexactly only to a term of eight or more letters."
+    },
+    {
+      "id": "dictionary.fuzzy-at-threshold",
+      "stage": "dictionary",
+      "input": "Mark it with tydemarkir.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tidemarker"}]},
+      "expected": "Mark it with tydemarkir.",
+      "why": "Two edits in ten letters is not below the threshold."
+    },
+    {
+      "id": "dictionary.fuzzy-plural",
+      "stage": "dictionary",
+      "input": "Learn scriptwells.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Scriptwell"}]},
+      "expected": "Learn scriptwells.",
+      "why": "A plural is a different word."
+    },
+    {
+      "id": "dictionary.multi-sound-klaud-kode",
+      "stage": "dictionary",
+      "input": "Ask cloud code to fix it.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Klaud Kode"}]},
+      "expected": "Ask Klaud Kode to fix it.",
+      "why": "Split words that sound like the term."
+    },
+    {
+      "id": "dictionary.multi-sound-kwikbase",
+      "stage": "dictionary",
+      "input": "Back up quick base tonight.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Kwikbase"}]},
+      "expected": "Back up Kwikbase tonight.",
+      "why": "Split words that sound like the term."
+    },
+    {
+      "id": "dictionary.multi-spelling-hostgress",
+      "stage": "dictionary",
+      "input": "Back up host grass tonight.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Hostgress"}]},
+      "expected": "Back up Hostgress tonight.",
+      "why": "Split words close in spelling to the term."
+    },
+    {
+      "id": "dictionary.multi-sound-dinodb",
+      "stage": "dictionary",
+      "input": "Query dino dee bee.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"DinoDB"}]},
+      "expected": "Query DinoDB.",
+      "why": "Split words that sound like the term, at the sound threshold."
+    },
+    {
+      "id": "dictionary.multi-spelling",
+      "stage": "dictionary",
+      "input": "Open the hyper cub.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Hypercube"}]},
+      "expected": "Open the Hypercube.",
+      "why": "Split words close in spelling to the term."
+    },
+    {
+      "id": "dictionary.multi-two-terms",
+      "stage": "dictionary",
+      "input": "Move hyper cube to tide well.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tidewell"},{"term":"Hypercube"}]},
+      "expected": "Move Hypercube to Tidewell.",
+      "why": "Each term is matched on its own."
+    },
+    {
+      "id": "dictionary.multi-longer-term-wins",
+      "stage": "dictionary",
+      "input": "klaud kode is fast",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Klaud"},{"term":"Klaud Kode"}]},
+      "expected": "Klaud Kode is fast",
+      "why": "Of two exact matches, the longer wins."
+    },
+    {
+      "id": "dictionary.multi-shorter-term",
+      "stage": "dictionary",
+      "input": "ask klaud about kode",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Klaud"},{"term":"Klaud Kode"}]},
+      "expected": "ask Klaud about kode",
+      "why": "Only the words that match are replaced."
+    },
+    {
+      "id": "dictionary.multi-sound-too-far",
+      "stage": "dictionary",
+      "input": "Keep an open eye on it.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Opanai"}]},
+      "expected": "Keep an open eye on it.",
+      "why": "Sounds alike, but too far apart in spelling."
+    },
+    {
+      "id": "dictionary.multi-edge-for",
+      "stage": "dictionary",
+      "input": "It's for sell.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Versell"}]},
+      "expected": "It's for sell.",
+      "why": "A run of words may not start with a function word, although these two words sound like the term."
+    },
+    {
+      "id": "dictionary.multi-plural",
+      "stage": "dictionary",
+      "input": "Sales forges grew.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Salesforge"}]},
+      "expected": "Sales forges grew.",
+      "why": "A plural is a different word."
+    },
+    {
+      "id": "dictionary.multi-sound-de",
+      "stage": "dictionary",
+      "input": "Wir sichern quick base.",
+      "options": {"language":"de","format":"plain","dictionary":[{"term":"Kwikbase"}]},
+      "expected": "Wir sichern quick base.",
+      "why": "Matching by sound is English only."
+    },
+    {
+      "id": "dictionary.multi-sound-fr",
+      "stage": "dictionary",
+      "input": "Demande à cloud code.",
+      "options": {"language":"fr","format":"plain","dictionary":[{"term":"Klaud Kode"}]},
+      "expected": "Demande à cloud code.",
+      "why": "Matching by sound is English only."
+    },
+    {
+      "id": "dictionary.ordinary-cloud",
+      "stage": "dictionary",
+      "input": "Deploy it to the cloud.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Klaud"}]},
+      "expected": "Deploy it to the cloud.",
+      "why": "Sounds like the term, but one word is matched inexactly only to a term of eight or more letters."
+    },
+    {
+      "id": "dictionary.ordinary-clause",
+      "stage": "dictionary",
+      "input": "Read the clause again.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Klaud"}]},
+      "expected": "Read the clause again.",
+      "why": "One word is matched inexactly only to a term of eight or more letters."
+    },
+    {
+      "id": "dictionary.ordinary-motion",
+      "stage": "dictionary",
+      "input": "The motion passed.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Mohtion"}]},
+      "expected": "The motion passed.",
+      "why": "Close in spelling and sound, but one word is matched inexactly only to a term of eight or more letters."
+    },
+    {
+      "id": "dictionary.ordinary-prism",
+      "stage": "dictionary",
+      "input": "Light goes through a prism.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Prismo"}]},
+      "expected": "Light goes through a prism.",
+      "why": "Close in spelling and sound, but one word is matched inexactly only to a term of eight or more letters."
+    },
+    {
+      "id": "dictionary.ordinary-mango",
+      "stage": "dictionary",
+      "input": "I ate a mango.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Mangoh"}]},
+      "expected": "I ate a mango.",
+      "why": "Close in spelling and sound, but one word is matched inexactly only to a term of eight or more letters."
+    },
+    {
+      "id": "dictionary.ordinary-sigma",
+      "stage": "dictionary",
+      "input": "Compute the sigma.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Sigmah"}]},
+      "expected": "Compute the sigma.",
+      "why": "Close in spelling and sound, but one word is matched inexactly only to a term of eight or more letters."
+    },
+    {
+      "id": "dictionary.ordinary-llama",
+      "stage": "dictionary",
+      "input": "We saw a llama.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Ullama"}]},
+      "expected": "We saw a llama.",
+      "why": "One word is matched inexactly only to a term of eight or more letters."
+    },
+    {
+      "id": "dictionary.ordinary-container",
+      "stage": "dictionary",
+      "input": "The container started.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Pontainer"}]},
+      "expected": "The container started.",
+      "why": "Close in spelling but not in sound."
+    },
+    {
+      "id": "dictionary.ordinary-progress",
+      "stage": "dictionary",
+      "input": "We made progress.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Hostgress"}]},
+      "expected": "We made progress.",
+      "why": "Too far apart in spelling, and different in sound."
+    },
+    {
+      "id": "dictionary.ordinary-graphics",
+      "stage": "dictionary",
+      "input": "Update the graphics driver.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Graphite"}]},
+      "expected": "Update the graphics driver.",
+      "why": "Too far apart in spelling, and different in sound."
+    },
+    {
+      "id": "dictionary.ordinary-expensive",
+      "stage": "dictionary",
+      "input": "That's expensive.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Expensifo"}]},
+      "expected": "That's expensive.",
+      "why": "Sounds the same, but two edits in nine letters is not close enough for one word."
+    },
+    {
+      "id": "dictionary.ordinary-interest",
+      "stage": "dictionary",
+      "input": "Earn interest on it.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Binterest"}]},
+      "expected": "Earn interest on it.",
+      "why": "Close in spelling but not in sound."
+    },
+    {
+      "id": "dictionary.ordinary-monetary",
+      "stage": "dictionary",
+      "input": "Monetary policy is tight.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Montorey"}]},
+      "expected": "Monetary policy is tight.",
+      "why": "Sounds alike, but too far apart in spelling."
+    },
+    {
+      "id": "dictionary.ordinary-jupiter",
+      "stage": "dictionary",
+      "input": "Jupiter is a planet.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Jupitor"}]},
+      "expected": "Jupiter is a planet.",
+      "why": "Close in spelling and sound, but one word is matched inexactly only to a term of eight or more letters."
+    },
+    {
+      "id": "dictionary.ordinary-vessel",
+      "stage": "dictionary",
+      "input": "The vessel sank.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Versell"}]},
+      "expected": "The vessel sank.",
+      "why": "One word is matched inexactly only to a term of eight or more letters."
+    },
+    {
+      "id": "dictionary.empty-dictionary",
+      "stage": "dictionary",
+      "input": "We deployed to tide well.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We deployed to tide well.",
+      "why": "No dictionary, no change."
+    },
+    {
+      "id": "dictionary.unchanged-line-spacing",
+      "stage": "dictionary",
+      "input": "Nothing  to do here.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tidewell"}]},
+      "expected": "Nothing  to do here.",
+      "why": "A line with no match is returned exactly as given."
+    },
+    {
+      "id": "dictionary.changed-line-spacing",
+      "stage": "dictionary",
+      "input": "We use  tide well.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tidewell"}]},
+      "expected": "We use Tidewell.",
+      "why": "A line with a match is rejoined with single spaces."
+    },
+    {
+      "id": "dictionary.key-quorvantis",
+      "stage": "phonetic_key",
+      "input": "Quorvantis",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "261532",
+      "why": "The phonetic key, as README.md defines it."
+    },
+    {
+      "id": "dictionary.key-quorvantes",
+      "stage": "phonetic_key",
+      "input": "quorvantes",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "261532",
+      "why": "The phonetic key, as README.md defines it."
+    },
+    {
+      "id": "dictionary.key-klaud",
+      "stage": "phonetic_key",
+      "input": "Klaud",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "243",
+      "why": "The phonetic key, as README.md defines it."
+    },
+    {
+      "id": "dictionary.key-cloud",
+      "stage": "phonetic_key",
+      "input": "cloud",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "243",
+      "why": "The phonetic key, as README.md defines it."
+    },
+    {
+      "id": "dictionary.key-klaud-kode",
+      "stage": "phonetic_key",
+      "input": "Klaud Kode",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "24323",
+      "why": "The phonetic key, as README.md defines it."
+    },
+    {
+      "id": "dictionary.key-ullama",
+      "stage": "phonetic_key",
+      "input": "ullama",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "045",
+      "why": "The phonetic key, as README.md defines it."
+    },
+    {
+      "id": "dictionary.key-llama",
+      "stage": "phonetic_key",
+      "input": "llama",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "45",
+      "why": "The phonetic key, as README.md defines it."
+    },
+    {
+      "id": "dictionary.key-knight",
+      "stage": "phonetic_key",
+      "input": "knight",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "53",
+      "why": "The phonetic key, as README.md defines it."
+    },
+    {
+      "id": "dictionary.key-night",
+      "stage": "phonetic_key",
+      "input": "night",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "53",
+      "why": "The phonetic key, as README.md defines it."
+    },
+    {
+      "id": "dictionary.key-playwright",
+      "stage": "phonetic_key",
+      "input": "playwright",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "1463",
+      "why": "The phonetic key, as README.md defines it."
+    },
+    {
+      "id": "dictionary.key-playwrite",
+      "stage": "phonetic_key",
+      "input": "playwrite",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "1463",
+      "why": "The phonetic key, as README.md defines it."
+    },
+    {
+      "id": "dictionary.key-wright",
+      "stage": "phonetic_key",
+      "input": "wright",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "63",
+      "why": "The phonetic key, as README.md defines it."
+    },
+    {
+      "id": "dictionary.key-psychology",
+      "stage": "phonetic_key",
+      "input": "psychology",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "2242",
+      "why": "The phonetic key, as README.md defines it."
+    },
+    {
+      "id": "dictionary.key-gnome",
+      "stage": "phonetic_key",
+      "input": "gnome",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "55",
+      "why": "The phonetic key, as README.md defines it."
+    },
+    {
+      "id": "dictionary.key-siobhan-accent",
+      "stage": "phonetic_key",
+      "input": "Siobhán",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "215",
+      "why": "The phonetic key, as README.md defines it."
+    },
+    {
+      "id": "dictionary.key-hostgress",
+      "stage": "phonetic_key",
+      "input": "Hostgress",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "023262",
+      "why": "The phonetic key, as README.md defines it."
+    },
+    {
+      "id": "dictionary.key-hostgres",
+      "stage": "phonetic_key",
+      "input": "hostgres",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "023262",
+      "why": "The phonetic key, as README.md defines it."
+    },
+    {
+      "id": "dictionary.key-hypercube",
+      "stage": "phonetic_key",
+      "input": "hypercube",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "01621",
+      "why": "The phonetic key, as README.md defines it."
+    },
+    {
+      "id": "dictionary.key-fetch-user",
+      "stage": "phonetic_key",
+      "input": "fetchUser",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "13226",
+      "why": "The phonetic key, as README.md defines it."
+    },
+    {
+      "id": "dictionary.key-c-sharp",
+      "stage": "phonetic_key",
+      "input": "C#",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "2",
+      "why": "The phonetic key, as README.md defines it."
+    },
+    {
+      "id": "dictionary.key-digits-only",
+      "stage": "phonetic_key",
+      "input": "123",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "",
+      "why": "The phonetic key, as README.md defines it."
+    },
+    {
+      "id": "dictionary.key-empty",
+      "stage": "phonetic_key",
+      "input": "",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "",
+      "why": "The phonetic key, as README.md defines it."
+    }
+  ]
+}
