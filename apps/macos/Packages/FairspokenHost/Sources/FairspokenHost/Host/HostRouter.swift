@@ -174,7 +174,8 @@ public final class HostRouter: Sendable {
         await request.respondJSON(200, .object([
             ("service", .string("fairspoken-host")), ("protocol", .int(Self.protocolVersion)), ("name", .string(runtime.displayName)),
             ("serverVersion", .string(runtime.serverVersion)), ("auth", .string(runtime.credentials.authMode)),
-            ("features", .array([.string("polish")])),
+            ("features", .array(runtime.cleanupTaggerModel == nil
+                ? [.string("polish")] : [.string("polish"), .string("cleanupTagger")])),
         ]))
     }
 
@@ -308,7 +309,8 @@ public final class HostRouter: Sendable {
     func answer(_ outcome: TranscriptionOutcome, options: TranscriptionOptions, uploadEnded: ContinuousClock.Instant,
                 streamed: Bool, live: LiveStream? = nil) -> HostJSON {
         let cleanupStarted = ContinuousClock.now
-        let result = HostTextPipeline.run(raw: outcome.rawText, options: options, model: outcome.model)
+        let result = HostTextPipeline.run(raw: outcome.rawText, options: options, model: outcome.model,
+                                          tagger: runtime.cleanupTagger)
         live?.cleaned(result.text)
         let done = ContinuousClock.now
         // For a stream the speech model was busy while the client spoke; what counts is the wait

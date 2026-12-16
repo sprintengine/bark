@@ -45,6 +45,10 @@ public struct HostConfiguration: Codable, Sendable, Equatable {
     /// (`ModelLink`). A model without one uses the standard download. `FAIRSPOKEN_MODEL_LINKS`
     /// sets links for a run, over these.
     public var modelLinks: [String: String] = [:]
+    /// The cleanup tagger's model folder, or `off` (`cleanupTagger` in the file, as in the Rust
+    /// host). Empty means the `cleanup-tagger` folder next to the config file.
+    /// `FAIRSPOKEN_HOST_CLEANUP_TAGGER` overrides it for a run. Restart-only.
+    public var cleanupTagger = ""
     /// The pairing password came from `FAIRSPOKEN_HOST_PAIRING_PASSWORD` for this run. It is not
     /// saved, and `POST /v1/config` may not change the password while it is set.
     public var pairingPasswordFromEnvironment = false
@@ -53,7 +57,7 @@ public struct HostConfiguration: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case maxActiveStreams, maxRecordingSeconds, useGpu, workerModels, workerCount, queueCapacity
-        case bindAddress, port, token, pairingPassword, preventSleep, voiceActivityDetection, modelLinks
+        case bindAddress, port, token, pairingPassword, preventSleep, voiceActivityDetection, modelLinks, cleanupTagger
         case displayName = "name"
     }
 
@@ -74,6 +78,7 @@ public struct HostConfiguration: Codable, Sendable, Equatable {
         preventSleep = try c.decodeIfPresent(Bool.self, forKey: .preventSleep) ?? d.preventSleep
         voiceActivityDetection = try c.decodeIfPresent(Bool.self, forKey: .voiceActivityDetection) ?? d.voiceActivityDetection
         modelLinks = try c.decodeIfPresent([String: String].self, forKey: .modelLinks) ?? d.modelLinks
+        cleanupTagger = try c.decodeIfPresent(String.self, forKey: .cleanupTagger) ?? d.cleanupTagger
     }
 
     /// The optional fields are left out while unset, so a file without pairing reads the same
@@ -94,6 +99,7 @@ public struct HostConfiguration: Codable, Sendable, Equatable {
         try c.encode(preventSleep, forKey: .preventSleep)
         try c.encode(voiceActivityDetection, forKey: .voiceActivityDetection)
         if !modelLinks.isEmpty { try c.encode(modelLinks, forKey: .modelLinks) }
+        if !cleanupTagger.isEmpty { try c.encode(cleanupTagger, forKey: .cleanupTagger) }
     }
 
     /// Clamps every number into range and fits the model list to the worker count, the way

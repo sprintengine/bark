@@ -19,7 +19,14 @@ required-features = ["cli"]
 [features]
 # Only the bindgen binary needs the generator. The library stays lean.
 cli = ["uniffi/cli"]
+# The cleanup tagger's model runtime, with ONNX Runtime linked statically
+# into the library. Without it, `CleanupTagger.load` always fails and the
+# rules make the deletions.
+tagger = ["bark-core/tagger", "dep:ort"]
 
 [dependencies]
 bark-core = { path = "../bark-core" }
 uniffi = "0.33"
+# Only to link ONNX Runtime: the prebuilt static library that the ort crate
+# downloads, the same version that the desktop app links.
+ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "api-24", "download-binaries", "tls-native"], optional = true }

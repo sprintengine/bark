@@ -14,7 +14,8 @@ let package = Package(
     ],
     targets: [
         .binaryTarget(name: "BarkCoreFFI", path: "BarkCoreFFI.xcframework"),
-        .target(name: "BarkCore", dependencies: ["BarkCoreFFI"]),
+        // The library links ONNX Runtime for the cleanup tagger, which is C++.
+        .target(name: "BarkCore", dependencies: ["BarkCoreFFI"], linkerSettings: [.linkedLibrary("c++")]),
         .testTarget(name: "BarkCoreTests", dependencies: ["BarkCore"]),
     ]
 )

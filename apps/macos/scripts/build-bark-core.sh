@@ -17,7 +17,9 @@ cd "$repo"
 target=aarch64-apple-darwin
 if command -v rustup >/dev/null; then rustup target add "$target" >/dev/null; fi
 
-cargo build --manifest-path "$repo/Cargo.toml" -p bark-core-ffi --release --target "$target" --quiet
+# The cleanup tagger's model runtime (ONNX Runtime) is linked in. The hosts load a model
+# only when the owner has put one on the Mac (PROTOCOL.md, "The cleanup tagger").
+cargo build --manifest-path "$repo/Cargo.toml" -p bark-core-ffi --features tagger --release --target "$target" --quiet
 library="$repo/target/$target/release/libbark_core_ffi.a"
 
 generated="$(mktemp -d)"

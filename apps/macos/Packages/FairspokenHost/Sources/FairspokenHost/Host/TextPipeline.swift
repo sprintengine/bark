@@ -29,13 +29,18 @@ public enum HostTextPipeline {
     }
 
     /// Steps 2 and 4 on `raw`. When the speech model heard nothing, every text is empty and
-    /// `steps` is `["transcribe"]`.
-    public static func run(raw: String, options: TranscriptionOptions, model: String) -> Result {
+    /// `steps` is `["transcribe"]`. With a cleanup `tagger`, it makes the deletions of English
+    /// text instead of the rules.
+    public static func run(raw: String, options: TranscriptionOptions, model: String, tagger: CleanupTagger? = nil) -> Result {
         let rawText = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rawText.isEmpty else {
             return Result(text: "", rawText: "", cleanedText: "", html: nil, edits: [], steps: ["transcribe"])
         }
-        let output = processDictation(raw: rawText, input: input(options, model: model))
+        let output = if let tagger {
+            processDictationWithTagger(raw: rawText, input: input(options, model: model), tagger: tagger)
+        } else {
+            processDictation(raw: rawText, input: input(options, model: model))
+        }
         var steps = ["transcribe", "cleanup"]
         var text = output.plainText
         if options.fitsEdges {

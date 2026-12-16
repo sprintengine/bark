@@ -381,6 +381,7 @@ name = "bark-core-ffi"
 version = "0.1.0"
 dependencies = [
  "bark-core",
+ "ort",
  "uniffi",
 ]
 

@@ -25,6 +25,7 @@ public final class TranscriptionHost: Sendable {
             await router.handle(request)
         }
         runtime.startWorkers()
+        runtime.loadCleanupTagger()
         return TranscriptionHost(runtime: runtime, router: router, listener: listener, loopback: loopback)
     }
 

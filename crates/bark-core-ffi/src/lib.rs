@@ -8,6 +8,7 @@
 //! bark-core.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use bark_core::{
     app_categories, corrections, layout, note_edit, pipeline, style, transcript_cleanup,
@@ -695,6 +696,107 @@ pub struct PipelineOutput {
 /// style's layout.
 #[uniffi::export]
 pub fn process_dictation(raw: String, input: PipelineInput) -> PipelineOutput {
+    process(raw, input, None)
+}
+
+/// `process_dictation` with a cleanup tagger, which makes the deletions of
+/// English text instead of the rules.
+#[uniffi::export]
+pub fn process_dictation_with_tagger(
+    raw: String,
+    input: PipelineInput,
+    tagger: Arc<CleanupTagger>,
+) -> PipelineOutput {
+    process(raw, input, tagger.word_tagger())
+}
+
+/// Why a cleanup tagger could not be loaded.
+#[derive(Debug, uniffi::Error)]
+pub enum CleanupTaggerError {
+    /// The model directory is missing or broken, or this build has no model
+    /// runtime. The message says which, without quoting the model.
+    Unavailable { message: String },
+}
+
+impl std::fmt::Display for CleanupTaggerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CleanupTaggerError::Unavailable { message } => f.write_str(message),
+        }
+    }
+}
+
+/// A cleanup tagger model loaded from a directory that
+/// `training/cleanup-tagger/export.py` wrote (`bark_core::tagger`). A build
+/// without the `tagger` feature has no model runtime, and `load` always
+/// fails, so that the Swift code is the same either way.
+#[derive(Debug, uniffi::Object)]
+pub struct CleanupTagger {
+    #[cfg(feature = "tagger")]
+    model: Arc<bark_core::tagger::OnnxTagger>,
+}
+
+#[uniffi::export]
+impl CleanupTagger {
+    /// Loads and checks the model in `directory`, running it on `threads`
+    /// threads (0 leaves the choice to ONNX Runtime).
+    #[uniffi::constructor]
+    pub fn load(directory: String, threads: u32) -> Result<Arc<Self>, CleanupTaggerError> {
+        #[cfg(feature = "tagger")]
+        {
+            let options = bark_core::tagger::TaggerOptions {
+                threads: threads as usize,
+            };
+            bark_core::tagger::OnnxTagger::load(std::path::Path::new(&directory), options)
+                .map(|model| {
+                    Arc::new(Self {
+                        model: Arc::new(model),
+                    })
+                })
+                .map_err(|err| CleanupTaggerError::Unavailable {
+                    message: err.to_string(),
+                })
+        }
+        #[cfg(not(feature = "tagger"))]
+        {
+            let _ = (directory, threads);
+            Err(CleanupTaggerError::Unavailable {
+                message: "this build has no cleanup tagger runtime".to_string(),
+            })
+        }
+    }
+
+    /// The model's short id: the first twelve hex digits of its SHA-256.
+    pub fn model_id(&self) -> String {
+        #[cfg(feature = "tagger")]
+        {
+            self.model.model_id()
+        }
+        #[cfg(not(feature = "tagger"))]
+        {
+            String::new()
+        }
+    }
+}
+
+impl CleanupTagger {
+    fn word_tagger(&self) -> Option<Arc<dyn bark_core::tagger::WordTagger>> {
+        #[cfg(feature = "tagger")]
+        {
+            Some(self.model.clone() as Arc<dyn bark_core::tagger::WordTagger>)
+        }
+        #[cfg(not(feature = "tagger"))]
+        {
+            None
+        }
+    }
+}
+
+fn process(
+    raw: String,
+    input: PipelineInput,
+    tagger: Option<Arc<dyn bark_core::tagger::WordTagger>>,
+) -> PipelineOutput {
     let style = style::Style::from(input.style);
     let switches = transcript_cleanup::CleanupSettings::from(input.cleanup);
     let dictation = pipeline::Dictation {
@@ -729,7 +831,7 @@ pub fn process_dictation(raw: String, input: PipelineInput) -> PipelineOutput {
         allows_rich_text: input.allows_rich_text,
         layout: true,
         spoken_cues: switches.spoken_commands,
-        tagger: None,
+        tagger,
     };
     let out = pipeline::process(&raw, &dictation);
     PipelineOutput {
