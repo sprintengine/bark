@@ -718,6 +718,12 @@ Digits are written like this:
   just before the hour. "two thirty pm" becomes "2:30 pm", "at two thirty"
   becomes "at 2:30", and "seven oh five a.m." becomes "7:05 a.m.". An hour
   followed directly by an am or pm word is written in digits ("3 pm").
+- "about" and "around" also mean "roughly", so after one of them an hour and
+  minutes without am or pm are a time only when they end the clause, or when
+  "o'clock", a word in `relative_days` or a word in `weekdays` follows them:
+  "around two thirty." becomes "around 2:30.". Otherwise the hour and the
+  minutes stay as spoken, because "about twelve thirty people" could be a
+  count.
 - "o'clock" times stay as words ("five o'clock"), and so do "noon",
   "midnight" and spoken fractions of the hour ("half two").
 - A **year** follows a word in `year_cues` or a capitalised month. It is two

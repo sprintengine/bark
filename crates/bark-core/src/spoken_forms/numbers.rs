@@ -178,6 +178,8 @@ enum Context {
 enum Kind {
     /// Words that are always written one way: a time, a year or the idiom.
     Fixed(Vec<String>),
+    /// Words that could be read two ways, which stay as spoken.
+    Keep,
     Number {
         phrase: Phrase,
         context: Context,
@@ -260,6 +262,11 @@ impl Work {
     /// "oh" and a digit, then an optional am or pm word, which is kept as it
     /// was written. Without am or pm the time needs a cue such as "at" before
     /// it. An hour followed directly by am or pm is written in digits.
+    ///
+    /// "about" and "around" also mean "roughly", so after them a time needs
+    /// more evidence: it ends the clause, or "o'clock" or a day such as
+    /// "tomorrow" follows. Otherwise the words stay as spoken, because "about
+    /// twelve thirty people" could be a count.
     fn clock_time(&self, i: usize) -> Option<Item> {
         let hour = cardinal(self.lower(i)).filter(|h| (1..=12).contains(h))?;
         if !self.number_word_usable(i, true) || self.has_trail(i) || self.number_before(i) {
@@ -272,6 +279,24 @@ impl Work {
             && is_am_pm(self.lower(last + 1))
             && !self.tokens[last + 1].quoted;
         let cue = i > 0 && has(lexicon::TIME_CUES, self.lower(i - 1)) && !self.has_trail(i - 1);
+        if cue && minutes.is_some() && !am_pm && matches!(self.lower(i - 1), "about" | "around") {
+            let follower = if last + 1 < self.len() && !self.has_trail(last) {
+                self.lower(last + 1)
+            } else {
+                ""
+            };
+            let confirmed = self.boundary_after(last)
+                || follower == "o'clock"
+                || has(lexicon::RELATIVE_DAYS, follower)
+                || has(lexicon::WEEKDAYS, follower);
+            if !confirmed {
+                return Some(Item {
+                    start: i,
+                    end: last,
+                    kind: Kind::Keep,
+                });
+            }
+        }
         let written = match minutes {
             Some((minutes, _)) if am_pm || cue => format!("{hour}:{minutes:02}"),
             None if am_pm => hour.to_string(),
@@ -780,6 +805,7 @@ impl Work {
             .enumerate()
             .map(|(n, item)| match &item.kind {
                 Kind::Fixed(cores) => Some(cores.clone()),
+                Kind::Keep => None,
                 Kind::Number { phrase, context } => {
                     if range_words[n] {
                         return None;
@@ -941,6 +967,7 @@ mod tests {
     fn writes_times_years_and_ordinals() {
         assert_eq!(forms("meet at two thirty pm"), "meet at 2:30 pm");
         assert_eq!(forms("meet at seven oh five a.m."), "meet at 7:05 a.m.");
+        assert_eq!(forms("meet around two thirty."), "meet around 2:30.");
         assert_eq!(forms("meet at half ten"), "meet at half ten");
         assert_eq!(forms("come at ten o'clock"), "come at ten o'clock");
         assert_eq!(forms("born in nineteen eighty five"), "born in 1985");
@@ -960,6 +987,10 @@ mod tests {
             "we read about Apollo Eleven"
         );
         assert_eq!(forms("she is twenty-something"), "she is twenty-something");
+        assert_eq!(
+            forms("about twelve thirty people"),
+            "about twelve thirty people"
+        );
         assert_eq!(forms("the nineteen eighties"), "the nineteen eighties");
         assert_eq!(
             forms("that's the point five people made"),

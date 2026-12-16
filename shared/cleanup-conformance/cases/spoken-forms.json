@@ -714,6 +714,30 @@
       "why": "A time is digits even at the start of a sentence."
     },
     {
+      "id": "spoken.time-around-clause-end",
+      "stage": "spoken_forms",
+      "input": "Let's meet around two thirty.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Let's meet around 2:30.",
+      "why": "After around, an hour and minutes that end the clause are a time."
+    },
+    {
+      "id": "spoken.time-about-tomorrow",
+      "stage": "spoken_forms",
+      "input": "Call me about four fifteen tomorrow.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Call me about 4:15 tomorrow.",
+      "why": "After about, an hour and minutes followed by a day are a time."
+    },
+    {
+      "id": "spoken.about-twelve-thirty-people",
+      "stage": "spoken_forms",
+      "input": "We expect about twelve thirty people.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We expect about twelve thirty people.",
+      "why": "After about, an hour and minutes that run on into the clause could be a count, so they stay as spoken."
+    },
+    {
       "id": "spoken.oclock",
       "stage": "spoken_forms",
       "input": "Come by at five o'clock.",
