@@ -159,6 +159,18 @@ To install a model from your own server instead, give the host its link with
 its config file; see
 [Installing models from your own server](docs/model-sources.md#transcription-hosts).
 
+Other apps can ask the host to clean up a transcript with `POST /v1/polish`.
+It always removes fillers and stutters. To also run a local polish model on
+the host, name one of the Models screen's polish models (for example
+`qwen3.5-2b`):
+
+```bash
+FAIRSPOKEN_HOST_POLISH_MODEL=qwen3.5-2b
+```
+
+The host installs the model and its runtime at startup if they are missing,
+and keeps the model loaded.
+
 In the app's settings, set **Transcription location** to **Remote host** and
 enter the host URL and token. The client streams mono PCM while you record and
 the host returns the final transcript.

@@ -21,6 +21,7 @@ import stream from './checks/stream.mjs';
 import capacity from './checks/capacity.mjs';
 import superMode from './checks/super-mode.mjs';
 import download from './checks/download.mjs';
+import polish from './checks/polish.mjs';
 import update from './checks/update.mjs';
 import audit from './checks/audit.mjs';
 
@@ -60,6 +61,7 @@ const CHECKS = [
   ...capacity,
   ...superMode,
   ...download,
+  ...polish,
   ...update,
   ...audit,
 ];

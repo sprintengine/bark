@@ -69,6 +69,12 @@ rphonetic = { version = "4", default-features = false }
 minisign = "0.7"
 tempfile = "3"
 
+[target.'cfg(unix)'.dependencies]
+# The transcription host stops its polish runtime (a separate llama-server
+# process) when it is told to stop with SIGTERM, SIGINT or SIGHUP. Already in
+# the tree through other dependencies.
+libc = "0.2"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = "0.25.0"
 core-foundation = "0.10.1"

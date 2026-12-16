@@ -33,6 +33,7 @@ pub(super) fn test_runtime(
         batch_admissions: super::Slots::new(config.worker_count + config.queue_capacity),
         public_handlers: super::Slots::new(super::MAX_PUBLIC_HANDLERS),
         authenticated_handlers: super::Slots::new(super::MAX_AUTHENTICATED_HANDLERS),
+        polish: None,
     }
 }
 

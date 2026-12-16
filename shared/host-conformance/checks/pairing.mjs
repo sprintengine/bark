@@ -8,6 +8,8 @@ import { check, describe, eq, excerpt, expectError, fail, skip } from '../lib/as
 import { validateEvent } from '../lib/schema.mjs';
 
 const HELLO_KEYS = ['service', 'protocol', 'name', 'serverVersion', 'auth'];
+// Optional: the routes a host serves beyond the core protocol.
+const HELLO_OPTIONAL_KEYS = ['features'];
 const AUTH_MODES = ['none', 'password', 'token'];
 const PER_ADDRESS_LIMIT = 5;
 const WINDOW_SECONDS = 600;
@@ -78,10 +80,16 @@ function expectNotRevealed(answers, password, label) {
 export default [
   {
     name: 'hello.shape',
-    description: 'GET /v1/hello answers without a token (and with a wrong one) with exactly {service, protocol, name, serverVersion, auth}',
+    description: 'GET /v1/hello answers without a token (and with a wrong one) with exactly {service, protocol, name, serverVersion, auth} and an optional features list',
     async run(ctx) {
       const h = await hello(ctx);
-      eq(Object.keys(h).sort(), [...HELLO_KEYS].sort(), 'hello fields');
+      eq(Object.keys(h).filter((k) => !HELLO_OPTIONAL_KEYS.includes(k)).sort(), [...HELLO_KEYS].sort(), 'hello fields');
+      if ('features' in h) {
+        check(
+          Array.isArray(h.features) && h.features.every((f) => typeof f === 'string' && f.length > 0) && new Set(h.features).size === h.features.length,
+          `features should be a list of distinct names, got ${JSON.stringify(h.features)}`,
+        );
+      }
       eq(h.service, 'fairspoken-host', 'service');
       check(Number.isInteger(h.protocol) && h.protocol >= 1, `protocol should be a positive integer, got ${JSON.stringify(h.protocol)}`);
       check(typeof h.name === 'string' && h.name.trim().length > 0, `name should be a non-empty string, got ${JSON.stringify(h.name)}`);
@@ -95,7 +103,7 @@ export default [
         const wrong = await ctx.host.get('/v1/hello', { auth: { bearer: `wrong-${ctx.token}` } });
         check(wrong.status === 200, `GET /v1/hello with a wrong Bearer token: expected 200, got ${describe(wrong)}`);
       }
-      ctx.note(`name ${JSON.stringify(h.name)}, auth ${h.auth}, protocol ${h.protocol}`);
+      ctx.note(`name ${JSON.stringify(h.name)}, auth ${h.auth}, protocol ${h.protocol}, features ${JSON.stringify(h.features ?? [])}`);
     },
   },
   {

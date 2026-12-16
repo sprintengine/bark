@@ -14,7 +14,7 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
     Mutex,
 };
 use std::time::{Duration, Instant, SystemTime};
@@ -156,7 +156,19 @@ impl Drop for Runtime {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        let _ = RUNTIME_PID.compare_exchange(self.child.id(), 0, Ordering::SeqCst, Ordering::SeqCst);
     }
+}
+
+/// The process id of the runtime that is running now, or 0. A process has one
+/// `LocalModels` that serves polish, so one id is enough. The transcription
+/// host's signal handler reads it to stop the runtime when the host is
+/// stopped, because a signal handler cannot take the runtime's lock.
+static RUNTIME_PID: AtomicU32 = AtomicU32::new(0);
+
+/// The process id of the running polish runtime, if one is running.
+pub fn runtime_pid() -> Option<u32> {
+    Some(RUNTIME_PID.load(Ordering::SeqCst)).filter(|pid| *pid != 0)
 }
 
 pub struct LocalModels {
@@ -398,7 +410,7 @@ impl LocalModels {
     }
     fn progress(
         &self,
-        app: &AppHandle,
+        notify: &dyn Fn(DownloadState),
         id: &str,
         stage: &str,
         downloaded: u64,
@@ -415,11 +427,25 @@ impl LocalModels {
         if let Ok(mut value) = self.download_state.lock() {
             *value = Some(state.clone());
         }
-        let _ = app.emit("local-model-download", state);
+        notify(state);
+    }
+    /// Downloads the runtime and then the model file, and tells the app's
+    /// windows how it is going.
+    pub fn download(&self, app: &AppHandle, id: &str, link: Option<&ModelLink>) -> Result<(), String> {
+        self.download_reporting(id, link, &|state| {
+            let _ = app.emit("local-model-download", state);
+        })
     }
     /// Downloads the runtime and then the model file: from `link` when the
     /// model has a download link (`model_link`), from Hugging Face otherwise.
-    pub fn download(&self, app: &AppHandle, id: &str, link: Option<&ModelLink>) -> Result<(), String> {
+    /// Whatever is already installed is kept. `notify` hears each step. The
+    /// caller has called `begin_download`.
+    pub fn download_reporting(
+        &self,
+        id: &str,
+        link: Option<&ModelLink>,
+        notify: &dyn Fn(DownloadState),
+    ) -> Result<(), String> {
         let result: Result<(), String> = (|| {
             let _artifacts = self.artifacts.lock().map_err(|e| e.to_string())?;
             let m = spec(id)?;
@@ -437,10 +463,10 @@ impl LocalModels {
                     asset.1,
                     asset.2,
                     &self.download_cancel,
-                    |n| self.progress(app, id, "runtime", n, asset.1, "Downloading local runtime"),
+                    |n| self.progress(notify, id, "runtime", n, asset.1, "Downloading local runtime"),
                 )?;
                 self.progress(
-                    app,
+                    notify,
                     id,
                     "runtime",
                     asset.1,
@@ -458,7 +484,7 @@ impl LocalModels {
                         model_link::Stage::Unpacking => (format!("Unpacking {}", m.name), total.unwrap_or(0)),
                         model_link::Stage::Checking => (format!("Checking {}", m.name), 0),
                     };
-                    self.progress(app, id, "model", done, total, &message)
+                    self.progress(notify, id, "model", done, total, &message)
                 })?;
             } else if !self.installed(id) {
                 let url = format!(
@@ -471,7 +497,7 @@ impl LocalModels {
                     m.bytes,
                     m.sha256,
                     &self.download_cancel,
-                    |n| self.progress(app, id, "model", n, m.bytes, "Downloading polish model"),
+                    |n| self.progress(notify, id, "model", n, m.bytes, "Downloading polish model"),
                 )?;
             }
             check_cancel(&self.download_cancel)?;
@@ -480,7 +506,7 @@ impl LocalModels {
         self.download_running.store(false, Ordering::SeqCst);
         match &result {
             Ok(()) => self.progress(
-                app,
+                notify,
                 id,
                 "complete",
                 0,
@@ -488,7 +514,7 @@ impl LocalModels {
                 "Downloaded. Choose Use to enable local polish.",
             ),
             Err(err) => self.progress(
-                app,
+                notify,
                 id,
                 if self.download_cancel.load(Ordering::SeqCst) {
                     "cancelled"
@@ -667,6 +693,7 @@ impl LocalModels {
                 let child = command
                     .spawn()
                     .map_err(|e| format!("Could not start local runtime: {e}"))?;
+                RUNTIME_PID.store(child.id(), Ordering::SeqCst);
                 *state = Some(Runtime {
                     child,
                     id: model.id.clone(),
@@ -818,7 +845,7 @@ impl LocalModels {
         }
         result
     }
-    #[cfg(test)]
+    /// One pass without a trace, for the transcription host and the tests.
     pub fn polish(
         &self,
         raw: &str,
@@ -1195,7 +1222,7 @@ fn completion_request(
 /// bound is the runtime's context window, which the tokenizer check enforces
 /// exactly, so this is only a cheap pre-filter that never rejects a
 /// dictation the window could hold.
-const LOCAL_POLISH_MAX_CHARS: usize = 8000;
+pub const LOCAL_POLISH_MAX_CHARS: usize = 8000;
 
 /// The runtime's context window (`--ctx-size`) and the slack kept free in it.
 const LOCAL_CONTEXT_TOKENS: usize = 8192;

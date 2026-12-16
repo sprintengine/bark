@@ -75,6 +75,7 @@ pub(super) fn handle_request(
         (&Method::Get, "/v1/events") => spawn_event_stream(request, runtime, bind_addr),
         (&Method::Post, "/v1/config") => handle_config_update(request, runtime),
         (&Method::Post, "/v1/models/download") => handle_model_download(request, runtime),
+        (&Method::Post, "/v1/polish") => handle_polish(request, &runtime),
         (&Method::Get, "/v1/update") => respond_update_status(request, StatusCode(200), updater),
         (&Method::Post, "/v1/update/check") => match updater.begin_check(false) {
             Ok(()) => respond_update_status(request, StatusCode(202), updater),

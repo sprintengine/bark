@@ -906,6 +906,9 @@ pub(super) fn parent_process() -> ParentProcess {
 /// Ends this process so the new binary takes over. Never returns.
 pub(super) fn restart_process(mode: RestartMode, exe: &Path) -> ! {
     let _ = io::stdout().flush();
+    // The polish runtime is a process of its own; the new version starts
+    // its own.
+    super::polish::stop_polish_runtime();
     if mode == RestartMode::Service {
         eprintln!(
             "Bark host update installed; exiting with status {RESTART_EXIT_CODE} so the service manager starts the new version."
