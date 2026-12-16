@@ -95,6 +95,11 @@ jobs:
       - name: Test backend (default — Parakeet + Whisper)
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
+      # bark-core is the text pipeline that the desktop app, the host and the
+      # Mac app share. Its tests include the shared cleanup corpus.
+      - name: Test bark-core
+        run: cargo test -p bark-core -p bark-core-ffi
+
       - name: Compile-check Parakeet-only build
         run: cargo build --manifest-path src-tauri/Cargo.toml --no-default-features
 
@@ -280,7 +285,22 @@ jobs:
           path: apps/macos/build/SourcePackages
           key: swiftpm-macos26-${{ hashFiles('apps/macos/project.yml', 'apps/macos/Packages/*/Package.swift') }}
 
-      # Every Swift package's unit tests (FairspokenCore and FairspokenHost).
+      # bark-core, the Rust text pipeline, is built into an XCFramework that
+      # the BarkCore Swift package links (scripts/build-bark-core.sh, which
+      # test.sh and build.sh run first).
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin
+
+      - name: Cache Rust build outputs
+        uses: swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: . -> target
+          key: bark-core-ffi
+
+      # Every Swift package's unit tests, and BarkCore's bridge tests.
       - name: Unit tests (Swift packages)
         run: apps/macos/scripts/test.sh
 

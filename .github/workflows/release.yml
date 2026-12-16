@@ -592,6 +592,14 @@ jobs:
           tar -xJf "$RUNNER_TEMP/sparkle.tar.xz" -C "$RUNNER_TEMP/sparkle" ./bin
           echo "SPARKLE_BIN=$RUNNER_TEMP/sparkle/bin" >> "$GITHUB_ENV"
 
+      # release.sh builds bark-core, the Rust text pipeline, into the
+      # XCFramework that the apps link (scripts/build-bark-core.sh).
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin
+
       - name: Show toolchain
         run: |
           xcodebuild -version

@@ -1,9 +1,9 @@
 # The Rust workspace: the desktop app and transcription host (src-tauri), and
 # bark-core, the text pipeline that both the Rust and the Swift apps call
-# (crates/bark-core).
+# (crates/bark-core, with its Swift bindings in crates/bark-core-ffi).
 [workspace]
 resolver = "2"
-members = ["src-tauri", "crates/bark-core"]
+members = ["src-tauri", "crates/bark-core", "crates/bark-core-ffi"]
 
 [patch.crates-io]
 # tiny_http 0.12.0 (MIT OR Apache-2.0) with one patch, in
