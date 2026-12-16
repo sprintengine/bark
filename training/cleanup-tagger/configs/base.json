@@ -1,0 +1,20 @@
+{
+  "seed": 11,
+  "max_tokens": 256,
+  "max_batch_tokens": 2048,
+  "max_batch": 32,
+  "epochs": 2,
+  "lr": 5e-05,
+  "head_lr": 0.0005,
+  "weight_decay": 0.01,
+  "warmup": 0.05,
+  "loss_weights": {
+    "action": 1.0,
+    "punctuation": 1.0,
+    "case": 0.5
+  },
+  "eval_every": 500,
+  "save_every": 500,
+  "bf16": true,
+  "gradient_checkpointing": false
+}
