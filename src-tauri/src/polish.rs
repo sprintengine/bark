@@ -94,7 +94,13 @@ pub enum PolishDecision {
     /// The call succeeded but the text is unchanged (includes Worker
     /// guardrail trips, which return the raw text with changed=false).
     Unchanged { duration_ms: u64 },
-    /// The call failed — timeout, network, non-2xx, bad body.
+    /// The model answered, but the answer did not parse or failed the output
+    /// checks, so the unpolished text is used. The reason is recorded; the
+    /// user is not told, because nothing went wrong that they could act on.
+    Rejected(String),
+    /// The call failed: a timeout, the network, a non-2xx status, a bad body,
+    /// or a local model that is missing or would not run. The unpolished text
+    /// is used and the user is told that polish failed.
     Failed(String),
 }
 
@@ -191,7 +197,7 @@ fn maybe_polish_impl(
                 &settings.vocabulary_hints,
                 &settings.enabled_packs,
             ) {
-                return PolishDecision::Failed(format!("polish {reason}"));
+                return PolishDecision::Rejected(format!("polish {reason}"));
             }
             if !response.changed || text.is_empty() || text == raw_transcript.trim() {
                 PolishDecision::Unchanged {

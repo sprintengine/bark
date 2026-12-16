@@ -273,8 +273,12 @@ What the host does, in order:
    capitals. English-only rules run when `language` starts with `en`.
 2. **model**, when the operator configured a polish model (below): the
    desktop app's local polish pass on the same managed llama.cpp runtime,
-   with the same output guards. Among them, a dictionary term that was not
-   spoken, or one medicine turned into another, rejects the answer. The model
+   with the same reply format and output guards. An instruct model must
+   answer with the JSON object `{"text": "…"}`, which the runtime enforces
+   while it generates, and an answer that does not parse is rejected. The
+   guards also reject a dictionary term that was not spoken, or one medicine
+   turned into another. The client only ever gets the text, never the
+   model's JSON. The model
    gets the `vocabulary` terms that the transcript sounds like, `format` and
    the tone. It is not shown `surroundingText` or `afterText`: small models
    copy that text into their answer (see docs/polish-input.md).
@@ -287,8 +291,8 @@ What the host does, in order:
 `polished` is `false`, and `steps` is `["tidy"]`, whenever the model's answer
 is not used: no model is configured, it is still being installed or loaded,
 the transcript is empty or only fillers, `tone` is `off`, the
-destination is a terminal, a guard rejected the answer, or four passes are
-already running or waiting for the model. That is never an error; the text is
+destination is a terminal, the answer did not parse or a guard rejected it,
+or four passes are already running or waiting for the model. That is never an error; the text is
 still the tidied transcript. The host logs the reason without the text.
 
 | Status | When |

@@ -2061,6 +2061,11 @@ fn commit_dictation(
         polish::PolishDecision::Skipped(reason) => {
             emit_backend_event(app, "info", format!("Polish skipped: {reason}"))
         }
+        polish::PolishDecision::Rejected(reason) => emit_backend_event(
+            app,
+            "info",
+            format!("Polished text not used: {reason}"),
+        ),
         polish::PolishDecision::Failed(reason) => {
             emit_backend_event(app, "warning", format!("Polish skipped: {reason}"))
         }
