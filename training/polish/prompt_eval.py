@@ -15,12 +15,12 @@ The first form runs the model, which needs an installed runtime and model (the
 desktop app installs both into the `polish` folder of its model directory, which
 is the default here). The second form only scores a run that already exists.
 
-What is checked automatically, for every case:
-  parses     the model's reply is what it was asked for. A JSON reply must be
-             exactly {"text": "..."}. A model that replies in plain text passes
-             when it replied at all.
-  used       the app inserted the model's text rather than the unpolished text,
-             and if not, why (a check rejected it, or the pass failed).
+What is checked automatically, for every case: the model's reply passes the
+app's output checks, so the app inserts it rather than the unpolished text.
+If it does not, the reason is shown: a check rejected the reply, or the pass
+failed. The shipped prompts reply in plain text. A model asked for a JSON
+reply (see docs/polish-input.md, "The reply") must also give exactly
+{"text": "..."}.
 
 What a person judges: whether the inserted text keeps the meaning, against the
 case's rubric. `review.md` in the output folder lists every case with its
@@ -28,8 +28,9 @@ rubric, what was dictated, what the model was given, its reply and what the
 app would insert, and a verdict line to fill in. `results.json` keeps the raw
 run and `summary.json` the automatic checks.
 
-The script exits with status 1 when any reply fails to parse, so it can gate a
-prompt change.
+The script exits with status 1 when any reply fails the checks, so it can gate
+a prompt change. A rejection is not always wrong: a check that turns down a
+reply that obeyed the transcript is doing its job, and review.md shows which.
 """
 import argparse
 import json
@@ -66,50 +67,44 @@ def run_model(cases_file, model, model_dir, results_file):
     subprocess.run(command, cwd=REPO, env=env, check=True)
 
 
-def reply_parses(result):
-    """Whether the model's reply is the shape that it was asked for, and why not."""
-    reply = result.get("reply")
-    if reply is None:
-        return False, "the model gave no reply (the pass failed before it answered)"
-    if result.get("replyFormat") != "json":
-        return True, "plain text reply"
+def json_reply_parses(reply):
+    """Whether a JSON reply is exactly {"text": "..."}."""
     try:
         value = json.loads(reply)
     except ValueError:
-        return False, "the reply is not JSON"
-    if not isinstance(value, dict) or set(value) != {"text"} or not isinstance(value["text"], str):
-        return False, 'the reply is JSON but not exactly {"text": "..."}'
-    return True, "JSON with one text field"
+        return False
+    return isinstance(value, dict) and set(value) == {"text"} and isinstance(value["text"], str)
 
 
-def how_used(result):
-    """What the app did with the reply: used it, or kept the unpolished text and why."""
+def reply_check(result):
+    """Whether the model's reply passes the app's checks, and what happened."""
+    if result.get("reply") is None:
+        return False, "the model gave no reply (the pass failed before it answered)"
+    if result.get("replyFormat") == "json" and not json_reply_parses(result["reply"]):
+        return False, 'the reply is not exactly {"text": "..."}'
     decision = result["decision"]
     if decision == "polished":
-        return True, "the model's text was inserted"
+        return True, "passes the checks; the model's text is inserted"
     if decision.startswith("Unchanged"):
-        return True, "the model returned the text unchanged"
+        return True, "passes the checks; the model left the text unchanged"
     if decision.startswith("rejected: "):
-        return False, "a check rejected the reply: " + decision[len("rejected: "):]
+        return False, "a check rejected it: " + decision[len("rejected: "):]
     if decision.startswith("failed: "):
         return False, "the pass failed: " + decision[len("failed: "):]
     return False, decision
 
 
 def score(cases, results):
-    """One row per case with the automatic checks."""
+    """One row per case with the automatic check."""
     by_name = {r["name"]: r for r in results}
     rows = []
     for case in cases:
         result = by_name.get(case["name"])
         if result is None:
-            rows.append({"name": case["name"], "parses": False, "parse_note": "no result for this case",
-                         "used": False, "use_note": "not run"})
+            rows.append({"name": case["name"], "passes": False, "note": "no result for this case"})
             continue
-        parses, parse_note = reply_parses(result)
-        used, use_note = how_used(result)
-        rows.append({"name": case["name"], "parses": parses, "parse_note": parse_note,
-                     "used": used, "use_note": use_note, "ms": result.get("ms")})
+        passes, note = reply_check(result)
+        rows.append({"name": case["name"], "passes": passes, "note": note, "ms": result.get("ms")})
     return rows
 
 
@@ -127,7 +122,7 @@ def review(cases, results, rows, model):
         f"# Polish prompt review: {model}",
         "",
         "Judge each case against its rubric: does the inserted text keep what the speaker meant?",
-        "Mark one box per case. The parse check is already done, and its result is shown.",
+        "Mark one box per case. The automatic check is already done, and its result is shown.",
         "",
     ]
     for number, (case, row) in enumerate(zip(cases, rows), start=1):
@@ -146,11 +141,11 @@ def review(cases, results, rows, model):
             "",
             block(result.get("sent")),
             "",
-            f"Reply ({'parses' if row['parses'] else 'does not parse'}: {row['parse_note']}):",
+            f"Reply ({row['note']}):",
             "",
             block(result.get("reply")),
             "",
-            f"Inserted ({row['use_note']}):",
+            "Inserted:",
             "",
             block(result.get("out")),
             "",
@@ -189,14 +184,13 @@ def main():
     (out / "summary.json").write_text(json.dumps({"model": args.model, "cases": rows}, indent=1))
     (out / "review.md").write_text(review(cases, results, rows, args.model))
 
-    parsed = sum(row["parses"] for row in rows)
-    used = sum(row["used"] for row in rows)
+    passed = sum(row["passes"] for row in rows)
     for row in rows:
-        mark = "ok  " if row["parses"] else "FAIL"
-        print(f"{mark} {row['name']}: {row['parse_note']}; {row['use_note']}")
-    print(f"\n{parsed}/{len(rows)} replies parse; the app used {used}/{len(rows)} of them.")
+        mark = "ok  " if row["passes"] else "FAIL"
+        print(f"{mark} {row['name']}: {row['note']}")
+    print(f"\n{passed}/{len(rows)} replies pass the app's checks.")
     print(f"Judge the meaning in {out / 'review.md'}")
-    if parsed < len(rows):
+    if passed < len(rows):
         sys.exit(1)
 
 

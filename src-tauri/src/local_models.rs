@@ -1574,16 +1574,17 @@ mod tests {
         assert!(applied.get("response_format").is_none());
     }
     #[test]
-    fn an_instructed_pass_holds_the_model_to_the_reply_schema() {
+    fn a_json_reply_holds_the_model_to_the_schema_and_no_shipped_prompt_asks_for_one() {
         let messages = serde_json::json!([{"role":"user","content":"x"}]);
-        let json = completion_request(&messages, 256, PolishPrompt::Instructed.reply(), None);
+        let json = completion_request(&messages, 256, ReplyFormat::Json, None);
         assert_eq!(json["response_format"]["type"], "json_schema");
         assert_eq!(
             json["response_format"]["json_schema"]["schema"],
             bark_core::polish::reply_schema()
         );
-        // A trained model replies as it was trained to, with no schema.
+        // Every shipped prompt replies in plain text, with no schema.
         for prompt in [
+            PolishPrompt::Instructed,
             PolishPrompt::Trained(SPEAKOFLOW_SYSTEM_PROMPT),
             PolishPrompt::Tagged(TAGGED_SYSTEM_PROMPT),
         ] {

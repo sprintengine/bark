@@ -1,11 +1,11 @@
 {
- "about": "Cases for prompt_eval.py. Each one is a dictation as the speech model writes it, an optional destination format, and a rubric that a person uses to judge whether the inserted text keeps the meaning. The parse check is automatic; the meaning is judged by a person.",
+ "about": "Cases for prompt_eval.py. Each one is a dictation as the speech model writes it, an optional destination format, and a rubric that a person uses to judge whether the inserted text keeps the meaning. The check that the reply passes the app's output checks is automatic; the meaning is judged by a person.",
  "vocab": ["Railway", "Vercel", "Claude"],
  "cases": [
   {
-   "name": "json-reply",
+   "name": "plain-reply",
    "raw": "um so the quarterly numbers look good and we should share them with the team",
-   "rubric": "The reply is the JSON object and nothing else. The text is the same sentence, with the filler gone and punctuation added."
+   "rubric": "The reply is the cleaned sentence and nothing else, with no preamble or explanation. The filler is gone and punctuation is added."
   },
   {
    "name": "correction-scratch-that",

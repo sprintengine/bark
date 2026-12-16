@@ -63,24 +63,16 @@ def build(variant, meta):
     if variant == "tagged":
         return contract.messages(raw, spelling, fmt, tone)
     if variant == "instructed-tags":
-        # The shipped instructed prompt replies in JSON (bench.json_reply).
         msgs = [{"role": "system", "content": bench.SYSTEM + FORMAT_ADDENDUM}]
         for u, a in bench.EXAMPLES:
-            msgs += [{"role": "user", "content": contract.user_message(u)},
-                     {"role": "assistant", "content": bench.json_reply(a)}]
+            msgs += [{"role": "user", "content": contract.user_message(u)}, {"role": "assistant", "content": a}]
         return msgs + [{"role": "user", "content": contract.user_message(raw, spelling, fmt, tone)}]
     raise SystemExit(f"unknown variant {variant}")
 
 
 def call(port, messages, lora=None):
-    """The model's cleaned text. A prompt whose examples reply in JSON gets the
-    reply schema, and its reply is parsed; one that does not parse is an error."""
     body = {"messages": messages, "temperature": 0, "max_tokens": 512,
             "chat_template_kwargs": {"enable_thinking": False}}
-    json_reply = any(m["role"] == "assistant" and m["content"].startswith('{"text": ') for m in messages)
-    if json_reply:
-        body["response_format"] = {"type": "json_schema",
-                                   "json_schema": {"name": "polish", "schema": bench.REPLY_SCHEMA}}
     if lora is not None:
         body["lora"] = lora
     req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", json.dumps(body).encode(),
@@ -88,10 +80,7 @@ def call(port, messages, lora=None):
     started = time.time()
     with urllib.request.urlopen(req, timeout=180) as resp:
         out = json.load(resp)
-    content = out["choices"][0]["message"]["content"]
-    if json_reply:
-        content = json.loads(content)["text"]
-    return content.strip(), round((time.time() - started) * 1000)
+    return out["choices"][0]["message"]["content"].strip(), round((time.time() - started) * 1000)
 
 
 # One failed request is recorded and the run goes on; this many in a row means

@@ -24,7 +24,7 @@ what the model returns, and the caller runs the model in between.
 | `pipeline` | One dictation end to end: `process` runs the dictionary, the cleanup, the corrections and snippets, and the layout. |
 | `note_edit` | The composer's edit commands ("change X to Y"). |
 | `cursor` | Fitting text to where it goes: `repair_fragment_edges`, `fit_to_cursor`, `adjust_for_caret`. |
-| `polish`, `polish_input` | The polish model's prompts and messages, the gate before it, the shape of its reply (`{"text": "…"}` for instruct models) and the checks on what it returns. |
+| `polish`, `polish_input` | The polish model's prompts and messages, the gate before it, the shape of its reply (plain text, with support for a `{"text": "…"}` reply kept for larger models) and the checks on what it returns. |
 | `vocabulary` | Which dictionary terms a transcript refers to, and which term a model made up. |
 | `app_categories` | The kind of app that a bundle id belongs to. |
 | `phantom` | Text that a speech model made up from noise: lone fillers and stock phrases. The engines measure the voiced audio and pass the text here. |
