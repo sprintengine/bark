@@ -119,6 +119,9 @@ pub fn run_transcription_host() -> Result<(), String> {
         .as_ref()
         .map(|persisted| persisted.model_links.clone())
         .unwrap_or_default();
+    let saved_voice_activity_detection = persisted
+        .as_ref()
+        .map(|persisted| persisted.voice_activity_detection);
     let valid_model_ids: Vec<&str> = SttModel::all().into_iter().map(SttModel::model_id).collect();
     let model_links = resolve_model_links(
         &cli_model_links,
@@ -158,6 +161,9 @@ pub fn run_transcription_host() -> Result<(), String> {
     runtime.live.set_auth(auth);
     runtime.live.set_name(host_name, saved_name);
     runtime.live.set_saved_model_links(saved_model_links);
+    if let Some(on) = saved_voice_activity_detection {
+        runtime.live.set_voice_activity_detection(on);
+    }
     if generated_token {
         // Pairing hands out the token, so it must survive a restart.
         persist_live_config(&runtime.config_path, &runtime.live)
@@ -577,6 +583,7 @@ mod tests {
                 name: None,
                 super_mode: None,
                 model_links: Default::default(),
+                voice_activity_detection: true,
             },
         );
         assert_eq!(config.max_active_streams, 32);

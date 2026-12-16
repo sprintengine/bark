@@ -154,6 +154,11 @@ FAIRSPOKEN_HOST_MAX_ACTIVE_STREAMS=4
 FAIRSPOKEN_HOST_MAX_RECORDING_SECONDS=600
 ```
 
+The host uses a small speech detection model to tell speech from background
+noise, and falls back to a volume threshold without it. Set
+`FAIRSPOKEN_HOST_VAD=false` on the first start, or `"voiceActivityDetection":
+false` in its config file, to turn it off.
+
 To install a model from your own server instead, give the host its link with
 `--model-link <model-id>=<link>`, `FAIRSPOKEN_MODEL_LINKS` or `modelLinks` in
 its config file; see
