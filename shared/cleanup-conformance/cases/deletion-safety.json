@@ -1,0 +1,1101 @@
+{
+  "feature": "deletion-safety",
+  "cases": [
+    {
+      "id": "deletion.filler-start",
+      "stage": "deletions",
+      "input": "Um, so I think we ship.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "So I think we ship.",
+      "why": "A filler that opens a sentence hands its capital to the next word."
+    },
+    {
+      "id": "deletion.filler-mid",
+      "stage": "deletions",
+      "input": "I was thinking uh that we could er ship.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I was thinking that we could ship.",
+      "why": "Fillers in mid-sentence go."
+    },
+    {
+      "id": "deletion.filler-commas",
+      "stage": "deletions",
+      "input": "I think, um, we should go.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I think we should go.",
+      "why": "A filler set off by commas takes one comma with it."
+    },
+    {
+      "id": "deletion.filler-comma-and",
+      "stage": "deletions",
+      "input": "We went to the shop, um, and bought milk.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We went to the shop, and bought milk.",
+      "why": "A comma before \"and\" stays."
+    },
+    {
+      "id": "deletion.filler-comma-name",
+      "stage": "deletions",
+      "input": "Hi Aoife, um, are you free?",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Hi Aoife, are you free?",
+      "why": "A comma after a name stays."
+    },
+    {
+      "id": "deletion.filler-comma-interjection",
+      "stage": "deletions",
+      "input": "Yes, um, that works.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Yes, that works.",
+      "why": "A comma after an opening interjection stays."
+    },
+    {
+      "id": "deletion.filler-comma-subordinate",
+      "stage": "deletions",
+      "input": "If you can, um, call me back.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "If you can, call me back.",
+      "why": "A comma that closes a subordinate clause stays."
+    },
+    {
+      "id": "deletion.filler-full-stop",
+      "stage": "deletions",
+      "input": "We could try, uh. Then we stop.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We could try. Then we stop.",
+      "why": "A filler that carried a full stop hands it to the word before."
+    },
+    {
+      "id": "deletion.filler-verb-like",
+      "stage": "deletions",
+      "input": "I'd like, um, a coffee.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I'd like a coffee.",
+      "why": "The filler goes and \"like\" as a verb stays."
+    },
+    {
+      "id": "deletion.filler-own-sentence",
+      "stage": "deletions",
+      "input": "Send it. Um. Then wait.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Send it. Then wait.",
+      "why": "A filler that is a sentence of its own goes."
+    },
+    {
+      "id": "deletion.filler-only",
+      "stage": "deletions",
+      "input": "Um.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Um.",
+      "why": "A line where everything would be deleted is restored."
+    },
+    {
+      "id": "deletion.fillers-only",
+      "stage": "deletions",
+      "input": "Uh, um, er.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Uh, um, er.",
+      "why": "A line where everything would be deleted is restored."
+    },
+    {
+      "id": "deletion.filler-acronym",
+      "stage": "deletions",
+      "input": "Train an HMM on the data.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Train an HMM on the data.",
+      "why": "An all-caps word is an acronym, not a filler."
+    },
+    {
+      "id": "deletion.filler-quoted",
+      "stage": "deletions",
+      "input": "He said \"um\" twice.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "He said \"um\" twice.",
+      "why": "Words in double quotes are never deleted."
+    },
+    {
+      "id": "deletion.backchannel-trailing",
+      "stage": "deletions",
+      "input": "Let's get rid of channels, at least for now. Mm-hmm.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Let's get rid of channels, at least for now.",
+      "why": "A backchannel that is a sentence of its own goes."
+    },
+    {
+      "id": "deletion.backchannel-pair",
+      "stage": "deletions",
+      "input": "at least for now. Mm hmm.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "at least for now.",
+      "why": "The two-word spelling of a backchannel goes too."
+    },
+    {
+      "id": "deletion.backchannel-answer",
+      "stage": "deletions",
+      "input": "Uh-huh, that's right.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Uh-huh, that's right.",
+      "why": "A backchannel that leads into a clause is a yes."
+    },
+    {
+      "id": "deletion.backchannel-only",
+      "stage": "deletions",
+      "input": "Mm-hmm.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Mm-hmm.",
+      "why": "A line where everything would be deleted is restored."
+    },
+    {
+      "id": "deletion.filler-code-like",
+      "stage": "deletions",
+      "input": "Uh, myVar is unset.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "myVar is unset.",
+      "why": "A code-like word is never capitalised."
+    },
+    {
+      "id": "deletion.filler-camel",
+      "stage": "deletions",
+      "input": "Um, fetchUser is a function.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "fetchUser is a function.",
+      "why": "A code-like word is never capitalised."
+    },
+    {
+      "id": "deletion.filler-path",
+      "stage": "deletions",
+      "input": "Um, src/main.rs is broken.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "src/main.rs is broken.",
+      "why": "A code-like word is never capitalised."
+    },
+    {
+      "id": "deletion.filler-digit-word",
+      "stage": "deletions",
+      "input": "Uh, v2 is out.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "v2 is out.",
+      "why": "A word with a digit is never capitalised."
+    },
+    {
+      "id": "deletion.filler-term-case",
+      "stage": "deletions",
+      "input": "Um, brk install fails.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"brk"}]},
+      "expected": "brk install fails.",
+      "why": "A dictionary term keeps the case that the dictionary gives it."
+    },
+    {
+      "id": "deletion.filler-lines",
+      "stage": "deletions",
+      "input": "Um, first line\nuh second line",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "First line\nsecond line",
+      "why": "Lines are cleaned on their own; only a capitalised filler hands on a capital."
+    },
+    {
+      "id": "deletion.filler-line-restored",
+      "stage": "deletions",
+      "input": "Fix the login bug\nUm.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Fix the login bug\nUm.",
+      "why": "The line that would be empty is restored; the other line had nothing to remove."
+    },
+    {
+      "id": "deletion.you-know-start",
+      "stage": "deletions",
+      "input": "You know, I think it works.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I think it works.",
+      "why": "\"you know\" set off by a comma is a filler."
+    },
+    {
+      "id": "deletion.you-know-verb",
+      "stage": "deletions",
+      "input": "Do you know, I think it works.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Do you know, I think it works.",
+      "why": "After \"do\", \"you know\" is the verb."
+    },
+    {
+      "id": "deletion.you-know-after-because",
+      "stage": "deletions",
+      "input": "only in the text box because you know, the text box where it polishes.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "only in the text box because the text box where it polishes.",
+      "why": "A comma after \"know\" is enough."
+    },
+    {
+      "id": "deletion.you-know-end",
+      "stage": "deletions",
+      "input": "It's fine, you know.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It's fine.",
+      "why": "After a comma, \"you know\" may end the sentence; the full stop moves back."
+    },
+    {
+      "id": "deletion.you-know-object",
+      "stage": "deletions",
+      "input": "It was, you know the one.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It was, you know the one.",
+      "why": "With no comma after \"know\", it may be the verb."
+    },
+    {
+      "id": "deletion.you-know-question",
+      "stage": "deletions",
+      "input": "Do you know the answer?",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Do you know the answer?",
+      "why": "The verb."
+    },
+    {
+      "id": "deletion.i-mean-start",
+      "stage": "deletions",
+      "input": "I mean, it's fine.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It's fine.",
+      "why": "\"I mean\" set off by a comma is a filler."
+    },
+    {
+      "id": "deletion.i-mean-verb",
+      "stage": "deletions",
+      "input": "I mean it.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I mean it.",
+      "why": "The verb."
+    },
+    {
+      "id": "deletion.i-mean-clause",
+      "stage": "deletions",
+      "input": "What I mean is simple.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "What I mean is simple.",
+      "why": "The verb."
+    },
+    {
+      "id": "deletion.like-filler",
+      "stage": "deletions",
+      "input": "It was, like, really good.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It was really good.",
+      "why": "\"like\" set off by commas before an intensifier is a filler."
+    },
+    {
+      "id": "deletion.like-filler-start",
+      "stage": "deletions",
+      "input": "Like, I don't even know.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I don't even know.",
+      "why": "\"like\" set off at the start of a sentence is a filler."
+    },
+    {
+      "id": "deletion.like-verb",
+      "stage": "deletions",
+      "input": "I like it a lot.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I like it a lot.",
+      "why": "The verb."
+    },
+    {
+      "id": "deletion.like-quote",
+      "stage": "deletions",
+      "input": "She was like, no way.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "She was like, no way.",
+      "why": "\"was like\" introduces a quote."
+    },
+    {
+      "id": "deletion.like-approximately",
+      "stage": "deletions",
+      "input": "It was, like, 40 people.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It was, like, 40 people.",
+      "why": "Before a number, \"like\" means \"about\"."
+    },
+    {
+      "id": "deletion.like-said",
+      "stage": "deletions",
+      "input": "Like I said, it's fine.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Like I said, it's fine.",
+      "why": "No comma after \"like\"."
+    },
+    {
+      "id": "deletion.like-looks",
+      "stage": "deletions",
+      "input": "It looks like, really old.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It looks like, really old.",
+      "why": "Not set off before."
+    },
+    {
+      "id": "deletion.stutter-the",
+      "stage": "deletions",
+      "input": "the the text box",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "the text box",
+      "why": "A doubled function word is a stutter."
+    },
+    {
+      "id": "deletion.stutter-i",
+      "stage": "deletions",
+      "input": "I I think so.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I think so.",
+      "why": "A doubled function word is a stutter."
+    },
+    {
+      "id": "deletion.stutter-i-comma",
+      "stage": "deletions",
+      "input": "I, I think so.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I think so.",
+      "why": "A comma may sit between the copies."
+    },
+    {
+      "id": "deletion.stutter-triple",
+      "stage": "deletions",
+      "input": "We need to to to go.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We need to go.",
+      "why": "A run of copies keeps one."
+    },
+    {
+      "id": "deletion.stutter-hyphen",
+      "stage": "deletions",
+      "input": "I-I-I don't know.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I don't know.",
+      "why": "A hyphenated stutter keeps one copy."
+    },
+    {
+      "id": "deletion.stutter-bye-bye",
+      "stage": "deletions",
+      "input": "Bye-bye for now.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Bye-bye for now.",
+      "why": "\"bye\" is not a stutter word."
+    },
+    {
+      "id": "deletion.stutter-cut-off",
+      "stage": "deletions",
+      "input": "th- the plan is fine.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "the plan is fine.",
+      "why": "A cut-off start of the next word goes."
+    },
+    {
+      "id": "deletion.double-had",
+      "stage": "deletions",
+      "input": "She had had enough.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "She had had enough.",
+      "why": "\"had had\" is grammatical."
+    },
+    {
+      "id": "deletion.double-that",
+      "stage": "deletions",
+      "input": "I know that that is true.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I know that that is true.",
+      "why": "\"that that\" is grammatical."
+    },
+    {
+      "id": "deletion.double-is",
+      "stage": "deletions",
+      "input": "What it is is a bug.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "What it is is a bug.",
+      "why": "\"is is\" is grammatical."
+    },
+    {
+      "id": "deletion.double-very",
+      "stage": "deletions",
+      "input": "That is very very wrong.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "That is very very wrong.",
+      "why": "A repeated content word is emphasis."
+    },
+    {
+      "id": "deletion.double-no-sentences",
+      "stage": "deletions",
+      "input": "No. No. That is wrong.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "No. No. That is wrong.",
+      "why": "A repeat across a sentence end is not a stutter."
+    },
+    {
+      "id": "deletion.triple-no",
+      "stage": "deletions",
+      "input": "No, no, no, that's wrong.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "No, no, no, that's wrong.",
+      "why": "A negation is never a stutter."
+    },
+    {
+      "id": "deletion.double-not",
+      "stage": "deletions",
+      "input": "It's not not true.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It's not not true.",
+      "why": "A negation is never a stutter."
+    },
+    {
+      "id": "deletion.digit-sequence",
+      "stage": "deletions",
+      "input": "Dial five five five one two three four.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Dial five five five one two three four.",
+      "why": "A number is never a stutter."
+    },
+    {
+      "id": "deletion.digit-repeat",
+      "stage": "deletions",
+      "input": "The code is 42 42.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "The code is 42 42.",
+      "why": "A number is never a stutter."
+    },
+    {
+      "id": "deletion.subordinate-double",
+      "stage": "deletions",
+      "input": "If you need it, it is in the drawer.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "If you need it, it is in the drawer.",
+      "why": "A comma that closes a subordinate clause separates the copies."
+    },
+    {
+      "id": "deletion.band-name",
+      "stage": "deletions",
+      "input": "We hired With With for the logo.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"With With"}]},
+      "expected": "We hired With With for the logo.",
+      "why": "A dictionary term is never deleted."
+    },
+    {
+      "id": "deletion.restart-long",
+      "stage": "deletions",
+      "input": "So we don't need to worry about the So we don't need to worry about the ads yet.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "So we don't need to worry about the ads yet.",
+      "why": "The first copy of a repeated phrase goes."
+    },
+    {
+      "id": "deletion.restart-two-words",
+      "stage": "deletions",
+      "input": "show it as a new a new conversation",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "show it as a new conversation",
+      "why": "A repeated pair of function words goes."
+    },
+    {
+      "id": "deletion.restart-capital",
+      "stage": "deletions",
+      "input": "I have been using it for a For a time.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I have been using it for a time.",
+      "why": "The capital on a function word in mid-sentence goes."
+    },
+    {
+      "id": "deletion.restart-i-think",
+      "stage": "deletions",
+      "input": "I think I think we should go.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I think we should go.",
+      "why": "A repeated pair goes."
+    },
+    {
+      "id": "deletion.restart-sentences",
+      "stage": "deletions",
+      "input": "I love you. I love you more every day.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I love you. I love you more every day.",
+      "why": "A finished sentence is not a restart."
+    },
+    {
+      "id": "deletion.restart-real-sentence",
+      "stage": "deletions",
+      "input": "We should go. We should go now.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We should go. We should go now.",
+      "why": "A deletion never crosses a real sentence end."
+    },
+    {
+      "id": "deletion.restart-stray-full-stop",
+      "stage": "deletions",
+      "input": "We need to talk about the. We need to talk about the budget.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We need to talk about the budget.",
+      "why": "A full stop after \"the\" is a pause, so the exact repeat is in one sentence."
+    },
+    {
+      "id": "deletion.repeat-nothing-after",
+      "stage": "deletions",
+      "input": "Thank you thank you.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Thank you thank you.",
+      "why": "A repeat needs more words after it, and \"thank you\" is emphasis."
+    },
+    {
+      "id": "deletion.repeat-emphasis",
+      "stage": "deletions",
+      "input": "Fine thanks, fine thanks.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Fine thanks, fine thanks.",
+      "why": "Two content words repeated across a pause are emphasis."
+    },
+    {
+      "id": "deletion.repeat-names",
+      "stage": "deletions",
+      "input": "New York, New York is a song.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "New York, New York is a song.",
+      "why": "A repeated name is a name."
+    },
+    {
+      "id": "deletion.repeat-subordinate",
+      "stage": "deletions",
+      "input": "If you can, you can come.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "If you can, you can come.",
+      "why": "The first copy closes a subordinate clause."
+    },
+    {
+      "id": "deletion.repeat-negation-witnessed",
+      "stage": "deletions",
+      "input": "it's not, it's not working",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "it's not working",
+      "why": "The negation is repeated, so the first copy may go."
+    },
+    {
+      "id": "deletion.repeat-dont",
+      "stage": "deletions",
+      "input": "I don't, I don't think so.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I don't think so.",
+      "why": "The negation is repeated, so the first copy may go."
+    },
+    {
+      "id": "deletion.repeat-number-witnessed",
+      "stage": "deletions",
+      "input": "Send the 42, send the 42 copies.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Send the 42 copies.",
+      "why": "The number is repeated, so the first copy may go."
+    },
+    {
+      "id": "deletion.restart-partial",
+      "stage": "deletions",
+      "input": "where you could, where you can find it",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "where you can find it",
+      "why": "An abandoned clause restarted with the same two words goes."
+    },
+    {
+      "id": "deletion.restart-adds-negation",
+      "stage": "deletions",
+      "input": "I was going to, I was not going to call.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I was not going to call.",
+      "why": "Removing the first attempt removes no negation."
+    },
+    {
+      "id": "deletion.restart-drops-negation",
+      "stage": "deletions",
+      "input": "We should not be, we should be there.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We should not be, we should be there.",
+      "why": "The restart would delete \"not\" with no negation in its place."
+    },
+    {
+      "id": "deletion.restart-drops-negation-2",
+      "stage": "deletions",
+      "input": "I was not going to, I was going to call.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I was not going to, I was going to call.",
+      "why": "The restart would delete \"not\" with no negation in its place."
+    },
+    {
+      "id": "deletion.restart-drops-number",
+      "stage": "deletions",
+      "input": "Send the 40 boxes to, send the boxes to Cork.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Send the 40 boxes to, send the boxes to Cork.",
+      "why": "The restart would delete \"40\" with no number in its place."
+    },
+    {
+      "id": "deletion.restart-replaces-number",
+      "stage": "deletions",
+      "input": "Send the 40 boxes to, send the 50 boxes to Cork.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Send the 50 boxes to Cork.",
+      "why": "The restart replaces a number with a number."
+    },
+    {
+      "id": "deletion.restart-drops-term",
+      "stage": "deletions",
+      "input": "We moved Hypercube to, we moved it to Tidewell.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Hypercube"}]},
+      "expected": "We moved Hypercube to, we moved it to Tidewell.",
+      "why": "The restart would delete a dictionary term with no term in its place."
+    },
+    {
+      "id": "deletion.restart-no-term",
+      "stage": "deletions",
+      "input": "We moved Hypercube to, we moved it to Tidewell.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We moved it to Tidewell.",
+      "why": "With no dictionary, \"Hypercube\" is an ordinary word and the restart goes."
+    },
+    {
+      "id": "deletion.restart-replaces-term",
+      "stage": "deletions",
+      "input": "We moved Hypercube to, we moved Tidewell to Cork.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Hypercube"},{"term":"Tidewell"}]},
+      "expected": "We moved Tidewell to Cork.",
+      "why": "The restart replaces a term with a term."
+    },
+    {
+      "id": "deletion.cut-off-negation",
+      "stage": "deletions",
+      "input": "We can't— we can do it.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We can't— we can do it.",
+      "why": "Nothing may delete the negation."
+    },
+    {
+      "id": "deletion.not-working-decision",
+      "stage": "deletions",
+      "input": "It's not, it's working.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It's not, it's working.",
+      "why": "Deleting \"it's not,\" would remove a negation that nothing replaces; the safe reading keeps every word."
+    },
+    {
+      "id": "deletion.restart-full-stop",
+      "stage": "deletions",
+      "input": "We need to. We need the budget.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We need to. We need the budget.",
+      "why": "A restart never crosses a real sentence end."
+    },
+    {
+      "id": "deletion.cue-number",
+      "stage": "deletions",
+      "input": "make it 42, sorry, 24",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "make it 24",
+      "why": "A number replaced by a number after a cue."
+    },
+    {
+      "id": "deletion.not-is-not-a-cue",
+      "stage": "deletions",
+      "input": "make it 42, not 24",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "make it 42, not 24",
+      "why": "\"not\" is not a cue: the speaker contrasts two numbers."
+    },
+    {
+      "id": "deletion.cue-weekday-alone",
+      "stage": "deletions",
+      "input": "Tuesday, sorry, Wednesday",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Wednesday",
+      "why": "A day replaced by a day."
+    },
+    {
+      "id": "deletion.cue-no-wait",
+      "stage": "deletions",
+      "input": "Let's meet on Tuesday, no wait, Wednesday.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Let's meet on Wednesday.",
+      "why": "A day replaced by a day."
+    },
+    {
+      "id": "deletion.cue-name",
+      "stage": "deletions",
+      "input": "Send it to John, sorry, Mary.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Send it to Mary.",
+      "why": "A name replaced by a name."
+    },
+    {
+      "id": "deletion.cue-unit",
+      "stage": "deletions",
+      "input": "The dose is 50 mg, I mean 25 mg, twice a day.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "The dose is 25 mg, twice a day.",
+      "why": "An amount with a unit replaced by one with the same unit."
+    },
+    {
+      "id": "deletion.cue-unit-carried",
+      "stage": "deletions",
+      "input": "It costs 50 euros, sorry, 60.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It costs 60 euros.",
+      "why": "A bare number repair keeps the unit of what it replaced."
+    },
+    {
+      "id": "deletion.cue-count",
+      "stage": "deletions",
+      "input": "We'll need 20 chairs, no wait, 30 chairs.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We'll need 30 chairs.",
+      "why": "A count replaced by a count of the same thing."
+    },
+    {
+      "id": "deletion.cue-different-units",
+      "stage": "deletions",
+      "input": "I have 2 kids, sorry, 3 dogs.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I have 2 kids, sorry, 3 dogs.",
+      "why": "A count of one thing is not a correction of a count of another."
+    },
+    {
+      "id": "deletion.cue-preposition",
+      "stage": "deletions",
+      "input": "We're flying out on Tuesday, sorry, on Wednesday.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We're flying out on Wednesday.",
+      "why": "The repeated preposition goes with the wrong day."
+    },
+    {
+      "id": "deletion.cue-next-sentence",
+      "stage": "deletions",
+      "input": "See you on Tuesday. Sorry, Wednesday.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "See you on Wednesday.",
+      "why": "A cue that opens the next sentence may take back the last word of the one before."
+    },
+    {
+      "id": "deletion.cue-next-sentence-no-wait",
+      "stage": "deletions",
+      "input": "Let's do lunch on Thursday. No wait, Friday.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Let's do lunch on Friday.",
+      "why": "A cue that opens the next sentence may take back the last word of the one before."
+    },
+    {
+      "id": "deletion.cue-apology",
+      "stage": "deletions",
+      "input": "I can't do Monday, sorry. Tuesday?",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I can't do Monday, sorry. Tuesday?",
+      "why": "A cue that ends its sentence is an apology."
+    },
+    {
+      "id": "deletion.cue-question-answered",
+      "stage": "deletions",
+      "input": "Is it Tuesday? No, Wednesday.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Is it Tuesday? No, Wednesday.",
+      "why": "An answered question is not a correction."
+    },
+    {
+      "id": "deletion.bare-no",
+      "stage": "deletions",
+      "input": "Tuesday, no, Wednesday.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Tuesday, no, Wednesday.",
+      "why": "A bare \"no\" is not a cue."
+    },
+    {
+      "id": "deletion.sorry-start",
+      "stage": "deletions",
+      "input": "Sorry, I'm late.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Sorry, I'm late.",
+      "why": "Nothing before the cue."
+    },
+    {
+      "id": "deletion.actually-adverb",
+      "stage": "deletions",
+      "input": "I actually like it.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I actually like it.",
+      "why": "No typed repair after \"actually\"."
+    },
+    {
+      "id": "deletion.actually-start",
+      "stage": "deletions",
+      "input": "Actually, I think we should go.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Actually, I think we should go.",
+      "why": "Nothing before the cue."
+    },
+    {
+      "id": "deletion.correction-start",
+      "stage": "deletions",
+      "input": "Correction, the meeting is at 3.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Correction, the meeting is at 3.",
+      "why": "Nothing before the cue."
+    },
+    {
+      "id": "deletion.wait-verb",
+      "stage": "deletions",
+      "input": "Wait for me.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Wait for me.",
+      "why": "Nothing before the cue."
+    },
+    {
+      "id": "deletion.cue-number-words",
+      "stage": "deletions",
+      "input": "make it forty two, sorry, twenty four",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "make it twenty four",
+      "why": "Number words are numbers; this stage does not write them as digits."
+    },
+    {
+      "id": "deletion.cue-unit-words",
+      "stage": "deletions",
+      "input": "Book two tickets, sorry, three.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Book three tickets.",
+      "why": "The unit moves onto the bare repair."
+    },
+    {
+      "id": "deletion.cue-clock",
+      "stage": "deletions",
+      "input": "Pick me up at 8, sorry, 8:30.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Pick me up at 8:30.",
+      "why": "A clock time is a number."
+    },
+    {
+      "id": "deletion.cue-pm",
+      "stage": "deletions",
+      "input": "It's at 3 pm, sorry, 4 pm.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It's at 4 pm.",
+      "why": "A time with the same marker."
+    },
+    {
+      "id": "deletion.cue-make-that",
+      "stage": "deletions",
+      "input": "Print 2 copies, make that 3 copies.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Print 3 copies.",
+      "why": "\"make that\" is a cue."
+    },
+    {
+      "id": "deletion.make-that-verb",
+      "stage": "deletions",
+      "input": "Can you make that happen?",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Can you make that happen?",
+      "why": "No typed repair after \"make that\"."
+    },
+    {
+      "id": "deletion.cue-class-mismatch",
+      "stage": "deletions",
+      "input": "Make it 42, sorry, Tuesday.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Make it 42, sorry, Tuesday.",
+      "why": "A day does not replace a number."
+    },
+    {
+      "id": "deletion.cue-terms",
+      "stage": "deletions",
+      "input": "Deploy it to Tidewell, sorry, to Versell.",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Tidewell"},{"term":"Versell"}]},
+      "expected": "Deploy it to Versell.",
+      "why": "A term replaced by a term."
+    },
+    {
+      "id": "deletion.cue-noun-phrase-number",
+      "stage": "deletions",
+      "input": "Grab the 5 boxes, sorry, the boxes from my desk.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Grab the 5 boxes, sorry, the boxes from my desk.",
+      "why": "Even a noun-phrase repair may not delete a number that nothing replaces."
+    },
+    {
+      "id": "deletion.cue-tomorrow",
+      "stage": "deletions",
+      "input": "Ring me tomorrow, sorry, today if you can.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Ring me today if you can.",
+      "why": "A relative day replaced by a relative day."
+    },
+    {
+      "id": "deletion.cue-month",
+      "stage": "deletions",
+      "input": "Her review is in March, or rather April.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Her review is in April.",
+      "why": "A month replaced by a month."
+    },
+    {
+      "id": "deletion.scratch-that-quoted-button",
+      "stage": "deletions",
+      "input": "The button says scratch that.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "The button says scratch that.",
+      "why": "A cue that is not set off by a pause is ordinary words."
+    },
+    {
+      "id": "deletion.scratch-that-object",
+      "stage": "deletions",
+      "input": "Click the button that says scratch that.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Click the button that says scratch that.",
+      "why": "A cue that is not set off by a pause is ordinary words."
+    },
+    {
+      "id": "deletion.scratch-that-verb",
+      "stage": "deletions",
+      "input": "The cat will scratch that, so move it.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "The cat will scratch that, so move it.",
+      "why": "A cue that is not set off by a pause is ordinary words."
+    },
+    {
+      "id": "deletion.scratch-that-clause",
+      "stage": "deletions",
+      "input": "We should cancel the trip, scratch that, let's just postpone it.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Let's just postpone it.",
+      "why": "A cue set off by pauses takes back its sentence so far."
+    },
+    {
+      "id": "deletion.scratch-that-sentence",
+      "stage": "deletions",
+      "input": "I'll be there at five. Scratch that. I'll be there at six.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I'll be there at six.",
+      "why": "A cue that is its own sentence takes back the sentence before."
+    },
+    {
+      "id": "deletion.scratch-that-end",
+      "stage": "deletions",
+      "input": "Thanks Niamh. Send it to the whole team, scratch that.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Thanks Niamh.",
+      "why": "A cue at the end takes back only its own sentence."
+    },
+    {
+      "id": "deletion.scratch-that-whole-line",
+      "stage": "deletions",
+      "input": "Send it to the whole team, scratch that.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Send it to the whole team, scratch that.",
+      "why": "A line where everything would be deleted is restored."
+    },
+    {
+      "id": "deletion.scratch-that-alone",
+      "stage": "deletions",
+      "input": "Scratch that.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Scratch that.",
+      "why": "Nothing to take back."
+    },
+    {
+      "id": "deletion.scratch-that-negation",
+      "stage": "deletions",
+      "input": "We won't ship on Friday. Scratch that. We ship on Monday.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We ship on Monday.",
+      "why": "An explicit takeback is not limited by the guard."
+    },
+    {
+      "id": "deletion.rephrase",
+      "stage": "deletions",
+      "input": "The results were bad, let me rephrase, the results were not what we hoped.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "The results were not what we hoped.",
+      "why": "\"let me rephrase\" takes back the clause."
+    },
+    {
+      "id": "deletion.de-um",
+      "stage": "deletions",
+      "input": "Wir treffen uns um fünf Uhr.",
+      "options": {"language":"de","format":"plain","dictionary":[]},
+      "expected": "Wir treffen uns um fünf Uhr.",
+      "why": "\"um\" is a German word."
+    },
+    {
+      "id": "deletion.de-er",
+      "stage": "deletions",
+      "input": "Er kommt morgen.",
+      "options": {"language":"de","format":"plain","dictionary":[]},
+      "expected": "Er kommt morgen.",
+      "why": "\"er\" is a German word."
+    },
+    {
+      "id": "deletion.de-uh",
+      "stage": "deletions",
+      "input": "Ich glaube, uh, das passt.",
+      "options": {"language":"de","format":"plain","dictionary":[]},
+      "expected": "Ich glaube, das passt.",
+      "why": "A universal noise goes in any language; the comma rule is English only."
+    },
+    {
+      "id": "deletion.de-stutter",
+      "stage": "deletions",
+      "input": "Ich habe die die Katze gesehen.",
+      "options": {"language":"de","format":"plain","dictionary":[]},
+      "expected": "Ich habe die die Katze gesehen.",
+      "why": "Single-word stutters are English only."
+    },
+    {
+      "id": "deletion.de-two-word-repeat",
+      "stage": "deletions",
+      "input": "ich glaube ich glaube es geht",
+      "options": {"language":"de","format":"plain","dictionary":[]},
+      "expected": "ich glaube ich glaube es geht",
+      "why": "Two-word repeats are English only."
+    },
+    {
+      "id": "deletion.de-long-repeat",
+      "stage": "deletions",
+      "input": "Wir müssen das wir müssen das heute machen.",
+      "options": {"language":"de","format":"plain","dictionary":[]},
+      "expected": "Wir müssen das heute machen.",
+      "why": "An exact repeat of three or more words goes in any language."
+    },
+    {
+      "id": "deletion.de-cue",
+      "stage": "deletions",
+      "input": "Am Dienstag, sorry, am Mittwoch.",
+      "options": {"language":"de","format":"plain","dictionary":[]},
+      "expected": "Am Dienstag, sorry, am Mittwoch.",
+      "why": "Cues are English only."
+    },
+    {
+      "id": "deletion.fr-hmm",
+      "stage": "deletions",
+      "input": "Il est hmm en retard.",
+      "options": {"language":"fr","format":"plain","dictionary":[]},
+      "expected": "Il est en retard.",
+      "why": "A universal noise goes in any language."
+    },
+    {
+      "id": "deletion.fr-cue",
+      "stage": "deletions",
+      "input": "Mardi, sorry, mercredi.",
+      "options": {"language":"fr","format":"plain","dictionary":[]},
+      "expected": "Mardi, sorry, mercredi.",
+      "why": "Cues are English only."
+    },
+    {
+      "id": "deletion.fr-like",
+      "stage": "deletions",
+      "input": "C'était, like, vraiment bien.",
+      "options": {"language":"fr","format":"plain","dictionary":[]},
+      "expected": "C'était, like, vraiment bien.",
+      "why": "Soft fillers are English only."
+    },
+    {
+      "id": "deletion.pt-um",
+      "stage": "deletions",
+      "input": "um dia de sol uh",
+      "options": {"language":"pt","format":"plain","dictionary":[]},
+      "expected": "um dia de sol",
+      "why": "\"um\" is a Portuguese word; \"uh\" is a noise."
+    }
+  ]
+}
