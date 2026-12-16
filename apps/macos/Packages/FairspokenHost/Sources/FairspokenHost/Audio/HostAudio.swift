@@ -202,10 +202,13 @@ public enum DecodePadding {
 
 /// Decides where to cut a stream into segments that are decoded while the client is still
 /// speaking. Parakeet's encoder sees 15 s windows, and a decode of anything up to that takes
-/// 40–80 ms on the Neural Engine, so once 12 s are buffered the audio is cut at the quietest
-/// 20 ms between 7 and 12 s (a pause between words) and that segment is decoded at once.
-/// Only the tail is left for release, which keeps release-to-text near one short decode no
-/// matter how long the dictation.
+/// 40–80 ms on the Neural Engine, so a segment is cut somewhere between 7 and 12 s and decoded
+/// at once. Only the tail is left for release, which keeps release-to-text near one short decode
+/// no matter how long the dictation.
+///
+/// With voice activity, the cut goes in the middle of the longest pause after 7 s as soon as
+/// there is one. Without it, or with no pause by 12 s, the audio is cut at the quietest 20 ms
+/// between 7 and 12 s.
 public struct StreamSegmenter: Sendable {
     public var triggerSeconds = 12.0
     public var earliestCutSeconds = 7.0
@@ -214,9 +217,19 @@ public struct StreamSegmenter: Sendable {
     public init() {}
 
     /// Number of leading samples to cut off as a finished segment, or nil to keep buffering.
-    public func cutPoint(_ samples: ArraySlice<Int16>, sampleRate: Int) -> Int? {
+    /// `activity` covers the whole stream at 16 kHz, and `offset` is where `samples` starts in
+    /// the stream, counted in samples at `sampleRate`.
+    public func cutPoint(_ samples: ArraySlice<Int16>, sampleRate: Int, activity: VoiceActivity? = nil, offset: Int = 0) -> Int? {
         let rate = Double(sampleRate)
         let trigger = Int(triggerSeconds * rate)
+        let earliest = Int(earliestCutSeconds * rate)
+        if let activity, sampleRate > 0, samples.count >= earliest {
+            let to16k = { (position: Int) in Int(Double(position) * Double(VoiceActivity.sampleRate) / rate) }
+            if let cut = activity.pauseCut(earliest: to16k(offset + earliest), latest: to16k(offset + min(samples.count, trigger))) {
+                let local = Int(Double(cut) * rate / Double(VoiceActivity.sampleRate)) - offset
+                if local > 0, local < samples.count { return local }
+            }
+        }
         guard samples.count >= trigger else { return nil }
         let window = max(1, Int(windowSeconds * rate))
         let start = Int(earliestCutSeconds * rate)

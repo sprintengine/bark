@@ -27,6 +27,11 @@ enum TranscriptionSettings {
             listens.append(Row(id: "server", searchText: "Bark Server host test reachable address",
                                view: ServerSummaryRow()))
         }
+        listens.append(Row("Detect speech",
+                           detail: "A small model finds where you speak, so silence and background noise aren't transcribed.",
+                           keywords: "voice activity detection vad silero silence noise trim nothing heard") {
+            SettingSwitch(label: "Detect speech", isOn: model.setting(\.voiceActivityDetection))
+        })
         var sections = [
             Section("Where Bark listens", rows: listens),
             Section("Model", trailing: AnyView(
