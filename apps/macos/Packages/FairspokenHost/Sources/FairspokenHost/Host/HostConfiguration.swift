@@ -35,6 +35,11 @@ public struct HostConfiguration: Codable, Sendable, Equatable {
     public var displayName = ""
     /// Hold an IOPM assertion against idle sleep while serving.
     public var preventSleep = true
+    /// Find speech with Silero VAD: a stream in which it hears no speech is answered with no
+    /// text, the silence around the speech is trimmed before decoding, and long streams are cut
+    /// at its pauses. Off, or without the model, the server decodes everything as before. The
+    /// same key as the Rust host's.
+    public var vadEnabled = true
     /// Download links for models, by model id: an archive of the model's Core ML files
     /// (`ModelLink`). A model without one uses the standard download. `FAIRSPOKEN_MODEL_LINKS`
     /// sets links for a run, over these.
@@ -44,7 +49,7 @@ public struct HostConfiguration: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case maxActiveStreams, maxRecordingSeconds, useGpu, workerModels, workerCount, queueCapacity
-        case bindAddress, port, token, pairingPassword, preventSleep, modelLinks
+        case bindAddress, port, token, pairingPassword, preventSleep, vadEnabled, modelLinks
         case displayName = "name"
     }
 
@@ -63,6 +68,7 @@ public struct HostConfiguration: Codable, Sendable, Equatable {
         pairingPassword = try c.decodeIfPresent(String.self, forKey: .pairingPassword) ?? d.pairingPassword
         displayName = try c.decodeIfPresent(String.self, forKey: .displayName) ?? d.displayName
         preventSleep = try c.decodeIfPresent(Bool.self, forKey: .preventSleep) ?? d.preventSleep
+        vadEnabled = try c.decodeIfPresent(Bool.self, forKey: .vadEnabled) ?? d.vadEnabled
         modelLinks = try c.decodeIfPresent([String: String].self, forKey: .modelLinks) ?? d.modelLinks
     }
 
@@ -82,6 +88,7 @@ public struct HostConfiguration: Codable, Sendable, Equatable {
         if !pairingPassword.isEmpty { try c.encode(pairingPassword, forKey: .pairingPassword) }
         if !displayName.isEmpty { try c.encode(displayName, forKey: .displayName) }
         try c.encode(preventSleep, forKey: .preventSleep)
+        try c.encode(vadEnabled, forKey: .vadEnabled)
         if !modelLinks.isEmpty { try c.encode(modelLinks, forKey: .modelLinks) }
     }
 

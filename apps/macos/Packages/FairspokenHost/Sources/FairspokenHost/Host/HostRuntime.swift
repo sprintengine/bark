@@ -1,3 +1,4 @@
+import FairspokenCore
 import Foundation
 import Synchronization
 
@@ -23,6 +24,7 @@ public final class HostRuntime: Sendable {
     public let pairingLimiter: PairingLimiter
     let queue: JobQueue
     private let live: Mutex<HostLiveSettings>
+    private let vadEnabled: Mutex<Bool>
     private let access: Mutex<HostCredentials>
     private let name: Mutex<String>
     private let configURL: URL?
@@ -56,6 +58,7 @@ public final class HostRuntime: Sendable {
         name = Mutex(config.displayName.isEmpty ? MachineName.current() : config.displayName)
         metrics = HostMetrics(workerCount: config.workerCount, queueCapacity: config.queueCapacity)
         queue = JobQueue(capacity: config.queueCapacity)
+        vadEnabled = Mutex(config.vadEnabled)
         live = Mutex(HostLiveSettings(maxActiveStreams: config.maxActiveStreams, maxRecordingSeconds: config.maxRecordingSeconds,
                                       useGpu: config.useGpu, workerModels: config.workerModels))
         refreshModelSizes()
@@ -75,6 +78,24 @@ public final class HostRuntime: Sendable {
     public func setDisplayName(_ next: String) {
         let clean = HostConfiguration.cleanName(next)
         name.withLock { $0 = clean ?? MachineName.current() }
+    }
+
+    /// Whether new jobs find speech with the voice activity model (`vadEnabled`). A job already
+    /// running keeps the choice it started with.
+    public var voiceActivityEnabled: Bool { vadEnabled.withLock { $0 } }
+
+    public func setVoiceActivityEnabled(_ on: Bool) { vadEnabled.withLock { $0 = on } }
+
+    /// A voice activity pass for one job, or nil when it is turned off or the model isn't ready,
+    /// in which case the job is decoded whole and cut by loudness, as before.
+    private func voiceActivityAnalyzer(job: UInt64) -> VoiceActivityAnalyzer? {
+        guard voiceActivityEnabled, let model = backend.voiceActivity else { return nil }
+        let analyzer = VoiceActivityAnalyzer(model: model)
+        if let failure = analyzer.failure {
+            voiceActivityLog.error("Job \(job): voice activity detection is off for this job; \(failure, privacy: .public)")
+            return nil
+        }
+        return analyzer
     }
 
     public func setLiveChangeHandler(_ handler: (@Sendable (HostLiveSettings) -> Void)?) {
@@ -381,10 +402,13 @@ public final class HostRuntime: Sendable {
             metrics.workerModelReady(index, model: model)
             switch job.audio {
             case .recording(let recording):
-                result = .success(try await decode(Resampler.to16k(recording.samples[...], sampleRate: recording.sampleRate),
-                                                   worker: index, language: job.language))
+                let samples = Resampler.to16k(recording.samples[...], sampleRate: recording.sampleRate)
+                let analyzer = voiceActivityAnalyzer(job: job.id)
+                analyzer?.append(samples)
+                logFailure(analyzer, job: job.id)
+                result = .success(try await decodeSpeech(samples, at: 0, activity: analyzer?.result, worker: index, language: job.language) ?? "")
             case .stream(let feed):
-                let streamed = try await transcribeStream(feed, worker: index, language: job.language)
+                let streamed = try await transcribeStream(feed, job: job.id, worker: index, language: job.language)
                 duration = streamed.duration
                 // Report the wait after the client stopped sending, not the time spent listening.
                 started = streamed.uploadFinishedAt
@@ -425,14 +449,41 @@ public final class HostRuntime: Sendable {
         var uploadFinishedAt: ContinuousClock.Instant
     }
 
+    /// Decodes the speech in `samples16k`, which starts `start` samples (16 kHz) into the job's
+    /// audio. With voice activity the silence before and after the speech is trimmed off, and a
+    /// part with no speech at all isn't decoded (nil). Without it, the whole part is decoded.
+    private func decodeSpeech(_ samples16k: [Float], at start: Int, activity: VoiceActivity?, worker: Int, language: String) async throws -> String? {
+        guard let activity else { return try await decode(samples16k, worker: worker, language: language) }
+        guard let range = activity.speechRange(in: start..<(start + samples16k.count)) else { return nil }
+        let lower = max(0, range.lowerBound - start)
+        let upper = min(samples16k.count, range.upperBound - start)
+        guard lower < upper else { return nil }
+        return try await decode(Array(samples16k[lower..<upper]), worker: worker, language: language)
+    }
+
+    private func logFailure(_ analyzer: VoiceActivityAnalyzer?, job: UInt64) {
+        guard let failure = analyzer?.failure else { return }
+        voiceActivityLog.error("Job \(job): voice activity detection stopped, so this job is decoded whole; \(failure, privacy: .public)")
+    }
+
     /// Decodes a live stream in segments while the client speaks (see `StreamSegmenter`),
-    /// leaving only the tail for after the upload ends.
-    private func transcribeStream(_ feed: StreamFeed, worker: Int, language: String) async throws -> StreamedTranscript {
+    /// leaving only the tail for after the upload ends. With voice activity, segments are cut
+    /// at pauses, a segment without speech is skipped, and the silence around the speech in
+    /// each one is trimmed, so a stream in which nobody spoke comes back as no text.
+    private func transcribeStream(_ feed: StreamFeed, job: UInt64, worker: Int, language: String) async throws -> StreamedTranscript {
         let segmenter = StreamSegmenter()
+        let analyzer = voiceActivityAnalyzer(job: job)
         var pending: [Int16] = []
+        // Samples (at the stream's rate) already cut off into segments: where `pending` starts.
+        var consumed = 0
         var rate = 16_000
         var total = 0
         var texts: [String] = []
+        func keep(_ text: String?) {
+            let clean = (text ?? "").trimmingCharacters(in: .whitespaces)
+            if !clean.isEmpty { texts.append(clean) }
+        }
+        func position16k(_ position: Int) -> Int { Int(Double(position) * Double(VoiceActivity.sampleRate) / Double(max(1, rate))) }
         for await input in feed.stream {
             switch input {
             case .abort:
@@ -441,19 +492,25 @@ public final class HostRuntime: Sendable {
                 rate = sampleRate
                 total += samples.count
                 pending += samples
-                if let cut = segmenter.cutPoint(pending[...], sampleRate: rate) {
+                if let analyzer, analyzer.failure == nil {
+                    analyzer.append(Resampler.to16k(samples[...], sampleRate: rate))
+                    logFailure(analyzer, job: job)
+                }
+                let activity = analyzer?.result
+                if let cut = segmenter.cutPoint(pending[...], sampleRate: rate, activity: activity, offset: consumed) {
                     let segment = Resampler.to16k(pending[..<cut], sampleRate: rate)
+                    let start = position16k(consumed)
                     pending.removeFirst(cut)
-                    let text = try await decode(segment, worker: worker, language: language)
-                    if !text.trimmingCharacters(in: .whitespaces).isEmpty { texts.append(text.trimmingCharacters(in: .whitespaces)) }
+                    consumed += cut
+                    keep(try await decodeSpeech(segment, at: start, activity: activity, worker: worker, language: language))
                 }
             }
         }
         if Task.isCancelled { throw StreamAborted() }
         let finishedAt = feed.endedAt ?? ContinuousClock.now
         if !pending.isEmpty {
-            let text = try await decode(Resampler.to16k(pending[...], sampleRate: rate), worker: worker, language: language)
-            if !text.trimmingCharacters(in: .whitespaces).isEmpty { texts.append(text.trimmingCharacters(in: .whitespaces)) }
+            keep(try await decodeSpeech(Resampler.to16k(pending[...], sampleRate: rate), at: position16k(consumed),
+                                        activity: analyzer?.result, worker: worker, language: language))
         }
         return StreamedTranscript(text: texts.joined(separator: " "), duration: Double(total) / Double(max(1, rate)), uploadFinishedAt: finishedAt)
     }
