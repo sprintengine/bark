@@ -151,7 +151,8 @@ public struct VoiceActivity: Sendable, Equatable {
         return closedSegments + [start..<(fallStart ?? frameCount)]
     }
 
-    /// True when any speech was found. This is the "no speech heard" gate.
+    /// True when any speech was found. `RecordingGate` calls a recording silent only when this
+    /// is false and the energy thresholds hear nothing either.
     public var hasSpeech: Bool { speechStart != nil || !closedSegments.isEmpty }
 
     /// The first sample that hasn't been analysed yet.

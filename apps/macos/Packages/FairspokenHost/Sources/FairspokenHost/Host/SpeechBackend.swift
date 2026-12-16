@@ -42,7 +42,7 @@ public protocol HostSpeechBackend: Sendable {
     func download(_ model: String, progress: @escaping @Sendable (ModelDownloadStage, Int) -> Void) async throws
     func delete(_ model: String) throws
     /// The voice activity model, when it is ready (Silero VAD in Bark Server). Nil means the
-    /// energy rules decide, as they do when `vadEnabled` is off.
+    /// energy rules decide, as they do when `voiceActivityDetection` is off.
     var voiceActivity: (any VoiceActivityModel)? { get }
 }
 
@@ -78,6 +78,8 @@ public final class StubSpeechBackend: HostSpeechBackend, @unchecked Sendable {
     /// Refuses shorter audio the way FluidAudio does (0 accepts anything).
     public var minimumSamples = 0
     public private(set) var transcribeCalls: [(worker: Int, samples: Int)] = []
+    /// What every transcription returns instead of the length report, when set.
+    public var cannedText: String?
     /// What `voiceActivity` returns (nil by default, as with no model installed).
     public var voiceActivityModel: (any VoiceActivityModel)?
     public var voiceActivity: (any VoiceActivityModel)? { lock.withLock { voiceActivityModel } }
@@ -117,6 +119,7 @@ public final class StubSpeechBackend: HostSpeechBackend, @unchecked Sendable {
         if transcribeDelay > .zero { try await Task.sleep(for: transcribeDelay) }
         let fail = lock.withLock { () -> Bool in defer { failNextTranscription = false }; return failNextTranscription }
         if fail { throw NSError(domain: "stub", code: 1, userInfo: [NSLocalizedDescriptionKey: "Stub transcription failed"]) }
+        if let canned = lock.withLock({ cannedText }) { return canned }
         return String(format: "Stub transcript of %.2f seconds.", Double(samples16k.count) / 16_000)
     }
 

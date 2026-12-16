@@ -83,7 +83,8 @@ struct VoiceActivityMeasurementTests {
             let oldWhole = oldGate == .accept ? try await engine.transcribe(samples, options: .init()).text : ""
             let oldDecodeMs = Double((ContinuousClock.now - clock) / .microseconds(1)) / 1000
             clock = ContinuousClock.now
-            let newWhole = newGate == .accept ? try await engine.transcribe(trimmed, options: .init()).text : ""
+            var newWhole = newGate == .accept ? try await engine.transcribe(trimmed, options: .init()).text : ""
+            if FillerChunk.isLoneFiller(newWhole) { newWhole = "" }
             let newDecodeMs = Double((ContinuousClock.now - clock) / .microseconds(1)) / 1000
             let (oldSegmented, oldCuts) = try await Self.segmented(samples, engine: engine, model: nil)
             let (newSegmented, newCuts) = try await Self.segmented(samples, engine: engine, model: model)
@@ -111,11 +112,15 @@ struct VoiceActivityMeasurementTests {
         func decode(_ range: Range<Int>, _ activity: VoiceActivity?) async throws {
             var part = range
             if let activity {
-                guard let speech = activity.speechRange(in: range) else { return }
-                part = speech
+                if let speech = activity.speechRange(in: range) {
+                    part = speech
+                } else if RecordingGate.isEnergySilent(AudioStats(samples: Array(samples[range]), sampleRate: 16_000)) {
+                    return
+                }
             }
             let text = try await engine.transcribe(Array(samples[part]), options: .init()).text
-            if !text.isEmpty { texts.append(text) }
+            // Bark Server drops a segment that is a lone filler; the energy rules alone never did.
+            if !text.isEmpty, model == nil || !FillerChunk.isLoneFiller(text) { texts.append(text) }
         }
         while arrived < samples.count {
             let next = min(samples.count, arrived + 1_600)

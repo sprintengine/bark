@@ -146,9 +146,9 @@ struct ConfigurationView: View {
                 }
             }
             SettingsRow("Detect speech", detail: "A small model finds where people speak, so silence and background noise aren't transcribed.") {
-                Toggle("Detect speech", isOn: Binding(get: { controller.configuration.vadEnabled }, set: {
-                    controller.setVadEnabled($0)
-                    draft.vadEnabled = $0
+                Toggle("Detect speech", isOn: Binding(get: { controller.configuration.voiceActivityDetection }, set: {
+                    controller.setVoiceActivityDetection($0)
+                    draft.voiceActivityDetection = $0
                 }))
                 .toggleStyle(.settingsSwitch).labelsHidden()
             }

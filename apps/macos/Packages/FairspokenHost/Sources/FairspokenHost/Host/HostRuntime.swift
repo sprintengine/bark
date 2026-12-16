@@ -24,7 +24,7 @@ public final class HostRuntime: Sendable {
     public let pairingLimiter: PairingLimiter
     let queue: JobQueue
     private let live: Mutex<HostLiveSettings>
-    private let vadEnabled: Mutex<Bool>
+    private let voiceActivityOn: Mutex<Bool>
     private let access: Mutex<HostCredentials>
     private let name: Mutex<String>
     private let configURL: URL?
@@ -58,7 +58,7 @@ public final class HostRuntime: Sendable {
         name = Mutex(config.displayName.isEmpty ? MachineName.current() : config.displayName)
         metrics = HostMetrics(workerCount: config.workerCount, queueCapacity: config.queueCapacity)
         queue = JobQueue(capacity: config.queueCapacity)
-        vadEnabled = Mutex(config.vadEnabled)
+        voiceActivityOn = Mutex(config.voiceActivityDetection)
         live = Mutex(HostLiveSettings(maxActiveStreams: config.maxActiveStreams, maxRecordingSeconds: config.maxRecordingSeconds,
                                       useGpu: config.useGpu, workerModels: config.workerModels))
         refreshModelSizes()
@@ -80,11 +80,11 @@ public final class HostRuntime: Sendable {
         name.withLock { $0 = clean ?? MachineName.current() }
     }
 
-    /// Whether new jobs find speech with the voice activity model (`vadEnabled`). A job already
+    /// Whether new jobs find speech with the voice activity model (`voiceActivityDetection`). A job already
     /// running keeps the choice it started with.
-    public var voiceActivityEnabled: Bool { vadEnabled.withLock { $0 } }
+    public var voiceActivityEnabled: Bool { voiceActivityOn.withLock { $0 } }
 
-    public func setVoiceActivityEnabled(_ on: Bool) { vadEnabled.withLock { $0 = on } }
+    public func setVoiceActivityEnabled(_ on: Bool) { voiceActivityOn.withLock { $0 = on } }
 
     /// A voice activity pass for one job, or nil when it is turned off or the model isn't ready,
     /// in which case the job is decoded whole and cut by loudness, as before.
@@ -450,15 +450,27 @@ public final class HostRuntime: Sendable {
     }
 
     /// Decodes the speech in `samples16k`, which starts `start` samples (16 kHz) into the job's
-    /// audio. With voice activity the silence before and after the speech is trimmed off, and a
-    /// part with no speech at all isn't decoded (nil). Without it, the whole part is decoded.
+    /// audio. With voice activity the silence before and after the speech is trimmed off. A part
+    /// in which the model hears no speech is skipped (nil) only when the energy thresholds hear
+    /// nothing either; otherwise all of it is decoded and the disagreement logged, since losing
+    /// a whisper is worse than decoding some noise. Without voice activity, the whole part is
+    /// decoded. A lone filler ("Uh.") that noise decodes to is dropped (`FillerChunk`).
     private func decodeSpeech(_ samples16k: [Float], at start: Int, activity: VoiceActivity?, worker: Int, language: String) async throws -> String? {
-        guard let activity else { return try await decode(samples16k, worker: worker, language: language) }
-        guard let range = activity.speechRange(in: start..<(start + samples16k.count)) else { return nil }
-        let lower = max(0, range.lowerBound - start)
-        let upper = min(samples16k.count, range.upperBound - start)
-        guard lower < upper else { return nil }
-        return try await decode(Array(samples16k[lower..<upper]), worker: worker, language: language)
+        var part = samples16k[...]
+        if let activity {
+            if let range = activity.speechRange(in: start..<(start + samples16k.count)) {
+                let lower = max(0, range.lowerBound - start)
+                let upper = min(samples16k.count, range.upperBound - start)
+                if lower < upper { part = samples16k[lower..<upper] }
+            } else if RecordingGate.isEnergySilent(AudioStats(samples: samples16k, sampleRate: 16_000)) {
+                return nil
+            } else {
+                voiceActivityLog.notice("The model heard no speech in a \(Double(samples16k.count) / 16_000, format: .fixed(precision: 1)) s segment that the energy thresholds say holds sound, so it is decoded anyway")
+            }
+        }
+        guard !part.isEmpty else { return nil }
+        let text = try await decode(Array(part), worker: worker, language: language)
+        return FillerChunk.isLoneFiller(text) ? nil : text
     }
 
     private func logFailure(_ analyzer: VoiceActivityAnalyzer?, job: UInt64) {

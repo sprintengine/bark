@@ -122,11 +122,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// The subset of `vocabularyHints` the edit watcher added, shown with a "Learned" marker. A
     /// separate list keeps `vocabularyHints` a plain string array for every other reader.
     public var learnedVocabularyHints: [String] = []
-    /// Find speech with a voice activity model (Silero VAD) rather than by loudness alone: it
-    /// decides that a recording held no speech, trims the silence before and after it, and
-    /// picks the pauses where long dictations are cut. Off, or when the model is missing or
-    /// fails, the energy thresholds decide as before (`vad_enabled` in Rust, on by default).
-    public var vadEnabled = true
+    /// Find speech with a voice activity model (Silero VAD) as well as by loudness: a recording
+    /// is "Nothing heard" when both hear no speech, the silence before and after the speech is
+    /// trimmed, and long dictations are cut at its pauses. Off, or when the model is missing or
+    /// fails, the energy thresholds decide as before (`voice_activity_detection` in Rust, on by default).
+    public var voiceActivityDetection = true
 
     // Mac-only (ignored by the Rust app).
     /// Download links for models, by model id (`SpeechModelCatalog`): an archive of the model's
@@ -200,7 +200,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         trainingCapture = c.lenient(Bool.self, .trainingCapture) ?? d.trainingCapture
         learnFromEdits = c.lenient(Bool.self, .learnFromEdits) ?? d.learnFromEdits
         learnedVocabularyHints = c.lenient([String].self, .learnedVocabularyHints) ?? d.learnedVocabularyHints
-        vadEnabled = c.lenient(Bool.self, .vadEnabled) ?? d.vadEnabled
+        voiceActivityDetection = c.lenient(Bool.self, .voiceActivityDetection) ?? d.voiceActivityDetection
         modelLinks = c.lenient([String: String].self, .modelLinks) ?? d.modelLinks
         restoreClipboard = c.lenient(Bool.self, .restoreClipboard) ?? d.restoreClipboard
         trainingDataFolder = c.lenient(String.self, .trainingDataFolder) ?? d.trainingDataFolder

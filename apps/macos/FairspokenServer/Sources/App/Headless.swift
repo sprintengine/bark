@@ -48,7 +48,7 @@ nonisolated enum HeadlessServer {
             + " · \(config.workerCount) worker(s) · \(config.workerModels.joined(separator: ", "))"
             + (host.runtime.authToken == nil ? " · no token (every client is allowed)" : " · token required")
             + " · \"\(host.runtime.displayName)\" pairing " + (host.runtime.pairingEnabled ? "on" : "off"))
-        if config.vadEnabled { SileroVAD.shared.prepareInBackground() }
+        if config.voiceActivityDetection { SileroVAD.shared.prepareInBackground() }
         let sleepGuard = SleepGuard()
         if config.preventSleep { sleepGuard.hold(reason: "\(ServerInfo.displayName) is serving transcription requests") }
 

@@ -39,8 +39,8 @@ struct VoiceActivityHostTests {
         return { (first..<last).contains($0) }
     }
 
-    func streamRequest(_ h: Harness, seconds: Double) async -> ParsedResponse? {
-        let samples = TestAudio.samples(seconds: seconds)
+    func streamRequest(_ h: Harness, seconds: Double, silent: Bool = false) async -> ParsedResponse? {
+        let samples = silent ? [Int16](repeating: 0, count: Int(seconds * 16_000)) : TestAudio.samples(seconds: seconds)
         let (pipe, task) = h.connect()
         pipe.write("POST /v1/transcriptions/stream HTTP/1.1\r\nHost: t\r\nAuthorization: Bearer secret\r\nTransfer-Encoding: chunked\r\nContent-Type: \(StreamFrameCodec.contentType)\r\nConnection: close\r\n\r\n")
         for start in stride(from: 0, to: samples.count, by: 1_600) {
@@ -53,20 +53,21 @@ struct VoiceActivityHostTests {
         return ParsedResponse.parse(pipe.outputText)
     }
 
-    func wavRequest(_ h: Harness, seconds: Double) async -> ParsedResponse {
-        let wav = WAVFile.encode(TestAudio.samples(seconds: seconds), sampleRate: 16_000)
+    func wavRequest(_ h: Harness, seconds: Double, silent: Bool = false) async -> ParsedResponse {
+        let samples = silent ? [Int16](repeating: 0, count: Int(seconds * 16_000)) : TestAudio.samples(seconds: seconds)
+        let wav = WAVFile.encode(samples, sampleRate: 16_000)
         return await h.request("POST", "/v1/transcriptions", headers: ["Content-Type": "audio/wav"], body: [UInt8](wav))
     }
 
-    @Test func aStreamWithNoSpeechIsNotDecoded() async throws {
+    @Test func aStreamWithNoSpeechAndNoSoundIsNotDecoded() async throws {
         let h = Harness()
         h.backend.voiceActivityModel = ScriptedModel(speech: { _ in false })
         await h.startWorkers()
-        let response = try #require(await streamRequest(h, seconds: 3))
+        let response = try #require(await streamRequest(h, seconds: 3, silent: true))
         #expect(response.status == 200)
         #expect(response.json["text"] as? String == "")
         #expect(h.backend.transcribeCalls.isEmpty)
-        let wav = await wavRequest(h, seconds: 2)
+        let wav = await wavRequest(h, seconds: 2, silent: true)
         #expect(wav.status == 200)
         #expect(wav.json["text"] as? String == "")
         #expect(h.backend.transcribeCalls.isEmpty)
@@ -107,6 +108,35 @@ struct VoiceActivityHostTests {
         await h.shutdown()
     }
 
+    /// The model hears nothing, but the energy thresholds hear sound: a whisper the model missed
+    /// is worth more than the noise it costs to decode, so it is all decoded.
+    @Test func soundTheModelCallsSilentIsDecodedAnyway() async throws {
+        let h = Harness()
+        h.backend.voiceActivityModel = ScriptedModel(speech: { _ in false })
+        await h.startWorkers()
+        let response = try #require(await streamRequest(h, seconds: 3))
+        #expect(response.status == 200)
+        #expect(h.backend.transcribeCalls.map(\.samples) == [48_000])
+        let wav = await wavRequest(h, seconds: 2)
+        #expect(wav.status == 200)
+        #expect(h.backend.transcribeCalls.map(\.samples) == [48_000, 32_000])
+        await h.shutdown()
+    }
+
+    @Test func aSegmentThatDecodesToALoneFillerIsDropped() async throws {
+        let h = Harness()
+        h.backend.voiceActivityModel = ScriptedModel(speech: { _ in true })
+        h.backend.cannedText = "Uh."
+        await h.startWorkers()
+        let filler = try #require(await streamRequest(h, seconds: 2))
+        #expect(filler.status == 200)
+        #expect(filler.json["text"] as? String == "")
+        h.backend.cannedText = "Yeah."
+        let yeah = try #require(await streamRequest(h, seconds: 2))
+        #expect(yeah.json["text"] as? String == "Yeah.")
+        await h.shutdown()
+    }
+
     @Test func aModelThatFailsMidStreamDecodesEverything() async throws {
         let h = Harness()
         h.backend.voiceActivityModel = ScriptedModel(speech: { _ in false }, failAfter: 20)
@@ -128,14 +158,24 @@ struct VoiceActivityHostTests {
         await h.shutdown()
     }
 
+    @Test func theEnvironmentSeedsTheSettingOnAFirstBootOnly() throws {
+        let off = ["FAIRSPOKEN_HOST_VAD": "0"]
+        let known: Set<String> = [HostConfiguration.defaultModel]
+        #expect(try HostConfigurationStore.resolve(file: nil, environment: off, knownModels: known).voiceActivityDetection == false)
+        #expect(try HostConfigurationStore.resolve(file: nil, environment: ["FAIRSPOKEN_HOST_VAD": "true"], knownModels: known).voiceActivityDetection)
+        #expect(try HostConfigurationStore.resolve(file: nil, environment: [:], knownModels: known).voiceActivityDetection)
+        // A saved file wins, as in the Rust host.
+        #expect(try HostConfigurationStore.resolve(file: HostConfiguration(), environment: off, knownModels: known).voiceActivityDetection)
+    }
+
     @Test func theSettingIsSavedUnderRustsName() throws {
         var config = HostConfiguration()
-        #expect(config.vadEnabled)
-        config.vadEnabled = false
+        #expect(config.voiceActivityDetection)
+        config.voiceActivityDetection = false
         let data = try JSONEncoder().encode(config)
         let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(json["vadEnabled"] as? Bool == false)
-        #expect(try JSONDecoder().decode(HostConfiguration.self, from: data).vadEnabled == false)
-        #expect(try JSONDecoder().decode(HostConfiguration.self, from: Data("{}".utf8)).vadEnabled)
+        #expect(json["voiceActivityDetection"] as? Bool == false)
+        #expect(try JSONDecoder().decode(HostConfiguration.self, from: data).voiceActivityDetection == false)
+        #expect(try JSONDecoder().decode(HostConfiguration.self, from: Data("{}".utf8)).voiceActivityDetection)
     }
 }

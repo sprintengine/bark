@@ -30,7 +30,7 @@ enum TranscriptionSettings {
         listens.append(Row("Detect speech",
                            detail: "A small model finds where you speak, so silence and background noise aren't transcribed.",
                            keywords: "voice activity detection vad silero silence noise trim nothing heard") {
-            SettingSwitch(label: "Detect speech", isOn: model.setting(\.vadEnabled))
+            SettingSwitch(label: "Detect speech", isOn: model.setting(\.voiceActivityDetection))
         })
         var sections = [
             Section("Where Bark listens", rows: listens),

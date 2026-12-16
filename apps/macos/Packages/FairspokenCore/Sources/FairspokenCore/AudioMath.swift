@@ -21,11 +21,11 @@ public struct AudioStats: Equatable, Sendable {
 /// Rejects recordings that cannot contain a dictation, with the Rust app's thresholds
 /// (`MIN_RECORDING_SECONDS`, `SILENCE_RMS_THRESHOLD`, `SILENCE_PEAK_THRESHOLD` in lib.rs).
 ///
-/// The energy thresholds only catch a microphone that heard nothing at all. A fan, traffic or
-/// a busy room is loud enough to pass them, and the speech model then tends to make words up
-/// from the noise. So when voice activity detection ran on the recording, a recording in which
-/// it found no speech is silent too. When it didn't run (turned off, the model missing or
-/// failed), the energy thresholds decide alone, as before.
+/// With voice activity detection, a recording is silent only when the model and the energy
+/// thresholds both find no speech in it. Losing a whispered dictation is worse than decoding
+/// some background noise, so when the model hears nothing but the energy thresholds hear
+/// sound, the recording is transcribed anyway and the disagreement is logged. When the model
+/// didn't run (turned off, missing or failed), the energy thresholds decide alone, as before.
 public enum RecordingGate {
     public static let minimumSeconds = 0.35
     public static let silenceRMS: Float = 0.001
@@ -39,9 +39,18 @@ public enum RecordingGate {
 
     public static func evaluate(_ stats: AudioStats, speech: VoiceActivity? = nil) -> Verdict {
         if stats.durationSeconds < minimumSeconds { return .tooShort }
-        if stats.rms < silenceRMS && stats.peak < silencePeak { return .silent }
-        if let speech, !speech.hasSpeech { return .silent }
-        return .accept
+        let energySilent = isEnergySilent(stats)
+        guard let speech, !speech.hasSpeech else { return speech == nil && energySilent ? .silent : .accept }
+        if !energySilent {
+            voiceActivityLog.notice("The model heard no speech in \(stats.durationSeconds, format: .fixed(precision: 1)) s of audio that the energy thresholds say holds sound, so it is transcribed anyway")
+            return .accept
+        }
+        return .silent
+    }
+
+    /// True when the energy thresholds hear nothing: the old gate on its own.
+    public static func isEnergySilent(_ stats: AudioStats) -> Bool {
+        stats.rms < silenceRMS && stats.peak < silencePeak
     }
 }
 

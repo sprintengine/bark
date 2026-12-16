@@ -187,7 +187,7 @@ final class AppModel {
         }
         applyFnSetting()
         // Silero VAD is under a megabyte: fetched once per Mac, loaded in the background.
-        if settings.settings.vadEnabled { SileroVAD.shared.prepareInBackground() }
+        if settings.settings.voiceActivityDetection { SileroVAD.shared.prepareInBackground() }
         pending.start()
         if settings.settings.transcriptionLocation == .remoteHost { hostStatus.refresh() }
         #if DEBUG

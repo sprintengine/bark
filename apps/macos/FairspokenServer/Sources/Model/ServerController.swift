@@ -164,7 +164,7 @@ final class ServerController {
             runState = .running
             applySleepGuard()
             applyModelLinks()
-            if config.vadEnabled { SileroVAD.shared.prepareInBackground() }
+            if config.voiceActivityDetection { SileroVAD.shared.prepareInBackground() }
             Self.log.info("Serving on \(config.bindAddr, privacy: .public)")
         } catch HTTPListener.ListenError.portInUse(_, let port) {
             let conflict = PortConflict(port: Int(port), owner: await PortOwner.name(listeningOn: Int(port)))
@@ -363,9 +363,9 @@ final class ServerController {
     }
 
     /// Turns voice activity detection on or off for the jobs that start from now on.
-    func setVadEnabled(_ on: Bool) {
+    func setVoiceActivityDetection(_ on: Bool) {
         var next = configuration
-        next.vadEnabled = on
+        next.voiceActivityDetection = on
         try? HostConfigurationStore.save(next, to: configURL)
         configuration = next
         runtime?.setVoiceActivityEnabled(on)

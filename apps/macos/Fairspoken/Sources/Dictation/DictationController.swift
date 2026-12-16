@@ -493,7 +493,7 @@ final class DictationController {
         let live: @Sendable () async throws -> TranscriptionOutput = { [weak self] in
             do {
                 if placement == .neuralEngine { try await self?.waitForEngine() }
-                return try await session.finish(allSamples: decodeSamples)
+                return Self.withoutLoneFiller(try await session.finish(allSamples: decodeSamples), id: id)
             } catch {
                 // The engine never became ready, or the dictation was cancelled: stop the
                 // session's live decoding too.
@@ -648,7 +648,7 @@ final class DictationController {
                 if placement == .neuralEngine { try await self?.waitForEngine() }
                 // Cancelled while the model loaded: never start decoding.
                 guard !Task.isCancelled, self?.measuredRun == run else { return }
-                result = .success(try await session.finish(allSamples: placement == .neuralEngine ? Self.trimmed(samples, activity, id: id) : samples))
+                result = .success(Self.withoutLoneFiller(try await session.finish(allSamples: placement == .neuralEngine ? Self.trimmed(samples, activity, id: id) : samples), id: id))
             } catch {
                 session.cancel()
                 result = .failure(error)
@@ -817,7 +817,7 @@ final class DictationController {
     /// Voice activity for the recording about to start, or nil when it's off or Silero isn't
     /// ready yet (the energy rules then decide, as they always did).
     private func makeVoiceActivity(_ s: AppSettings) -> VoiceActivityTracker? {
-        guard s.vadEnabled else { return nil }
+        guard s.voiceActivityDetection else { return nil }
         guard let model = voiceActivityModel() else {
             Self.log.notice("Silero VAD isn't ready; this recording uses the energy rules")
             return nil
@@ -843,6 +843,16 @@ final class DictationController {
             log.info("Dictation \(id): trimmed \(cut, format: .fixed(precision: 2)) s of silence before decoding")
         }
         return Array(kept)
+    }
+
+    /// No text when the whole transcript is a lone filler ("Uh."), which is what noise that
+    /// reaches the model tends to decode to (`FillerChunk`). The dictation is then "Nothing heard".
+    private nonisolated static func withoutLoneFiller(_ output: TranscriptionOutput, id: Int) -> TranscriptionOutput {
+        guard FillerChunk.isLoneFiller(output.text) else { return output }
+        voiceActivityLog.info("Dictation \(id): the transcript was a lone filler, so nothing was heard")
+        var empty = output
+        empty.text = ""
+        return empty
     }
 
     private func liveSession(options: TranscriptionRequestOptions, voiceActivity: VoiceActivityTracker?) -> any TranscriptionSession {

@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import FairspokenCore
 
@@ -78,20 +79,52 @@ struct VoiceActivityTests {
 
     // MARK: The gate
 
-    @Test func noSpeechIsSilentEvenWhenTheRecordingIsLoud() {
+    @Test func silentOnlyWhenTheModelAndTheEnergyThresholdsAgree() {
         let loud = AudioStats(samples: [Float](repeating: 0.2, count: 32_000), sampleRate: 16_000)
-        #expect(RecordingGate.evaluate(loud) == .accept)
-        #expect(RecordingGate.evaluate(loud, speech: Self.activity(Self.run([(0.1, 62)]))) == .silent)
-        #expect(RecordingGate.evaluate(loud, speech: Self.activity(Self.run([(0.1, 20), (0.9, 3), (0.1, 39)]))) == .accept)
+        let quiet = AudioStats(samples: [Float](repeating: 0.0005, count: 32_000), sampleRate: 16_000)
+        let none = Self.activity(Self.run([(0.1, 62)]))
+        let some = Self.activity(Self.run([(0.1, 20), (0.9, 3), (0.1, 39)]))
+        // Both hear nothing: silent.
+        #expect(RecordingGate.evaluate(quiet, speech: none) == .silent)
+        // The model hears nothing but there is sound: it could be a whisper, so it is transcribed.
+        #expect(RecordingGate.evaluate(loud, speech: none) == .accept)
+        // The model hears speech in what the energy thresholds call silence: a whisper on a quiet
+        // microphone, transcribed.
+        #expect(RecordingGate.evaluate(quiet, speech: some) == .accept)
+        #expect(RecordingGate.evaluate(loud, speech: some) == .accept)
     }
 
     @Test func withoutVoiceActivityTheEnergyRulesDecide() {
         let quiet = AudioStats(samples: [Float](repeating: 0.0005, count: 16_000), sampleRate: 16_000)
+        let loud = AudioStats(samples: [Float](repeating: 0.2, count: 16_000), sampleRate: 16_000)
         let short = AudioStats(samples: [Float](repeating: 0.2, count: 4000), sampleRate: 16_000)
         #expect(RecordingGate.evaluate(quiet, speech: nil) == .silent)
-        #expect(RecordingGate.evaluate(short, speech: Self.activity(Self.run([(0.1, 7)]))) == .tooShort)
-        // A silent microphone is silent whatever the model says.
-        #expect(RecordingGate.evaluate(quiet, speech: Self.activity(Self.run([(0.9, 31)]))) == .silent)
+        #expect(RecordingGate.evaluate(loud, speech: nil) == .accept)
+        #expect(RecordingGate.evaluate(short, speech: Self.activity(Self.run([(0.9, 7)]))) == .tooShort)
+    }
+
+    // MARK: Filler chunks
+
+    @Test func aLoneFillerIsDroppedButYeahIsNot() {
+        for filler in ["Uh.", "um", "Er...", "ERM!", "Hmm?", " uh ", "\"Um,\""] {
+            #expect(FillerChunk.isLoneFiller(filler), "\(filler)")
+        }
+        for kept in ["Yeah.", "yeah", "Uh huh.", "Um, okay.", "", "...", "Hum.", "Uhm, no", "Er, Tuesday"] {
+            #expect(!FillerChunk.isLoneFiller(kept), "\(kept)")
+        }
+    }
+
+    @Test func liveTextIgnoresAChunkThatIsALoneFiller() async throws {
+        let texts = Mutex<[String]>([])
+        var timing = LiveTranscriptionSession.Timing()
+        timing.interval = .milliseconds(20)
+        let session = LiveTranscriptionSession(engine: StubSpeechEngine(text: "Uh."), options: .init(), timing: timing) { text in
+            texts.withLock { $0.append(text) }
+        }
+        session.append([Float](repeating: 0.1, count: 16_000))
+        try await Task.sleep(for: .milliseconds(300))
+        session.cancel()
+        #expect(texts.withLock { $0 }.isEmpty)
     }
 
     // MARK: Trimming
@@ -269,10 +302,10 @@ struct VoiceActivityTests {
     // MARK: The setting
 
     @Test func theSettingIsOnByDefaultAndSharesRustsName() throws {
-        #expect(AppSettings().vadEnabled)
-        let off = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"vadEnabled":false}"#.utf8))
-        #expect(!off.vadEnabled)
+        #expect(AppSettings().voiceActivityDetection)
+        let off = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"voiceActivityDetection":false}"#.utf8))
+        #expect(!off.voiceActivityDetection)
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(AppSettings())) as? [String: Any]
-        #expect(json?["vadEnabled"] as? Bool == true)
+        #expect(json?["voiceActivityDetection"] as? Bool == true)
     }
 }
