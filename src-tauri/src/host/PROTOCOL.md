@@ -273,8 +273,9 @@ What the host does, in order:
    capitals. English-only rules run when `language` starts with `en`.
 2. **model**, when the operator configured a polish model (below): the
    desktop app's local polish pass on the same managed llama.cpp runtime,
-   with the same output guards. Among them, a dictionary term that was not
-   spoken, or one medicine turned into another, rejects the answer. The model
+   with the same reply format and output guards. Among them, a dictionary
+   term that was not spoken, or one medicine turned into another, rejects
+   the answer. The client only ever gets the text. The model
    gets the `vocabulary` terms that the transcript sounds like, `format` and
    the tone. It is not shown `surroundingText` or `afterText`: small models
    copy that text into their answer (see docs/polish-input.md).

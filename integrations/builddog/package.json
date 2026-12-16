@@ -1,0 +1,24 @@
+{
+  "name": "bark-for-builddog",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bark as the speech engine for BuildDog's dictation: a BuildDog extension.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.15"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "builddog-extension test",
+    "validate": "builddog-extension validate extension",
+    "check": "npm run typecheck && npm test && builddog-extension check extension",
+    "dev": "builddog-extension dev watch extension --check --shot extension/.sprintengine/shots",
+    "pack": "builddog-extension pack extension"
+  },
+  "devDependencies": {
+    "@builddog/extension-sdk": "file:builddog-sdk",
+    "@types/node": "^24.0.0",
+    "typescript": "^7.0.2"
+  }
+}

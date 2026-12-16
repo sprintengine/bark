@@ -1,0 +1,1317 @@
+{
+  "feature": "spoken-forms",
+  "cases": [
+    {
+      "id": "spoken.cardinal-twelve",
+      "stage": "spoken_forms",
+      "input": "We invited twelve people.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We invited 12 people.",
+      "why": "Numbers from 10 up are written in digits."
+    },
+    {
+      "id": "spoken.cardinal-seven-stays",
+      "stage": "spoken_forms",
+      "input": "We invited seven people.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We invited seven people.",
+      "why": "House style keeps zero to nine as words in prose."
+    },
+    {
+      "id": "spoken.cardinal-nine-stays",
+      "stage": "spoken_forms",
+      "input": "We need nine more.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We need nine more.",
+      "why": "Nine is the largest number that stays a word."
+    },
+    {
+      "id": "spoken.cardinal-ten",
+      "stage": "spoken_forms",
+      "input": "We need ten more.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We need 10 more.",
+      "why": "Ten is the smallest number that becomes digits."
+    },
+    {
+      "id": "spoken.sentence-start-small",
+      "stage": "spoken_forms",
+      "input": "Seven people came.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Seven people came.",
+      "why": "A small number at the start of a sentence stays a word."
+    },
+    {
+      "id": "spoken.sentence-start-large",
+      "stage": "spoken_forms",
+      "input": "Twelve people came.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Twelve people came.",
+      "why": "A number that opens a sentence stays a word unless a unit, currency, percent, time or decimal forces digits."
+    },
+    {
+      "id": "spoken.hyphenated-tens",
+      "stage": "spoken_forms",
+      "input": "There were twenty-two of them.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "There were 22 of them.",
+      "why": "A hyphenated tens-and-units word is one number."
+    },
+    {
+      "id": "spoken.spaced-tens",
+      "stage": "spoken_forms",
+      "input": "There were twenty two of them.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "There were 22 of them.",
+      "why": "Tens followed by units is one number."
+    },
+    {
+      "id": "spoken.hundred-and",
+      "stage": "spoken_forms",
+      "input": "We sold one hundred and five copies.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We sold 105 copies.",
+      "why": "\"and\" after \"hundred\" stays inside the number."
+    },
+    {
+      "id": "spoken.a-hundred-and-twenty",
+      "stage": "spoken_forms",
+      "input": "We sold a hundred and twenty copies.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We sold 120 copies.",
+      "why": "\"a hundred\" counts as one hundred when more number words follow."
+    },
+    {
+      "id": "spoken.a-hundred-alone-stays",
+      "stage": "spoken_forms",
+      "input": "It took a hundred tries.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It took a hundred tries.",
+      "why": "\"a hundred\" alone, with no unit, stays as words."
+    },
+    {
+      "id": "spoken.thousands-separator",
+      "stage": "spoken_forms",
+      "input": "The stadium holds forty five thousand people.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "The stadium holds 45,000 people.",
+      "why": "Prose puts a comma separator in numbers from 10,000 up."
+    },
+    {
+      "id": "spoken.four-digits-no-separator",
+      "stage": "spoken_forms",
+      "input": "We have two thousand five hundred users.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We have 2500 users.",
+      "why": "Four-digit numbers have no separator."
+    },
+    {
+      "id": "spoken.code-no-separator",
+      "stage": "spoken_forms",
+      "input": "Set the timeout to ten thousand",
+      "options": {"language":"en","format":"code","dictionary":[]},
+      "expected": "Set the timeout to 10000",
+      "why": "Code format never adds a separator."
+    },
+    {
+      "id": "spoken.plain-separator",
+      "stage": "spoken_forms",
+      "input": "Set the timeout to ten thousand.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Set the timeout to 10,000.",
+      "why": "The same number in prose gets a separator."
+    },
+    {
+      "id": "spoken.millions-word",
+      "stage": "spoken_forms",
+      "input": "The repo has three million lines.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "The repo has 3 million lines.",
+      "why": "Whole millions keep the scale word."
+    },
+    {
+      "id": "spoken.billions-decimal",
+      "stage": "spoken_forms",
+      "input": "Revenue grew to two point five billion.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Revenue grew to 2.5 billion.",
+      "why": "A decimal number of billions keeps the scale word."
+    },
+    {
+      "id": "spoken.plural-scale-stays",
+      "stage": "spoken_forms",
+      "input": "There are thousands of them.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "There are thousands of them.",
+      "why": "A plural scale word is not a number."
+    },
+    {
+      "id": "spoken.a-million-stays",
+      "stage": "spoken_forms",
+      "input": "I told you a million times.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I told you a million times.",
+      "why": "\"a million\" with no unit stays as words."
+    },
+    {
+      "id": "spoken.one-of-the-best",
+      "stage": "spoken_forms",
+      "input": "This is one of the best.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "This is one of the best.",
+      "why": "\"one\" is a small number and stays a word."
+    },
+    {
+      "id": "spoken.no-one",
+      "stage": "spoken_forms",
+      "input": "No one came.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "No one came.",
+      "why": "\"no one\" is a pronoun."
+    },
+    {
+      "id": "spoken.one-or-two",
+      "stage": "spoken_forms",
+      "input": "One or two of them failed.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "One or two of them failed.",
+      "why": "Two small numbers stay words."
+    },
+    {
+      "id": "spoken.capitalised-name",
+      "stage": "spoken_forms",
+      "input": "We read about Apollo Eleven last night.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We read about Apollo Eleven last night.",
+      "why": "A capitalised number word in mid-sentence is part of a name."
+    },
+    {
+      "id": "spoken.twenty-four-seven",
+      "stage": "spoken_forms",
+      "input": "It is open twenty four seven.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It is open 24/7.",
+      "why": "The one idiom that the grammar writes with a slash."
+    },
+    {
+      "id": "spoken.digits-kept",
+      "stage": "spoken_forms",
+      "input": "I have 5 apples.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I have 5 apples.",
+      "why": "Digits that the recogniser wrote are never turned into words."
+    },
+    {
+      "id": "spoken.ten-out-of-ten",
+      "stage": "spoken_forms",
+      "input": "It scored ten out of ten.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It scored 10 out of 10.",
+      "why": "Both numbers are 10 or more."
+    },
+    {
+      "id": "spoken.range-mixed",
+      "stage": "spoken_forms",
+      "input": "Expect between five and twelve people.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Expect between 5 and 12 people.",
+      "why": "When one number of a pair joined by \"and\" is 10 or more, both are digits."
+    },
+    {
+      "id": "spoken.range-small",
+      "stage": "spoken_forms",
+      "input": "Expect five or six people.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Expect five or six people.",
+      "why": "A pair of small numbers stays as words."
+    },
+    {
+      "id": "spoken.range-to",
+      "stage": "spoken_forms",
+      "input": "Seat from nine to eleven guests.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Seat from 9 to 11 guests.",
+      "why": "A range joined by \"to\" with a number from 10 up is all digits."
+    },
+    {
+      "id": "spoken.in-twenty-not-year",
+      "stage": "spoken_forms",
+      "input": "We were in twenty different cities.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We were in 20 different cities.",
+      "why": "A single tens word after \"in\" is a count, not a year."
+    },
+    {
+      "id": "spoken.twenty-something",
+      "stage": "spoken_forms",
+      "input": "She is twenty-something.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "She is twenty-something.",
+      "why": "A hyphenated word that is not all number words is not recognised."
+    },
+    {
+      "id": "spoken.twenty-one-lanterns-term",
+      "stage": "spoken_forms",
+      "input": "i love twenty one lanterns",
+      "options": {"language":"en","format":"plain","dictionary":[{"term":"Twenty One Lanterns"}]},
+      "expected": "i love twenty one lanterns",
+      "why": "Words that make up a dictionary term are never rewritten."
+    },
+    {
+      "id": "spoken.ordinal-first-stays",
+      "stage": "spoken_forms",
+      "input": "The first time was easy.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "The first time was easy.",
+      "why": "First to ninth stay as words in prose."
+    },
+    {
+      "id": "spoken.ordinal-twelfth",
+      "stage": "spoken_forms",
+      "input": "It was the twelfth time.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It was the 12th time.",
+      "why": "Ordinals from tenth up are digits with a suffix."
+    },
+    {
+      "id": "spoken.ordinal-twenty-first",
+      "stage": "spoken_forms",
+      "input": "This is the twenty first century.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "This is the 21st century.",
+      "why": "Tens and an ordinal make one ordinal."
+    },
+    {
+      "id": "spoken.ordinal-hyphenated",
+      "stage": "spoken_forms",
+      "input": "Book it for the twenty-second of June.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Book it for the 22nd of June.",
+      "why": "A hyphenated ordinal is one ordinal."
+    },
+    {
+      "id": "spoken.ordinal-hundredth",
+      "stage": "spoken_forms",
+      "input": "Open the hundredth file.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Open the 100th file.",
+      "why": "A scale ordinal is digits with a suffix."
+    },
+    {
+      "id": "spoken.ordinal-month-after",
+      "stage": "spoken_forms",
+      "input": "It is due March third.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It is due March 3rd.",
+      "why": "A day ordinal after a capitalised month is always digits."
+    },
+    {
+      "id": "spoken.ordinal-month-of",
+      "stage": "spoken_forms",
+      "input": "It is due on the third of March.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It is due on the 3rd of March.",
+      "why": "A day ordinal before \"of\" and a capitalised month is always digits."
+    },
+    {
+      "id": "spoken.ordinal-may-verb",
+      "stage": "spoken_forms",
+      "input": "You may first check the logs.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "You may first check the logs.",
+      "why": "A lowercase \"may\" is a verb, not a month."
+    },
+    {
+      "id": "spoken.decimal",
+      "stage": "spoken_forms",
+      "input": "The ratio is two point five.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "The ratio is 2.5.",
+      "why": "A number, \"point\" and digit words make a decimal."
+    },
+    {
+      "id": "spoken.decimal-zero",
+      "stage": "spoken_forms",
+      "input": "Set it to zero point five.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Set it to 0.5.",
+      "why": "A decimal below one keeps its zero."
+    },
+    {
+      "id": "spoken.decimal-digits",
+      "stage": "spoken_forms",
+      "input": "Pi is about three point one four.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Pi is about 3.14.",
+      "why": "Each digit word after \"point\" is one digit."
+    },
+    {
+      "id": "spoken.point-not-decimal",
+      "stage": "spoken_forms",
+      "input": "That's the point five people made.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "That's the point five people made.",
+      "why": "\"point\" with no number before it is a noun."
+    },
+    {
+      "id": "spoken.version-decimal",
+      "stage": "spoken_forms",
+      "input": "Upgrade to version two point one.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Upgrade to version 2.1.",
+      "why": "A version number is a decimal."
+    },
+    {
+      "id": "spoken.version-dotted",
+      "stage": "spoken_forms",
+      "input": "Install version three point one point two.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Install version 3.1.2.",
+      "why": "Chained \"point\" makes a dotted version."
+    },
+    {
+      "id": "spoken.counter-version",
+      "stage": "spoken_forms",
+      "input": "We are on version two.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We are on version 2.",
+      "why": "A counter word makes a small number digits."
+    },
+    {
+      "id": "spoken.counter-page",
+      "stage": "spoken_forms",
+      "input": "Turn to page seven.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Turn to page 7.",
+      "why": "A counter word makes a small number digits."
+    },
+    {
+      "id": "spoken.counter-step-start",
+      "stage": "spoken_forms",
+      "input": "Step one is easy.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Step 1 is easy.",
+      "why": "The counter, not the number, opens the sentence."
+    },
+    {
+      "id": "spoken.counter-after-number",
+      "stage": "spoken_forms",
+      "input": "Do it one step at a time.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Do it one step at a time.",
+      "why": "A counter must come before the number."
+    },
+    {
+      "id": "spoken.percent",
+      "stage": "spoken_forms",
+      "input": "Growth was five percent.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Growth was 5%.",
+      "why": "A number and \"percent\" become a percentage."
+    },
+    {
+      "id": "spoken.per-cent",
+      "stage": "spoken_forms",
+      "input": "Growth was twelve per cent.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Growth was 12%.",
+      "why": "\"per cent\" is the same as \"percent\"."
+    },
+    {
+      "id": "spoken.a-hundred-percent",
+      "stage": "spoken_forms",
+      "input": "I'm a hundred percent sure.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I'm 100% sure.",
+      "why": "\"a hundred\" with \"percent\" is a number."
+    },
+    {
+      "id": "spoken.percent-sentence-start",
+      "stage": "spoken_forms",
+      "input": "Twenty percent of users churned.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "20% of users churned.",
+      "why": "A percentage is digits even at the start of a sentence."
+    },
+    {
+      "id": "spoken.percent-digits",
+      "stage": "spoken_forms",
+      "input": "It was 5 percent last year.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It was 5% last year.",
+      "why": "Digits and \"percent\" become a percentage."
+    },
+    {
+      "id": "spoken.percent-noun",
+      "stage": "spoken_forms",
+      "input": "Use the percent sign.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Use the percent sign.",
+      "why": "\"percent\" with no number stays a word."
+    },
+    {
+      "id": "spoken.dollars",
+      "stage": "spoken_forms",
+      "input": "It costs five dollars.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It costs $5.",
+      "why": "A number and a currency word become a symbol amount."
+    },
+    {
+      "id": "spoken.euros",
+      "stage": "spoken_forms",
+      "input": "It costs twenty euros.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It costs €20.",
+      "why": "A number and a currency word become a symbol amount."
+    },
+    {
+      "id": "spoken.pounds",
+      "stage": "spoken_forms",
+      "input": "It costs twenty-two pounds.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It costs £22.",
+      "why": "A number and a currency word become a symbol amount."
+    },
+    {
+      "id": "spoken.euro-digits",
+      "stage": "spoken_forms",
+      "input": "That costs 2.50 euro, I think.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "That costs €2.50, I think.",
+      "why": "Digits and a currency word become a symbol amount; the comma stays."
+    },
+    {
+      "id": "spoken.a-hundred-euros",
+      "stage": "spoken_forms",
+      "input": "We raised a hundred euros.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We raised €100.",
+      "why": "\"a hundred\" with a currency word is a number."
+    },
+    {
+      "id": "spoken.hundred-twenty-euros",
+      "stage": "spoken_forms",
+      "input": "We had one hundred twenty euros",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We had €120",
+      "why": "A hundred followed directly by tens is one number."
+    },
+    {
+      "id": "spoken.euros-sentence-start",
+      "stage": "spoken_forms",
+      "input": "Five euros each",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "€5 each",
+      "why": "An amount is a symbol even at the start of a sentence."
+    },
+    {
+      "id": "spoken.dollars-and-cents",
+      "stage": "spoken_forms",
+      "input": "It was five dollars and fifty cents.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It was $5.50.",
+      "why": "Dollars and cents become one amount."
+    },
+    {
+      "id": "spoken.cents",
+      "stage": "spoken_forms",
+      "input": "It was fifty cents.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It was 50 cents.",
+      "why": "Cents keep their word, with digits."
+    },
+    {
+      "id": "spoken.pence",
+      "stage": "spoken_forms",
+      "input": "It was five pence.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It was 5p.",
+      "why": "Pence become a \"p\" suffix."
+    },
+    {
+      "id": "spoken.million-dollars",
+      "stage": "spoken_forms",
+      "input": "They raised two million dollars.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "They raised $2 million.",
+      "why": "A currency amount in millions keeps the scale word."
+    },
+    {
+      "id": "spoken.pounds-weight-lost",
+      "stage": "spoken_forms",
+      "input": "I lost ten pounds this year.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I lost 10 pounds this year.",
+      "why": "After \"lost\", pounds are a weight."
+    },
+    {
+      "id": "spoken.pounds-weight-of",
+      "stage": "spoken_forms",
+      "input": "Buy five pounds of flour.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Buy 5 pounds of flour.",
+      "why": "Pounds followed by \"of\" are a weight; the unit makes the number digits."
+    },
+    {
+      "id": "spoken.few-euros",
+      "stage": "spoken_forms",
+      "input": "It costs a few euros.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It costs a few euros.",
+      "why": "No number."
+    },
+    {
+      "id": "spoken.euros-alone",
+      "stage": "spoken_forms",
+      "input": "Euros are fine.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Euros are fine.",
+      "why": "No number."
+    },
+    {
+      "id": "spoken.dollar-sign-noun",
+      "stage": "spoken_forms",
+      "input": "Use the dollar sign.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Use the dollar sign.",
+      "why": "No number."
+    },
+    {
+      "id": "spoken.milliseconds",
+      "stage": "spoken_forms",
+      "input": "The request took five hundred milliseconds.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "The request took 500 ms.",
+      "why": "A measurement unit becomes its symbol."
+    },
+    {
+      "id": "spoken.milliseconds-small",
+      "stage": "spoken_forms",
+      "input": "Latency is under five milliseconds.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Latency is under 5 ms.",
+      "why": "A unit makes a small number digits."
+    },
+    {
+      "id": "spoken.gigabytes",
+      "stage": "spoken_forms",
+      "input": "It has sixteen gigabytes of memory.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It has 16 GB of memory.",
+      "why": "A measurement unit becomes its symbol."
+    },
+    {
+      "id": "spoken.kilograms",
+      "stage": "spoken_forms",
+      "input": "The box weighs five kilograms.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "The box weighs 5 kg.",
+      "why": "A measurement unit becomes its symbol."
+    },
+    {
+      "id": "spoken.milligrams",
+      "stage": "spoken_forms",
+      "input": "Take fifty milligrams twice a day.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Take 50 mg twice a day.",
+      "why": "A measurement unit becomes its symbol."
+    },
+    {
+      "id": "spoken.digits-unit",
+      "stage": "spoken_forms",
+      "input": "It's 500 milliseconds now.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It's 500 ms now.",
+      "why": "Digits take the unit symbol too."
+    },
+    {
+      "id": "spoken.pixels-word",
+      "stage": "spoken_forms",
+      "input": "Make the border two pixels wide.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Make the border 2 pixels wide.",
+      "why": "Some units keep their word but still make the number digits."
+    },
+    {
+      "id": "spoken.minutes-small",
+      "stage": "spoken_forms",
+      "input": "Wait five minutes.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Wait five minutes.",
+      "why": "Time words are not units: a small number stays a word."
+    },
+    {
+      "id": "spoken.minutes-large",
+      "stage": "spoken_forms",
+      "input": "Wait fifteen minutes.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Wait 15 minutes.",
+      "why": "Time words keep their word; 15 is digits anyway."
+    },
+    {
+      "id": "spoken.in-a-second",
+      "stage": "spoken_forms",
+      "input": "I'll be there in a second.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I'll be there in a second.",
+      "why": "\"a second\" is not a number."
+    },
+    {
+      "id": "spoken.a-millisecond",
+      "stage": "spoken_forms",
+      "input": "It took a millisecond.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It took a millisecond.",
+      "why": "A unit with no number stays a word."
+    },
+    {
+      "id": "spoken.time-pm",
+      "stage": "spoken_forms",
+      "input": "Let's meet at two thirty pm.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Let's meet at 2:30 pm.",
+      "why": "An hour, minutes and pm make a clock time."
+    },
+    {
+      "id": "spoken.time-at",
+      "stage": "spoken_forms",
+      "input": "Let's meet at two thirty.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Let's meet at 2:30.",
+      "why": "An hour and minutes after \"at\" make a clock time."
+    },
+    {
+      "id": "spoken.time-hour-pm",
+      "stage": "spoken_forms",
+      "input": "The call is at three pm.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "The call is at 3 pm.",
+      "why": "An hour and pm make a time."
+    },
+    {
+      "id": "spoken.time-oh",
+      "stage": "spoken_forms",
+      "input": "The train leaves at seven oh five a.m.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "The train leaves at 7:05 a.m.",
+      "why": "\"oh\" and a digit are minutes; the written \"a.m.\" is kept as it was."
+    },
+    {
+      "id": "spoken.time-caps",
+      "stage": "spoken_forms",
+      "input": "It starts at ten fifteen AM.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It starts at 10:15 AM.",
+      "why": "The am or pm keeps the case that the recogniser wrote."
+    },
+    {
+      "id": "spoken.time-sentence-start",
+      "stage": "spoken_forms",
+      "input": "Two thirty pm works for me.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "2:30 pm works for me.",
+      "why": "A time is digits even at the start of a sentence."
+    },
+    {
+      "id": "spoken.time-around-clause-end",
+      "stage": "spoken_forms",
+      "input": "Let's meet around two thirty.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Let's meet around 2:30.",
+      "why": "After around, an hour and minutes that end the clause are a time."
+    },
+    {
+      "id": "spoken.time-about-tomorrow",
+      "stage": "spoken_forms",
+      "input": "Call me about four fifteen tomorrow.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Call me about 4:15 tomorrow.",
+      "why": "After about, an hour and minutes followed by a day are a time."
+    },
+    {
+      "id": "spoken.about-twelve-thirty-people",
+      "stage": "spoken_forms",
+      "input": "We expect about twelve thirty people.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We expect about twelve thirty people.",
+      "why": "After about, an hour and minutes that run on into the clause could be a count, so they stay as spoken."
+    },
+    {
+      "id": "spoken.oclock",
+      "stage": "spoken_forms",
+      "input": "Come by at five o'clock.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Come by at five o'clock.",
+      "why": "House style keeps \"o'clock\" times in words."
+    },
+    {
+      "id": "spoken.half-two",
+      "stage": "spoken_forms",
+      "input": "Meet me at half two.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Meet me at half two.",
+      "why": "Spoken fractions of the hour are out of scope and stay as spoken."
+    },
+    {
+      "id": "spoken.at-seven",
+      "stage": "spoken_forms",
+      "input": "We meet at seven.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We meet at seven.",
+      "why": "A bare small hour is a small number and stays a word."
+    },
+    {
+      "id": "spoken.at-eleven",
+      "stage": "spoken_forms",
+      "input": "We meet at eleven.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We meet at 11.",
+      "why": "A bare hour from 10 up is digits."
+    },
+    {
+      "id": "spoken.year-pair",
+      "stage": "spoken_forms",
+      "input": "It shipped in twenty twenty four.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It shipped in 2024.",
+      "why": "Two number groups after a year cue make a year."
+    },
+    {
+      "id": "spoken.year-nineteen",
+      "stage": "spoken_forms",
+      "input": "I was born in nineteen eighty five.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I was born in 1985.",
+      "why": "Two number groups after a year cue make a year."
+    },
+    {
+      "id": "spoken.year-oh",
+      "stage": "spoken_forms",
+      "input": "It was built in nineteen oh five.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It was built in 1905.",
+      "why": "\"oh\" and a digit fill the second group."
+    },
+    {
+      "id": "spoken.year-of",
+      "stage": "spoken_forms",
+      "input": "It was the summer of nineteen sixty nine.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It was the summer of 1969.",
+      "why": "\"of\" is a year cue."
+    },
+    {
+      "id": "spoken.year-thousand",
+      "stage": "spoken_forms",
+      "input": "Since two thousand and nine we have grown.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Since 2009 we have grown.",
+      "why": "A year said as thousands has no separator."
+    },
+    {
+      "id": "spoken.year-twenty-twenty-six",
+      "stage": "spoken_forms",
+      "input": "We launch in twenty twenty six.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We launch in 2026.",
+      "why": "A year from the 2000s after a year cue is written in digits."
+    },
+    {
+      "id": "spoken.year-no-cue-nineteen",
+      "stage": "spoken_forms",
+      "input": "I read nineteen eighty four last year.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I read 1984 last year.",
+      "why": "A year from the 1900s needs no cue."
+    },
+    {
+      "id": "spoken.year-the-budget",
+      "stage": "spoken_forms",
+      "input": "Send me the twenty twenty four budget.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Send me the 2024 budget.",
+      "why": "The before a year and a word after it are a cue for a year from the 2000s."
+    },
+    {
+      "id": "spoken.year-two-thousand-and-five",
+      "stage": "spoken_forms",
+      "input": "It came out in two thousand and five.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It came out in 2005.",
+      "why": "A year said with thousand is an ordinary number with no separator."
+    },
+    {
+      "id": "spoken.decade",
+      "stage": "spoken_forms",
+      "input": "Music from the nineteen eighties was loud.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Music from the 1980s was loud.",
+      "why": "A decade is written as the year and an s."
+    },
+    {
+      "id": "spoken.twenty-twenty-vision",
+      "stage": "spoken_forms",
+      "input": "He has twenty twenty vision.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "He has twenty twenty vision.",
+      "why": "A pair that starts with twenty needs a year cue, so eyesight stays as spoken."
+    },
+    {
+      "id": "spoken.twenty-twenty-no-cue",
+      "stage": "spoken_forms",
+      "input": "The score ended twenty twenty.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "The score ended twenty twenty.",
+      "why": "Without a year cue, twenty twenty is not clearly a year, so it stays as spoken."
+    },
+    {
+      "id": "spoken.year-eighteen-hundreds",
+      "stage": "spoken_forms",
+      "input": "It was built in eighteen sixty five.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It was built in eighteen sixty five.",
+      "why": "Only the 1900s and the 2000s are read as years in two pairs."
+    },
+    {
+      "id": "spoken.web-address",
+      "stage": "spoken_forms",
+      "input": "It is on example dot com.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "It is on example.com.",
+      "why": "A word, \"dot\" and a known top-level domain make a web address."
+    },
+    {
+      "id": "spoken.web-chain",
+      "stage": "spoken_forms",
+      "input": "Call api dot example dot com, then retry.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Call api.example.com, then retry.",
+      "why": "Dots chain from the right."
+    },
+    {
+      "id": "spoken.web-lowercase",
+      "stage": "spoken_forms",
+      "input": "See Example dot co dot uk",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "See example.co.uk",
+      "why": "Web addresses are lower-cased."
+    },
+    {
+      "id": "spoken.web-slash",
+      "stage": "spoken_forms",
+      "input": "See example dot com slash pricing",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "See example.com/pricing",
+      "why": "A slash next to an address joins."
+    },
+    {
+      "id": "spoken.web-mixed-case",
+      "stage": "spoken_forms",
+      "input": "Visit GitHub dot com today.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Visit github.com today.",
+      "why": "A word made only of letters joins a web address even with a capital inside it, and the address is lower-cased."
+    },
+    {
+      "id": "spoken.web-mixed-case-path",
+      "stage": "spoken_forms",
+      "input": "Open GitHub dot com slash bark.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Open github.com/bark.",
+      "why": "A mixed-case web address takes a path like any other."
+    },
+    {
+      "id": "spoken.mixed-case-dot-product",
+      "stage": "spoken_forms",
+      "input": "Discuss the GitHub dot product idea.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Discuss the GitHub dot product idea.",
+      "why": "A mixed-case word stays code when the word after dot is not a top-level domain."
+    },
+    {
+      "id": "spoken.camel-case-file-name",
+      "stage": "spoken_forms",
+      "input": "Open fetchUser dot json.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Open fetchUser dot json.",
+      "why": "Only a top-level domain lets a mixed-case word join, so a file name after it stays as spoken."
+    },
+    {
+      "id": "spoken.email",
+      "stage": "spoken_forms",
+      "input": "Write to dev at example dot com.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Write to dev@example.com.",
+      "why": "A name, \"at\" and a web address make an email address."
+    },
+    {
+      "id": "spoken.email-lowercase",
+      "stage": "spoken_forms",
+      "input": "Email John at Example dot ie today",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Email john@example.ie today",
+      "why": "Email addresses are lower-cased."
+    },
+    {
+      "id": "spoken.email-dotted-local",
+      "stage": "spoken_forms",
+      "input": "Send it to first dot last at example dot com.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Send it to first.last@example.com.",
+      "why": "A dotted local part joins when \"at\" and an address follow."
+    },
+    {
+      "id": "spoken.look-at-address",
+      "stage": "spoken_forms",
+      "input": "Have a look at example dot com.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Have a look at example.com.",
+      "why": "\"look\" is followed by \"at\" in ordinary speech."
+    },
+    {
+      "id": "spoken.us-at-address",
+      "stage": "spoken_forms",
+      "input": "Find us at example dot org.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Find us at example.org.",
+      "why": "A function word is not the name of an email address."
+    },
+    {
+      "id": "spoken.be-at-address",
+      "stage": "spoken_forms",
+      "input": "I'll be at example dot com later.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I'll be at example.com later.",
+      "why": "A function word is not the name of an email address."
+    },
+    {
+      "id": "spoken.at-no-address",
+      "stage": "spoken_forms",
+      "input": "Send it to dev at example.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Send it to dev at example.",
+      "why": "\"at\" without a web address is not an email address."
+    },
+    {
+      "id": "spoken.dot-com-bubble",
+      "stage": "spoken_forms",
+      "input": "The dot com bubble burst.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "The dot com bubble burst.",
+      "why": "There is no ordinary word on the left of \"dot\"."
+    },
+    {
+      "id": "spoken.dot-net",
+      "stage": "spoken_forms",
+      "input": "We wrote it in dot net.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We wrote it in dot net.",
+      "why": "A function word on the left does not join."
+    },
+    {
+      "id": "spoken.dot-product",
+      "stage": "spoken_forms",
+      "input": "Compute the dot product.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Compute the dot product.",
+      "why": "\"product\" is not a domain or an extension."
+    },
+    {
+      "id": "spoken.polka-dot",
+      "stage": "spoken_forms",
+      "input": "She wore a polka dot dress.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "She wore a polka dot dress.",
+      "why": "\"dress\" is not a domain or an extension."
+    },
+    {
+      "id": "spoken.file-name",
+      "stage": "spoken_forms",
+      "input": "Update package dot json.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Update package.json.",
+      "why": "A word, \"dot\" and a known extension make a file name."
+    },
+    {
+      "id": "spoken.file-name-case",
+      "stage": "spoken_forms",
+      "input": "Update the README dot md and Package dot swift",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Update the README.md and Package.swift",
+      "why": "File names keep the speaker's case."
+    },
+    {
+      "id": "spoken.file-path",
+      "stage": "spoken_forms",
+      "input": "Open docs slash readme dot md",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Open docs/readme.md",
+      "why": "A slash next to a file name joins."
+    },
+    {
+      "id": "spoken.quoted-address",
+      "stage": "spoken_forms",
+      "input": "He said \"example dot com\" twice.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "He said \"example dot com\" twice.",
+      "why": "Words in double quotes are never changed."
+    },
+    {
+      "id": "spoken.slash-command",
+      "stage": "spoken_forms",
+      "input": "Show the slash command options.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Show the slash command options.",
+      "why": "A slash joins only next to an address or file name."
+    },
+    {
+      "id": "spoken.and-slash-or",
+      "stage": "spoken_forms",
+      "input": "You can use and slash or here.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "You can use and slash or here.",
+      "why": "A slash joins only next to an address or file name."
+    },
+    {
+      "id": "spoken.slash-landing",
+      "stage": "spoken_forms",
+      "input": "We need a separate route to slash landing.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "We need a separate route to slash landing.",
+      "why": "A slash joins only next to an address or file name."
+    },
+    {
+      "id": "spoken.flag",
+      "stage": "spoken_forms",
+      "input": "Run it with dash dash dry run.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Run it with --dry-run.",
+      "why": "\"dash dash\" and the words after it make a flag."
+    },
+    {
+      "id": "spoken.flag-no",
+      "stage": "spoken_forms",
+      "input": "Use dash dash no verify.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Use --no-verify.",
+      "why": "\"no\" may open a flag."
+    },
+    {
+      "id": "spoken.flag-two",
+      "stage": "spoken_forms",
+      "input": "Pass dash dash dry run and dash dash verbose.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Pass --dry-run and --verbose.",
+      "why": "A function word ends a flag."
+    },
+    {
+      "id": "spoken.flag-number",
+      "stage": "spoken_forms",
+      "input": "Start the server with dash dash port eight thousand.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Start the server with --port 8000.",
+      "why": "A number ends a flag; four digits have no separator."
+    },
+    {
+      "id": "spoken.flag-nothing-after",
+      "stage": "spoken_forms",
+      "input": "Type dash dash.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Type dash dash.",
+      "why": "A flag needs at least one word."
+    },
+    {
+      "id": "spoken.dash-of-salt",
+      "stage": "spoken_forms",
+      "input": "Add a dash of salt.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Add a dash of salt.",
+      "why": "A single \"dash\" is a word in prose."
+    },
+    {
+      "id": "spoken.short-flag-code",
+      "stage": "spoken_forms",
+      "input": "Run ls dash l",
+      "options": {"language":"en","format":"code","dictionary":[]},
+      "expected": "Run ls -l",
+      "why": "In code, a single \"dash\" and one letter make a short flag."
+    },
+    {
+      "id": "spoken.short-flag-prose",
+      "stage": "spoken_forms",
+      "input": "Run ls dash l",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Run ls dash l",
+      "why": "Short flags are written only in code."
+    },
+    {
+      "id": "spoken.underscore",
+      "stage": "spoken_forms",
+      "input": "Rename it to user underscore id.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Rename it to user_id.",
+      "why": "\"underscore\" joins the words on each side."
+    },
+    {
+      "id": "spoken.underscore-chain",
+      "stage": "spoken_forms",
+      "input": "Set max underscore retry underscore count.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Set max_retry_count.",
+      "why": "Underscores chain."
+    },
+    {
+      "id": "spoken.underscore-verb",
+      "stage": "spoken_forms",
+      "input": "I want to underscore the point.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "I want to underscore the point.",
+      "why": "A function word on either side does not join."
+    },
+    {
+      "id": "spoken.underscore-key",
+      "stage": "spoken_forms",
+      "input": "Press the underscore key.",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "Press the underscore key.",
+      "why": "A function word on either side does not join."
+    },
+    {
+      "id": "spoken.camel-case",
+      "stage": "spoken_forms",
+      "input": "const camel case user name",
+      "options": {"language":"en","format":"code","dictionary":[]},
+      "expected": "const userName",
+      "why": "In code, \"camel case\" joins the next words."
+    },
+    {
+      "id": "spoken.pascal-case",
+      "stage": "spoken_forms",
+      "input": "class pascal case user profile",
+      "options": {"language":"en","format":"code","dictionary":[]},
+      "expected": "class UserProfile",
+      "why": "In code, \"pascal case\" joins and capitalises the next words."
+    },
+    {
+      "id": "spoken.snake-case",
+      "stage": "spoken_forms",
+      "input": "let snake case max retries",
+      "options": {"language":"en","format":"code","dictionary":[]},
+      "expected": "let max_retries",
+      "why": "In code, \"snake case\" joins with underscores."
+    },
+    {
+      "id": "spoken.kebab-case",
+      "stage": "spoken_forms",
+      "input": "use kebab case dry run",
+      "options": {"language":"en","format":"code","dictionary":[]},
+      "expected": "use dry-run",
+      "why": "In code, \"kebab case\" joins with hyphens."
+    },
+    {
+      "id": "spoken.camel-case-stops",
+      "stage": "spoken_forms",
+      "input": "call camel case get user by id",
+      "options": {"language":"en","format":"code","dictionary":[]},
+      "expected": "call getUser by id",
+      "why": "A function word ends the identifier."
+    },
+    {
+      "id": "spoken.camel-case-one-word",
+      "stage": "spoken_forms",
+      "input": "We use camel case for variables",
+      "options": {"language":"en","format":"code","dictionary":[]},
+      "expected": "We use camel case for variables",
+      "why": "A casing cue needs at least two words after it."
+    },
+    {
+      "id": "spoken.camel-case-prose",
+      "stage": "spoken_forms",
+      "input": "call camel case user name",
+      "options": {"language":"en","format":"plain","dictionary":[]},
+      "expected": "call camel case user name",
+      "why": "Casing cues work only in code."
+    },
+    {
+      "id": "spoken.no-cue-no-camel",
+      "stage": "spoken_forms",
+      "input": "call fetch user",
+      "options": {"language":"en","format":"code","dictionary":[]},
+      "expected": "call fetch user",
+      "why": "Without a cue, words are not joined; a dictionary term does that."
+    },
+    {
+      "id": "spoken.de-euros",
+      "stage": "spoken_forms",
+      "input": "Das kostet zwanzig Euro.",
+      "options": {"language":"de","format":"plain","dictionary":[]},
+      "expected": "Das kostet zwanzig Euro.",
+      "why": "The English grammars do not run for German."
+    },
+    {
+      "id": "spoken.de-time",
+      "stage": "spoken_forms",
+      "input": "Wir treffen uns um zwei Uhr dreißig.",
+      "options": {"language":"de","format":"plain","dictionary":[]},
+      "expected": "Wir treffen uns um zwei Uhr dreißig.",
+      "why": "The English grammars do not run for German."
+    },
+    {
+      "id": "spoken.de-email",
+      "stage": "spoken_forms",
+      "input": "Schick es an dev at example dot com.",
+      "options": {"language":"de","format":"plain","dictionary":[]},
+      "expected": "Schick es an dev at example dot com.",
+      "why": "English spoken symbols do not run for German."
+    },
+    {
+      "id": "spoken.de-file",
+      "stage": "spoken_forms",
+      "input": "Öffne package dot json.",
+      "options": {"language":"de","format":"plain","dictionary":[]},
+      "expected": "Öffne package dot json.",
+      "why": "English spoken symbols do not run for German."
+    },
+    {
+      "id": "spoken.fr-euros",
+      "stage": "spoken_forms",
+      "input": "Ça coûte vingt euros.",
+      "options": {"language":"fr","format":"plain","dictionary":[]},
+      "expected": "Ça coûte vingt euros.",
+      "why": "An English currency word does not fire for French."
+    },
+    {
+      "id": "spoken.fr-english-numbers",
+      "stage": "spoken_forms",
+      "input": "Le serveur répond en five hundred milliseconds.",
+      "options": {"language":"fr","format":"plain","dictionary":[]},
+      "expected": "Le serveur répond en five hundred milliseconds.",
+      "why": "English words inside French text are left alone."
+    },
+    {
+      "id": "spoken.fr-flag",
+      "stage": "spoken_forms",
+      "input": "Lance-le avec dash dash dry run.",
+      "options": {"language":"fr","format":"plain","dictionary":[]},
+      "expected": "Lance-le avec dash dash dry run.",
+      "why": "English spoken symbols do not run for French."
+    },
+    {
+      "id": "spoken.auto-language",
+      "stage": "spoken_forms",
+      "input": "It costs twenty euros.",
+      "options": {"language":"auto","format":"plain","dictionary":[]},
+      "expected": "It costs twenty euros.",
+      "why": "Only a language that starts with \"en\" runs the English grammars."
+    },
+    {
+      "id": "spoken.en-gb",
+      "stage": "spoken_forms",
+      "input": "It costs twenty pounds.",
+      "options": {"language":"en-GB","format":"plain","dictionary":[]},
+      "expected": "It costs £20.",
+      "why": "A regional English code is English."
+    }
+  ]
+}

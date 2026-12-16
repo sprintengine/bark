@@ -75,6 +75,7 @@ const SETTINGS: Record<string, unknown> = {
   transcriptCorrections: [{ enabled: true, from: "cue four", to: "Q4", caseSensitive: false, wholePhrase: true, origin: "Manual", models: [] }],
   snippets: [{ enabled: true, trigger: "my address", expansion: "1 Example Street" }],
   alwaysOnTop: true, interactionSounds: true, maxRecordingSeconds: 600, noteRetentionMinutes: 0, useGpu: true,
+  voiceActivityDetection: true,
   recordingShortcut: "CommandOrControl+Shift+Digit1", recordingShortcutMode: "toggle",
   transcriptStackShortcut: "Alt+Shift+KeyV", insertAtCursor: true, accessibilityInsert: false, fnPushToTalk: false,
   polishEnabled: false, polishProvider: "local", polishModel: "", polishTones: {}, polishLocalModelPath: "",

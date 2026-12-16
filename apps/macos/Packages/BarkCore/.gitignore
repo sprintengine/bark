@@ -1,0 +1,4 @@
+# Made by apps/macos/scripts/build-bark-core.sh from crates/bark-core-ffi.
+/BarkCoreFFI.xcframework/
+/Sources/BarkCore/Generated/
+/.build/

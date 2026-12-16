@@ -104,7 +104,7 @@ Prerequisites: Node 22+, a stable Rust toolchain, `cmake`, `libclang`, and the
 ```bash
 npm install
 npm run tauri dev      # run in development
-npm run tauri build    # produce an installer in src-tauri/target/release/bundle
+npm run tauri build    # produce an installer in target/release/bundle
 ```
 
 The first launch downloads the Parakeet model (~2.5 GB) into the model cache.
@@ -154,6 +154,11 @@ FAIRSPOKEN_HOST_MAX_ACTIVE_STREAMS=4
 FAIRSPOKEN_HOST_MAX_RECORDING_SECONDS=600
 ```
 
+The host uses a small speech detection model to tell speech from background
+noise, and falls back to a volume threshold without it. Set
+`FAIRSPOKEN_HOST_VAD=false` on the first start, or `"voiceActivityDetection":
+false` in its config file, to turn it off.
+
 To install a model from your own server instead, give the host its link with
 `--model-link <model-id>=<link>`, `FAIRSPOKEN_MODEL_LINKS` or `modelLinks` in
 its config file; see
@@ -189,7 +194,7 @@ tailnet over HTTPS with a real `*.ts.net` certificate:
 
 ```bash
 cargo build --manifest-path src-tauri/Cargo.toml --release --bin transcription-host
-FAIRSPOKEN_HOST_TOKEN=<choose-a-token> src-tauri/target/release/transcription-host
+FAIRSPOKEN_HOST_TOKEN=<choose-a-token> target/release/transcription-host
 tailscale serve --bg --https=443 http://127.0.0.1:48173
 ```
 
@@ -203,7 +208,7 @@ Instead of copying the token to every client, give the host a pairing
 password (6 to 128 characters; a six-digit number works):
 
 ```bash
-FAIRSPOKEN_HOST_PAIRING_PASSWORD=<password> src-tauri/target/release/transcription-host
+FAIRSPOKEN_HOST_PAIRING_PASSWORD=<password> target/release/transcription-host
 # or save it in the host config:
 transcription-host --set-pairing-password      # reads it from standard input
 transcription-host --clear-pairing-password

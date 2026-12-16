@@ -52,7 +52,7 @@ html, body {
 
 /* ── Capsule ─────────────────────────────────────────────────── */
 /* As wide as what it says, up to the window; the states with a button
-   beside the capsule's content (the gear, Undo) take the full width. */
+   beside the capsule's content (the gear, Undo, Skip) take the full width. */
 .pill {
   position: relative;
   max-width: 100%;
@@ -74,6 +74,7 @@ html, body {
 
 body[data-pill="hover"] .pill,
 body[data-pill="polished"] .pill,
+body[data-pill="polishing"] .pill,
 body[data-pill="error"] .pill { width: 100%; }
 
 .pill:focus-visible {
@@ -133,11 +134,14 @@ body[data-pill="error"] .pill {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-/* Cancel (the capsule's click while transcribing) reads like the Mac's
-   muted round button. */
-body[data-pill="transcribing"] .glyph { width: 26px; height: 26px; border-radius: 50%; color: var(--bark-ink-2); }
-body[data-pill="transcribing"] .pill:hover .glyph { background: var(--bark-row-hover); color: var(--bark-ink); }
-body[data-pill="transcribing"] .glyph svg { width: 13px; height: 13px; stroke-width: 2.2; }
+/* Cancel (the capsule's click while transcribing or polishing) reads like
+   the Mac's muted round button. */
+body[data-pill="transcribing"] .glyph,
+body[data-pill="polishing"] .glyph { width: 26px; height: 26px; border-radius: 50%; color: var(--bark-ink-2); }
+body[data-pill="transcribing"] .pill:hover .glyph,
+body[data-pill="polishing"] .pill:hover .glyph { background: var(--bark-row-hover); color: var(--bark-ink); }
+body[data-pill="transcribing"] .glyph svg,
+body[data-pill="polishing"] .glyph svg { width: 13px; height: 13px; stroke-width: 2.2; }
 body[data-pill="error"] .glyph { width: 18px; color: var(--bark-error); }
 body[data-pill="error"] .glyph svg { width: 16px; height: 16px; stroke-width: 1.8; }
 
@@ -179,11 +183,14 @@ body[data-pill="error"] .glyph svg { width: 16px; height: 16px; stroke-width: 1.
 .label-detail { color: var(--bark-ink-2); }
 .pill-label kbd { margin: 0 1px; }
 body[data-pill="starting"] .pill-label,
-body[data-pill="transcribing"] .pill-label { margin-left: 2px; color: var(--bark-ink-2); }
+body[data-pill="transcribing"] .pill-label,
+body[data-pill="polishing"] .pill-label { margin-left: 2px; color: var(--bark-ink-2); }
 body[data-pill="starting"] .label-title,
-body[data-pill="transcribing"] .label-title { font-weight: 400; }
+body[data-pill="transcribing"] .label-title,
+body[data-pill="polishing"] .label-title { font-weight: 400; }
 body[data-pill="starting"] .label-title::after,
-body[data-pill="transcribing"] .label-title::after { content: "…"; }
+body[data-pill="transcribing"] .label-title::after,
+body[data-pill="polishing"] .label-title::after { content: "…"; }
 body[data-pill="error"] .pill-label { color: var(--bark-error); }
 body[data-pill="error"] .label-title { font-weight: 400; }
 body[data-pill="error"] .label-detail { color: color-mix(in srgb, var(--bark-error) 75%, transparent); }
@@ -258,12 +265,18 @@ body[data-pill="recording"] .timer { display: block; }
 body[data-pill="recording"] .wave { display: flex; flex: 1 1 94px; margin: 0 2px; }
 body[data-pill="recording"] .finish { display: grid; }
 
-/* Transcribing: cancel, the spinner, "Transcribing…". */
-body[data-pill="transcribing"] .pill { padding-left: 4px; }
+/* Transcribing: cancel, the spinner, "Transcribing…". Polishing is the same
+   with Skip at the end. */
+body[data-pill="transcribing"] .pill,
+body[data-pill="polishing"] .pill { padding-left: 4px; }
 body[data-pill="transcribing"] .glyph,
-body[data-pill="transcribing"] .g-cancel { display: grid; }
+body[data-pill="transcribing"] .g-cancel,
+body[data-pill="polishing"] .glyph,
+body[data-pill="polishing"] .g-cancel { display: grid; }
 body[data-pill="transcribing"] .spinner,
-body[data-pill="transcribing"] .pill-label { display: block; }
+body[data-pill="transcribing"] .pill-label,
+body[data-pill="polishing"] .spinner,
+body[data-pill="polishing"] .pill-label { display: block; }
 
 /* What happened: a glyph and the words. */
 body[data-pill="copied"] .glyph,
@@ -277,20 +290,24 @@ body[data-pill="error"] .pill-label { display: block; }
 body[data-pill="copied"] .g-clipboard,
 body[data-pill="notice"] .g-clipboard,
 body[data-pill="copied"][data-outcome="inserted"] .g-check,
+body[data-pill="notice"][data-outcome="inserted"] .g-check,
 body[data-pill="notice"][data-outcome="notCopied"] .g-history,
 body[data-pill="polished"] .g-check,
 body[data-pill="error"] .g-warning { display: block; }
 body[data-pill="copied"][data-outcome="inserted"] .g-clipboard,
+body[data-pill="notice"][data-outcome="inserted"] .g-clipboard,
 body[data-pill="notice"][data-outcome="notCopied"] .g-clipboard { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .spinner { animation: none; }
 }
 
-/* ── AI polish undo: a ghost text button at the end ──────────── */
-body[data-pill="polished"] .pill { padding-right: 70px; }
+/* ── AI polish undo and skip: a ghost text button at the end ─── */
+body[data-pill="polished"] .pill,
+body[data-pill="polishing"] .pill { padding-right: 70px; }
 
-.undo-polish-btn {
+.undo-polish-btn,
+.skip-polish-btn {
   position: absolute;
   right: calc(var(--margin-x) + 3px);
   bottom: calc(var(--margin-bottom) + (var(--capsule-h) - 28px) / 2);
@@ -307,11 +324,14 @@ body[data-pill="polished"] .pill { padding-right: 70px; }
   cursor: pointer;
 }
 
-body[data-pill="polished"] .undo-polish-btn { display: flex; }
+body[data-pill="polished"] .undo-polish-btn,
+body[data-pill="polishing"] .skip-polish-btn { display: flex; }
 
-.undo-polish-btn:hover { background: var(--bark-row-hover); }
+.undo-polish-btn:hover,
+.skip-polish-btn:hover { background: var(--bark-row-hover); }
 
-.undo-polish-btn:focus-visible {
+.undo-polish-btn:focus-visible,
+.skip-polish-btn:focus-visible {
   outline: 2px solid var(--bark-primary);
   outline-offset: 1px;
 }

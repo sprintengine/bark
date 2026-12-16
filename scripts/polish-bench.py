@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Benchmark for the local polish prompt (src-tauri/src/local_models.rs).
+"""Benchmark for the local polish prompt (crates/bark-core/src/polish.rs).
 
 The prompt and its worked examples are mirrored here so a rewording can be
 measured before it is ported to Rust. CASES are failures seen in real
@@ -56,6 +56,17 @@ including emails where no greeting or sign-off was spoken. With the tags
     app path (--score), shipped          19/23, 13/19, 9/10  6 guard rejections
 The format miss is fmt-email-no-signoff: the 0.8B model drops a spoken
 "see you there" (words too short for the content guard to miss).
+
+A JSON reply, {"text": "..."} held to a schema by the runtime (the
+"shipped-json" variant), was measured on Apple M4 against the same prompt
+with plain replies (CASES / HELD_OUT / FORMAT_CASES, median):
+    Qwen3.5 0.8B Q4_0   plain 13/23, 12/19, 9/10  172 ms   JSON 15/23, 12/19, 7/10  281 ms
+    Qwen3.5 2B Q4_K_M   plain 19/23, 14/19, 9/10  390 ms   JSON 17/23, 14/19, 10/10 591 ms
+    app path (--score), Qwen3.5 0.8B   plain 20/23, 14/19, 8/10   JSON 17/23, 13/19, 7/10
+JSON stops the answers and obeyed commands, which the app's checks already
+caught; it costs corrections, line breaks on the 0.8B model and about 60
+percent more time per pass. So the shipped prompt keeps plain replies
+(docs/polish-input.md, "The reply").
 """
 import json, re, statistics, sys, time, urllib.request
 
@@ -135,7 +146,7 @@ FORMAT_CASES = [
 
 # (name, lead-in (unused by the shipped prompt), raw, must_contain[], must_not_contain[])
 HELD_OUT = [
- ("cont-lower", "Whisperflow has functionality for", "interpreting if the user is going to quote or make a quotation.", [r"^interpreting if the user"], [r"functionality for"]),
+ ("cont-lower", "The editor has functionality for", "interpreting if the user is going to quote or make a quotation.", [r"^interpreting if the user"], [r"functionality for"]),
  ("cont-after-period", "That is the first problem.", "the second problem is that it inserts random words", [r"^The second problem"], [r"first problem"]),
  ("cont-frag-both", "So we don't need to worry", "about the advertisements that we'll put into the", [r"^about the advertisements", r"into the\W*$"], [r"rocket|hypercube"]),
  ("corr-time", None, "remind me at six pm no wait make that seven thirty pm to call the dentist", [r"seven thirty|7:30"], [r"\bsix\b|\b6\b", r"no wait"]),
@@ -278,13 +289,36 @@ def _message(raw, hints, format="plain", tone="neutral"):
     return f"{tags}<transcript>{raw}</transcript>\n\n{ANCHOR}"
 
 
-def shipped_prompt(raw, vocab, surrounding=None, tone="neutral", format="plain"):
-    msgs = [{"role": "system", "content": SYSTEM}]
+def shipped_prompt(raw, vocab, surrounding=None, tone="neutral", format="plain", reply=lambda a: a, system=None):
+    msgs = [{"role": "system", "content": system or SYSTEM}]
     for f, t, u, a in FORMAT_EXAMPLES:
-        msgs += [{"role": "user", "content": _message(u, [], f, t)}, {"role": "assistant", "content": a}]
+        msgs += [{"role": "user", "content": _message(u, [], f, t)}, {"role": "assistant", "content": reply(a)}]
     for u, a in EXAMPLES:
-        msgs += [{"role": "user", "content": _message(u, [])}, {"role": "assistant", "content": a}]
+        msgs += [{"role": "user", "content": _message(u, [])}, {"role": "assistant", "content": reply(a)}]
     return msgs + [{"role": "user", "content": _message(raw, relevant_vocab(raw, vocab), format, tone)}]
+
+
+# The shipped prompt with a JSON reply, held to this schema by the runtime
+# (bark_core::polish::reply_schema, JSON_REPLY_INSTRUCTION). It measured worse
+# than plain replies (see the scores above), so it is not shipped; it stays
+# here so that the measurement can be repeated on a larger model.
+REPLY_SCHEMA = {"type": "object", "properties": {"text": {"type": "string"}},
+                "required": ["text"], "additionalProperties": False}
+JSON_REPLY_INSTRUCTION = ('Reply with JSON of the form {"text": "<the cleaned transcript>"} and nothing else. '
+                          'Inside the text, write each line break as \\n, as the examples do.')
+
+
+def json_reply(text):
+    """A worked example's reply, as bark_core::polish::json_reply writes it."""
+    return json.dumps({"text": text}, ensure_ascii=False)
+
+
+def shipped_json_prompt(raw, vocab, surrounding=None, tone="neutral", format="plain"):
+    system = SYSTEM.replace("Reply with the cleaned transcript only.", JSON_REPLY_INSTRUCTION)
+    return shipped_prompt(raw, vocab, surrounding, tone, format, reply=json_reply, system=system)
+
+
+shipped_json_prompt.reply_schema = REPLY_SCHEMA
 
 
 # SpeakoFlow Mini was fine-tuned on this exact system prompt with the bare
@@ -320,17 +354,29 @@ def speakoflow_spelling_prompt(raw, vocab, surrounding=None, tone="default", for
     return [{"role": "system", "content": system}, {"role": "user", "content": raw}]
 
 
-VARIANTS = {"previous": current_prompt, "shipped": shipped_prompt, "speakoflow": speakoflow_prompt,
+VARIANTS = {"previous": current_prompt, "shipped": shipped_prompt, "shipped-json": shipped_json_prompt,
+            "speakoflow": speakoflow_prompt,
             "speakoflow-spelling": speakoflow_spelling_prompt}
 
 
-def call(port, messages, max_tokens=512):
-    body = json.dumps({"messages": messages, "temperature": 0, "max_tokens": max_tokens,
-                       "chat_template_kwargs": {"enable_thinking": False}}).encode()
-    req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", body, {"Content-Type": "application/json"})
+def call(port, messages, max_tokens=512, schema=None):
+    """The model's cleaned text. With a reply schema the reply is the JSON
+    object, and one that does not parse counts as the raw text, as in the app."""
+    body = {"messages": messages, "temperature": 0, "max_tokens": max_tokens,
+            "chat_template_kwargs": {"enable_thinking": False}}
+    if schema:
+        body["response_format"] = {"type": "json_schema", "json_schema": {"name": "polish", "schema": schema}}
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", json.dumps(body).encode(),
+                                 {"Content-Type": "application/json"})
     started = time.time()
     out = json.load(urllib.request.urlopen(req, timeout=120))
-    return out["choices"][0]["message"]["content"].strip(), time.time() - started
+    content = out["choices"][0]["message"]["content"]
+    if schema:
+        try:
+            content = json.loads(content)["text"]
+        except (ValueError, KeyError, TypeError):
+            content = messages[-1]["content"].split("<transcript>", 1)[1].split("</transcript>", 1)[0]
+    return content.strip(), time.time() - started
 
 
 def run(port, build, cases, show, only, results, replay=None):
@@ -340,7 +386,7 @@ def run(port, build, cases, show, only, results, replay=None):
             continue
         layout = layout[0] if layout else {}
         if replay is None:
-            out, dt = call(port, build(raw, VOCAB, before, **layout))
+            out, dt = call(port, build(raw, VOCAB, before, **layout), schema=getattr(build, "reply_schema", None))
             note = ""
         else:
             r = replay[raw]  # names repeat across CASES and HELD_OUT
@@ -383,7 +429,7 @@ def main():
     else:
         port, variant = sys.argv[1], sys.argv[2]
         build = VARIANTS[variant]
-        call(port, build(CASES[-1][1], VOCAB))  # warm-up: fills the prompt cache, untimed
+        call(port, build(CASES[-1][1], VOCAB), schema=getattr(build, "reply_schema", None))  # warm-up: fills the prompt cache, untimed
     results = []
     a = run(port, build, main_cases, show, only, results, replay)
     b = run(port, build, HELD_OUT, show, only, results, replay)

@@ -35,6 +35,17 @@ const PARAKEET_FILES: [&str; 4] = [
     "vocab.txt",
 ];
 
+/// Silero VAD v6.3 (MIT licensed), the speech detection model, fetched from
+/// the commit that the v6.3 release tag points at and checked against its
+/// SHA-256. It is about 2 MB and sits beside the speech models.
+const VAD_FILE: &str = "silero-vad-v6.3.onnx";
+const VAD_URL: &str = "https://raw.githubusercontent.com/snakers4/silero-vad/63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01/src/silero_vad/data/silero_vad.onnx";
+const VAD_SHA256: &str = "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31";
+/// How long a failed download of it is left before it is tried again.
+const VAD_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+/// Only one download of it runs at a time, and a failed one is remembered.
+static VAD_DOWNLOAD: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
 /// The set of speech-to-text models the app can run. Parakeet is the default
 /// model. Default builds include Whisper too; `--no-default-features` excludes it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -164,6 +175,9 @@ pub struct ModelStatus {
 #[derive(Clone)]
 pub struct ModelService {
     base_dir: PathBuf,
+    /// Whether preparing a speech model also fetches the speech detection
+    /// model. Tests turn it off so they never reach the network.
+    fetch_vad: bool,
     /// Download links by model id (`model_link`): a model with one installs
     /// from it instead of its usual download.
     links: Arc<BTreeMap<String, ModelLink>>,
@@ -190,6 +204,7 @@ impl Default for ModelService {
     fn default() -> Self {
         Self {
             base_dir: default_model_dir(),
+            fetch_vad: true,
             links: Arc::default(),
         }
     }
@@ -201,6 +216,7 @@ impl ModelService {
     pub(crate) fn at(base_dir: PathBuf) -> Self {
         Self {
             base_dir,
+            fetch_vad: false,
             links: Arc::default(),
         }
     }
@@ -265,6 +281,7 @@ impl ModelService {
     ) -> Result<ModelStatus, String> {
         let status = self.status(model);
         if status.cached {
+            self.prepare_vad_quietly();
             progress(ModelPrepareProgress {
                 stage: "ready",
                 message: status.message.clone(),
@@ -275,6 +292,7 @@ impl ModelService {
 
         if let Some(link) = self.links.get(model.model_id()) {
             self.install_from_link(model, link, &mut progress)?;
+            self.prepare_vad_quietly();
             let status = self.status(model);
             progress(ModelPrepareProgress {
                 stage: "ready",
@@ -339,6 +357,7 @@ impl ModelService {
             fs::rename(&tmp, &target)
                 .map_err(|err| format!("Failed to install model file: {err}"))?;
         }
+        self.prepare_vad_quietly();
 
         let status = self.status(model);
         progress(ModelPrepareProgress {
@@ -381,6 +400,69 @@ impl ModelService {
             },
             |stage, done, total| progress(link_progress(&name, stage, done, total)),
         )
+    }
+
+    /// Where the speech detection model lives once it is downloaded.
+    pub fn vad_model_path(&self) -> PathBuf {
+        self.base_dir.join(VAD_FILE)
+    }
+
+    /// Downloads the speech detection model unless a good copy is already
+    /// there. Its download rides along with every speech model's, so a first
+    /// run needs no separate step. Speech detection is optional, so a failure
+    /// is logged rather than failing the speech model.
+    fn prepare_vad_quietly(&self) {
+        if !self.fetch_vad {
+            return;
+        }
+        let Ok(mut last_failure) = VAD_DOWNLOAD.lock() else {
+            return;
+        };
+        let target = self.vad_model_path();
+        if target.is_file() && file_hash_matches(&target, ModelHash::Sha256(VAD_SHA256)).unwrap_or(false) {
+            return;
+        }
+        match self.download_vad(&target) {
+            Ok(()) => *last_failure = None,
+            Err(err) => {
+                *last_failure = Some(std::time::Instant::now());
+                eprintln!("Could not download the speech detection model, so Bark uses the volume threshold for now: {err}");
+            }
+        }
+    }
+
+    /// Fetches the speech detection model on a background thread when it is
+    /// missing, for an install whose speech model was downloaded while it
+    /// could not be, such as one that was offline at the time. A failed
+    /// download is not tried again for ten minutes.
+    pub fn fetch_vad_in_background(&self) {
+        if !self.fetch_vad || self.vad_model_path().is_file() {
+            return;
+        }
+        let recently_failed = VAD_DOWNLOAD
+            .try_lock()
+            .map(|last| last.is_some_and(|at| at.elapsed() < VAD_RETRY_AFTER))
+            // A download is running now.
+            .unwrap_or(true);
+        if recently_failed {
+            return;
+        }
+        let models = self.clone();
+        let _ = std::thread::Builder::new()
+            .name("speech-detection-download".into())
+            .spawn(move || models.prepare_vad_quietly());
+    }
+
+    fn download_vad(&self, target: &Path) -> Result<(), String> {
+        fs::create_dir_all(&self.base_dir)
+            .map_err(|err| format!("Failed to create model directory: {err}"))?;
+        let tmp = target.with_extension("download");
+        download_to_file_with_progress(VAD_URL, &tmp, |_| {})?;
+        if !file_hash_matches(&tmp, ModelHash::Sha256(VAD_SHA256))? {
+            let _ = fs::remove_file(&tmp);
+            return Err("the download failed its checksum check".to_string());
+        }
+        fs::rename(&tmp, target).map_err(|err| format!("Failed to install the model: {err}"))
     }
 
     /// The path handed to the inference engine: the model *directory* for

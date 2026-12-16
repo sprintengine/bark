@@ -115,7 +115,37 @@ file by SHA-256, or the app polishes without it). Nothing is published.
 | `mlx_to_peft.py`, `merge_adapter.py` | adapter layout conversion and merge, avoiding `mlx_lm.fuse` |
 | `write_adapter_manifest.py` | the manifest the app checks before loading an adapter |
 | `eval.py` | held-out metrics and the polish bench's regex suite |
+| `prompt_eval.py`, `fixtures/prompt-eval-cases.json` | the shipped prompt on the cases that matter most, through the app's own path: an automatic check that every reply passes the app's output checks, and a review file in which a person judges the meaning (below) |
 | `test_pipeline.py` | cheap checks of the above (`python3 -I test_pipeline.py`) |
+
+## The prompt eval
+
+`prompt_eval.py` runs a short list of cases through exactly what a dictation
+goes through in the desktop app: the deterministic tidy, the model's own
+prompt and reply format, the local runtime and the output checks. The run is
+the ignored Rust test `benchmark_cases_through_the_app_path`, so there is no
+second copy of the prompt to drift. The cases cover a JSON reply, a spoken
+correction, a cue that is quoted rather than meant ("the button says scratch
+that"), a negation ("42, not 24"), an instruction and a question that must not
+be acted on, code and paths, a list that was dictated on purpose, and prose
+that must stay prose. The first case is a plain reply, because every shipped
+prompt replies in plain text (docs/polish-input.md, "The reply").
+
+```bash
+python3 -I training/polish/prompt_eval.py --out /tmp/prompt-eval
+```
+
+It uses the desktop app's installed runtime and model (`--model` and
+`--model-dir` pick others). It checks automatically that every reply passes
+the app's output checks, so that the app would insert it, and says why when
+it does not. It exits with status 1 when a reply fails, which is not always
+wrong: a check that turns down a reply that obeyed the transcript is doing its
+job. A model asked for a JSON reply must also give exactly `{"text": "…"}`.
+Whether the inserted text keeps the
+meaning is for a person to judge: `review.md` in the output folder has each
+case's rubric, what was dictated, what the model was given, its reply and
+what would be inserted, with a verdict line to fill in. `--results` scores a
+run that already exists without running the model again.
 
 ## How SpeakoFlow Mini was built, and why we start from it
 

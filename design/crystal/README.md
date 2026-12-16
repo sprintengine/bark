@@ -1,7 +1,7 @@
 # Crystal: the Bark app theme
 
 One look for every Bark surface: the Mac apps (SwiftUI, Liquid Glass), the desktop app
-(Tauri web UI), the host's web dashboard and the Android app.
+(Tauri web UI) and the host's web dashboard.
 
 > **The desktop app now follows Bark for Mac.** Its main window, pill, setup guide and ⌘K
 > (Ctrl+K) palette are drawn as the Mac app draws them: a true-black (or near-white) opaque
@@ -20,7 +20,7 @@ The clients and the server differ only in the accent, so you can tell them apart
 | Surface | Accent hint |
 | --- | --- |
 | Bark for Mac | **Pink** (magenta), on a black-and-white window |
-| Other clients (desktop app, Android) | **Green** (sage / emerald) |
+| Other clients (the desktop app) | **Green** (sage / emerald) |
 | Server (Bark Server, the host web dashboard) | **Red** (garnet) |
 
 No orange/blue gradients, no saturated colour blobs, no rainbow charts.

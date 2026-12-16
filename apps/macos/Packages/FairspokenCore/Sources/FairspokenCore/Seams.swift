@@ -54,6 +54,10 @@ public struct PostProcessContext: Sendable {
     public var vocabulary: [String]
     /// The user's corrections, manual and learned.
     public var corrections: [TranscriptCorrection]
+    /// The user's snippets: spoken triggers that expand into longer text.
+    public var snippets: [Snippet]
+    /// The dictation language. The English cleanup rules run only for English.
+    public var language: String
     /// `AppSettings.speechModelID` of the model that heard it, for scoped corrections.
     public var speechModel: String
     /// The style chosen for this dictation (`StyleRules.resolve`), and why.
@@ -66,12 +70,14 @@ public struct PostProcessContext: Sendable {
     /// The destination may be given rich text alongside plain.
     public var allowsRichText: Bool
 
-    public init(appBundleID: String?, vocabulary: [String], corrections: [TranscriptCorrection] = [], speechModel: String = "",
-                style: DictationStyle.ID = .clean, styleReason: String? = nil, cleanup: CleanupSettings = .all,
-                allowsMultiline: Bool = true, allowsRichText: Bool = true) {
+    public init(appBundleID: String?, vocabulary: [String], corrections: [TranscriptCorrection] = [], snippets: [Snippet] = [],
+                language: String = "en", speechModel: String = "", style: DictationStyle.ID = .clean, styleReason: String? = nil,
+                cleanup: CleanupSettings = .all, allowsMultiline: Bool = true, allowsRichText: Bool = true) {
         self.appBundleID = appBundleID
         self.vocabulary = vocabulary
         self.corrections = corrections
+        self.snippets = snippets
+        self.language = language
         self.speechModel = speechModel
         self.style = style
         self.styleReason = styleReason
@@ -83,20 +89,22 @@ public struct PostProcessContext: Sendable {
     /// The context for a dictation going where `resolution` says, with the user's settings.
     public init(settings s: AppSettings, appBundleID: String?, resolution: StyleResolution) {
         self.init(appBundleID: appBundleID, vocabulary: s.vocabularyHints,
-                  corrections: s.postProcess ? s.transcriptCorrections : [], speechModel: s.speechModelID,
+                  corrections: s.postProcess ? s.transcriptCorrections : [], snippets: s.postProcess ? s.snippets : [],
+                  language: s.language, speechModel: s.speechModelID,
                   style: resolution.style, styleReason: resolution.reason, cleanup: s.cleanupSettings,
                   allowsMultiline: resolution.allowsMultiline, allowsRichText: resolution.allowsRichText)
     }
 }
 
-/// Trim, restore the user's casing for vocabulary terms, then apply the user's corrections
-/// (`TranscriptCorrections`). Dictations go through `DictationPipeline`, which adds cleanup and
-/// styles; this is the plain path the self-test uses.
+/// The plain path that the self-test uses: the user's dictionary, corrections and snippets with
+/// no cleanup or layout (the verbatim style). Dictations go through `DictationPipeline` with
+/// their own style.
 public struct BasicPostProcessor: TranscriptPostProcessor {
     public init() {}
     public func process(_ text: String, context: PostProcessContext) async -> String {
-        let cased = VocabularyCasing.apply(text.trimmingCharacters(in: .whitespacesAndNewlines), vocabulary: context.vocabulary)
-        return TranscriptCorrections.apply(cased, corrections: context.corrections, speechModel: context.speechModel)
+        var verbatim = context
+        verbatim.style = .verbatim
+        return DictationPipeline.process(text, context: verbatim).plainText
     }
 }
 

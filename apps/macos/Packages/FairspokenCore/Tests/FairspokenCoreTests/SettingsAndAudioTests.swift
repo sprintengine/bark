@@ -163,18 +163,10 @@ struct AudioGateTests {
     }
 }
 
-@Suite("Vocabulary casing")
-struct VocabularyCasingTests {
-    @Test func restoresUserCasingOnWholeWords() {
-        let vocab = ["Amoxicillin", "pnpm", "Dr O'Keeffe", "kubectl"]
-        #expect(VocabularyCasing.apply("start amoxicillin 500 mg, see dr o'keeffe.", vocabulary: vocab)
-                == "start Amoxicillin 500 mg, see Dr O'Keeffe.")
-        #expect(VocabularyCasing.apply("Run PNPM install", vocabulary: vocab) == "Run pnpm install")
-        // Never touches substrings of other words.
-        #expect(VocabularyCasing.apply("kubectlx and pnpmfoo", vocabulary: vocab) == "kubectlx and pnpmfoo")
-        #expect(VocabularyCasing.apply("nothing here", vocabulary: []) == "nothing here")
-    }
-
+/// The plain post-processor goes through bark-core with the verbatim style. The dictionary
+/// rules themselves are tested in crates/bark-core.
+@Suite("Basic post-processor")
+struct BasicPostProcessorTests {
     @Test func basicPostProcessorTrimsAndCases() async {
         let out = await BasicPostProcessor().process("  the patient takes amoxicillin  ",
                                                      context: PostProcessContext(appBundleID: nil, vocabulary: ["Amoxicillin"]))

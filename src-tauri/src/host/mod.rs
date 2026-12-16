@@ -121,6 +121,9 @@ pub fn run_transcription_host() -> Result<(), String> {
         .as_ref()
         .map(|persisted| persisted.model_links.clone())
         .unwrap_or_default();
+    let saved_voice_activity_detection = persisted
+        .as_ref()
+        .map(|persisted| persisted.voice_activity_detection);
     let saved_polish_model = persisted
         .as_ref()
         .and_then(|persisted| persisted.polish_model.clone());
@@ -182,6 +185,9 @@ pub fn run_transcription_host() -> Result<(), String> {
     runtime.live.set_name(host_name, saved_name);
     runtime.live.set_saved_model_links(saved_model_links);
     runtime.live.set_saved_polish_model(saved_polish_model);
+    if let Some(on) = saved_voice_activity_detection {
+        runtime.live.set_voice_activity_detection(on);
+    }
     if generated_token {
         // Pairing hands out the token, so it must survive a restart.
         persist_live_config(&runtime.config_path, &runtime.live)
@@ -602,6 +608,7 @@ mod tests {
                 super_mode: None,
                 model_links: Default::default(),
                 polish_model: None,
+                voice_activity_detection: true,
             },
         );
         assert_eq!(config.max_active_streams, 32);

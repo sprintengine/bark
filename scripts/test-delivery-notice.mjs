@@ -12,3 +12,11 @@ assert.equal(deliveryNotice(undefined, 'Ctrl+V'), null);
 assert.equal(deliveryNotice('insertFailed', '⌘V'), 'Copied — press ⌘V to paste');
 assert.equal(deliveryNotice('insertFailed', 'Ctrl+V'), 'Copied — press Ctrl+V to paste');
 assert.equal(deliveryNotice('notCopied', '⌘V'), 'Not copied — saved in History');
+
+// A failed polish is mentioned, unless where the text went matters more.
+assert.equal(deliveryNotice('inserted', '⌘V', false), null);
+assert.equal(deliveryNotice('inserted', '⌘V', true), 'Pasted — polish failed');
+assert.equal(deliveryNotice('copied', '⌘V', true), 'Copied — polish failed');
+assert.equal(deliveryNotice('insertFailed', '⌘V', true), 'Copied — press ⌘V to paste');
+assert.equal(deliveryNotice('notCopied', '⌘V', true), 'Not copied — saved in History');
+assert.equal(deliveryNotice(null, '⌘V', true), null);

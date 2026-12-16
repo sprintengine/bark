@@ -3,6 +3,7 @@ use crate::ensemble::{EnergyProfile, Hypothesis, Word};
 use crate::models::{ModelService, SttModel};
 use crate::settings::Settings;
 use crate::super_mode::{SuperModeEngines, SuperModeOutcome};
+use bark_core::phantom;
 use parakeet_rs::{ParakeetTDT, Transcriber};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -49,25 +50,6 @@ const SPEECH_WINDOW_MS: usize = 30;
 const SPEECH_WINDOW_PEAK_THRESHOLD: f32 = 0.020;
 const SPEECH_WINDOW_RMS_THRESHOLD: f32 = 0.004;
 const MIN_ACTIVE_SPEECH_MS: usize = 120;
-/// What speech models decode from a breath, a key click or room noise once the
-/// speaker has stopped: the closing lines of their training data.
-const PHANTOM_PHRASES: &[&str] = &[
-    "thank you",
-    "thank you very much",
-    "thank you so much",
-    "thanks for watching",
-    "thank you for watching",
-    "bye",
-    "bye bye",
-    "you",
-    "mm hmm",
-    "mhm",
-    "uh huh",
-    "hmm",
-];
-/// Saying the shortest of those aloud takes about this much voiced audio. A
-/// chunk with less that still "says" one did not hear it.
-const PHANTOM_MIN_SPEECH_MS: usize = 450;
 #[cfg(feature = "whisper")]
 const NO_SPEECH_PROBABILITY_THRESHOLD: f32 = 0.60;
 #[cfg(feature = "whisper")]
@@ -227,9 +209,10 @@ impl TranscriptionService {
             Some(engines) => self.start_ensemble(engines, settings, trace.clone())?,
             None => primary,
         };
+        let vad = speech_detection(settings, models);
         let handle = self
             .active
-            .start_chunked_session(transcriber, settings, preview_tx, trace)?;
+            .start_chunked_session(transcriber, settings, preview_tx, trace, vad)?;
         let audio_tx = handle.audio_tx.clone();
         let cancel_handle = handle.cancel_handle();
         self.session = Some(handle);
@@ -243,6 +226,9 @@ impl TranscriptionService {
     /// session, so a host worker can hold the model warm before the first job
     /// arrives.
     pub fn preload(&mut self, settings: &Settings, models: &ModelService) -> Result<(), String> {
+        if settings.voice_activity_detection {
+            models.fetch_vad_in_background();
+        }
         self.active
             .ensure(settings.model, models, settings.use_gpu)?;
         self.active
@@ -267,6 +253,9 @@ impl TranscriptionService {
                 .is_err()
         {
             return;
+        }
+        if settings.voice_activity_detection {
+            models.fetch_vad_in_background();
         }
         if let LocalDecision::Run(model) = crate::super_mode::local_decision(settings, models) {
             if self
@@ -306,8 +295,10 @@ impl TranscriptionService {
 
         self.active
             .ensure(settings.model, models, settings.use_gpu)?;
+        let speech = speech_to_decode(recording, settings, models);
         // A whole recording (a host batch upload) with engines lent for it.
         if let Some(engines) = self.armed.take() {
+            let speech = speech?;
             let model = engines.secondary_model.clone();
             self.super_mode = Some(SuperModeOutcome::new(
                 crate::super_mode::SuperModeStatus::Used,
@@ -316,7 +307,7 @@ impl TranscriptionService {
             ));
             let ensemble = self.start_ensemble(engines, settings, None)?;
             let result = ensemble.transcribe_pcm(
-                &recording.pcm_i16,
+                speech,
                 recording.sample_rate,
                 &settings.language,
                 None,
@@ -330,7 +321,11 @@ impl TranscriptionService {
         if let Some(outcome) = self.super_mode.as_mut() {
             outcome.skipped_by_fallback();
         }
-        self.active.transcribe_recording(recording, settings)
+        if recording.pcm_i16.is_empty() {
+            return Err("No audio samples were captured".to_string());
+        }
+        self.active
+            .transcribe_recording(speech?, recording.sample_rate, settings)
     }
 
     pub fn cancel_session(&mut self) {
@@ -543,6 +538,7 @@ impl ActiveEngine {
         settings: &Settings,
         preview_tx: Option<TranscriptionPreviewSender>,
         trace: Option<crate::note_debug::Trace>,
+        vad: Option<VadSource>,
     ) -> Result<SessionHandle, String> {
         let initial_prompt = if settings.model.is_whisper() {
             settings.whisper_initial_prompt()
@@ -566,17 +562,16 @@ impl ActiveEngine {
             chunk_seconds,
             preview_tx,
             trace,
+            vad,
         )
     }
 
     fn transcribe_recording(
         &self,
-        recording: &Recording,
+        samples: &[i16],
+        sample_rate: u32,
         settings: &Settings,
     ) -> Result<String, String> {
-        if recording.pcm_i16.is_empty() {
-            return Err("No audio samples were captured".to_string());
-        }
         let transcriber = self
             .transcriber
             .as_ref()
@@ -587,8 +582,8 @@ impl ActiveEngine {
             None
         };
         transcriber.transcribe_pcm(
-            &recording.pcm_i16,
-            recording.sample_rate,
+            samples,
+            sample_rate,
             &settings.language,
             initial_prompt.as_deref(),
         )
@@ -846,6 +841,7 @@ impl SessionHandle {
             chunk_seconds,
             preview_tx,
             None,
+            None,
         )
     }
     fn start_traced(
@@ -855,6 +851,7 @@ impl SessionHandle {
         chunk_seconds: u16,
         preview_tx: Option<TranscriptionPreviewSender>,
         trace: Option<crate::note_debug::Trace>,
+        vad: Option<VadSource>,
     ) -> Result<Self, String> {
         let (audio_tx, audio_rx) = mpsc::sync_channel::<AudioFrame>(STREAM_CHANNEL_DEPTH);
         let (control_tx, control_rx) = mpsc::channel::<SessionControl>();
@@ -871,6 +868,7 @@ impl SessionHandle {
                     control_rx,
                     preview_tx,
                     trace,
+                    vad,
                 );
                 let _ = result_tx.send(result);
             })
@@ -953,6 +951,7 @@ fn run_chunked_session(
     control_rx: Receiver<SessionControl>,
     preview_tx: Option<TranscriptionPreviewSender>,
     trace: Option<crate::note_debug::Trace>,
+    vad: Option<VadSource>,
 ) -> Result<String, String> {
     let chunk_seconds = usize::from(chunk_seconds.clamp(5, 60));
     let release_hook = Arc::clone(&transcriber);
@@ -1029,7 +1028,10 @@ fn run_chunked_session(
     let mut dispatched_chunks = 0;
     let mut received_audio = false;
     let mut chunks = Vec::new();
-    let mut cut_state = ChunkCutState::default();
+    let mut cut_state = ChunkCutState {
+        vad,
+        ..ChunkCutState::default()
+    };
 
     let cancel = || {
         cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1112,6 +1114,8 @@ fn run_chunked_session(
         &mut chunk_index,
         dispatched_chunks,
         cut_state.next_overlaps_previous,
+        cut_state.segmenter.as_mut(),
+        &mut cut_state.deferred,
     )?;
     drop(job_tx);
     let _ = worker.join();
@@ -1259,7 +1263,16 @@ fn emit_preview(
 /// Tracks how the pending buffer relates to the previously dispatched chunk.
 #[derive(Default)]
 struct ChunkCutState {
-    gap: Option<GapTracker>,
+    /// Finds the pauses to cut at; built when the first audio arrives.
+    segmenter: Option<Segmenter>,
+    /// Where the segmenter gets the speech detection model from. Without one
+    /// it uses the energy threshold.
+    vad: Option<VadSource>,
+    /// Audio that the model cut away as silent before it had heard any
+    /// speech. It is kept until the model hears speech, and decoded at the end
+    /// if the model never does but the volume threshold hears speech, as in a
+    /// whispered dictation.
+    deferred: Vec<i16>,
     /// True when the last cut retained the 1s overlap tail, so the next
     /// dispatched chunk's transcript repeats the previous chunk's ending.
     next_overlaps_previous: bool,
@@ -1333,8 +1346,37 @@ fn dispatch_ready_chunks(
         return Ok(());
     }
 
-    let gap = cut.gap.get_or_insert_with(|| GapTracker::new(sample_rate));
-    gap.scan(buffer);
+    let vad = cut.vad.take();
+    let segmenter = cut
+        .segmenter
+        .get_or_insert_with(|| Segmenter::new(vad, sample_rate));
+    segmenter.scan(buffer, sample_rate);
+    let gap = match segmenter {
+        Segmenter::Energy(gap) => {
+            // The model failed after it had set audio aside: the energy
+            // chunker takes it back, ahead of the rest, so none is lost.
+            if !cut.deferred.is_empty() {
+                restore_deferred(buffer, &mut cut.deferred);
+                *gap = GapTracker::new(sample_rate);
+                gap.scan(buffer);
+            }
+            gap
+        }
+        Segmenter::Model(tracker) => {
+            return dispatch_at_speech_pauses(
+                buffer,
+                sample_rate,
+                max_chunk_seconds,
+                job_tx,
+                chunk_index,
+                dispatched_chunks,
+                &mut cut.next_overlaps_previous,
+                tracker,
+                &mut cut.deferred,
+                completed_chunks,
+            )
+        }
+    };
 
     loop {
         // Backpressure: while the engine is behind, keep accumulating (the
@@ -1401,6 +1443,232 @@ fn dispatch_ready_chunks(
     }
 }
 
+/// Where a session's chunker gets its speech detection model.
+pub(crate) enum VadSource {
+    /// The model file, which is loaded (or taken from the pool of loaded
+    /// sessions) when the first audio arrives, off the caller's thread.
+    Model(std::path::PathBuf),
+    /// A ready classifier, for tests.
+    #[cfg(test)]
+    Classifier(Box<dyn crate::vad::FrameClassifier>),
+}
+
+/// The speech detection model for a session, unless the setting is off.
+fn speech_detection(settings: &Settings, models: &ModelService) -> Option<VadSource> {
+    if !settings.voice_activity_detection {
+        return None;
+    }
+    models.fetch_vad_in_background();
+    Some(VadSource::Model(models.vad_model_path()))
+}
+
+/// The part of a whole recording to decode: only its speech and the pad
+/// around it when the speech detection model is on and working, or all of it
+/// otherwise. A recording in which the model hears no speech is not decoded.
+fn speech_to_decode<'a>(
+    recording: &'a Recording,
+    settings: &Settings,
+    models: &ModelService,
+) -> Result<&'a [i16], String> {
+    if recording.pcm_i16.is_empty() || !settings.voice_activity_detection {
+        return Ok(&recording.pcm_i16);
+    }
+    let range = crate::vad::speech_range_with_model(
+        &recording.pcm_i16,
+        recording.sample_rate,
+        &models.vad_model_path(),
+    );
+    whole_recording_to_decode(&recording.pcm_i16, recording.sample_rate, range)
+}
+
+/// What to decode of a whole recording, given what the model found in it:
+/// `None` when the model could not run, `Some(None)` when it heard no speech.
+/// The recording is dropped only when the volume threshold hears no speech
+/// either, because losing a whispered dictation is worse than decoding some
+/// background noise, which the phantom phrase filter then catches.
+fn whole_recording_to_decode(
+    samples: &[i16],
+    sample_rate: u32,
+    range: Option<Option<std::ops::Range<usize>>>,
+) -> Result<&[i16], String> {
+    match range {
+        None => Ok(samples),
+        Some(Some(range)) => Ok(&samples[range]),
+        Some(None) if model_missed_speech(samples, sample_rate) => Ok(samples),
+        Some(None) => Err(NO_SPEECH.to_string()),
+    }
+}
+
+/// Whether the volume threshold hears speech in audio that the model called
+/// silent. When it does, the audio is decoded anyway, and the disagreement is
+/// logged.
+fn model_missed_speech(samples: &[i16], sample_rate: u32) -> bool {
+    let heard = contains_probable_speech(samples, sample_rate);
+    if heard {
+        eprintln!(
+            "The speech detection model heard no speech in {:.1} s of audio that the volume threshold says holds speech, so it is transcribed anyway",
+            samples.len() as f64 / f64::from(sample_rate.max(1))
+        );
+    }
+    heard
+}
+
+/// Whether a whole recording should be rejected as holding no speech, given
+/// the model's verdict (`None` when the model could not run). Both the model
+/// and the volume threshold must hear no speech.
+pub(crate) fn reject_as_no_speech(model_heard: Option<bool>, samples: &[i16], sample_rate: u32) -> bool {
+    model_heard == Some(false) && !model_missed_speech(samples, sample_rate)
+}
+
+/// How the chunker finds pauses: with the speech detection model, or with the
+/// energy threshold when the model is off, missing or broken.
+enum Segmenter {
+    Energy(GapTracker),
+    Model(crate::vad::StreamTracker),
+}
+
+impl Segmenter {
+    fn new(source: Option<VadSource>, sample_rate: u32) -> Self {
+        let classifier: Option<Box<dyn crate::vad::FrameClassifier>> = match source {
+            Some(VadSource::Model(path)) => crate::vad::classifier(&path)
+                .map(|classifier| Box::new(classifier) as Box<dyn crate::vad::FrameClassifier>),
+            #[cfg(test)]
+            Some(VadSource::Classifier(classifier)) => Some(classifier),
+            None => None,
+        };
+        match classifier {
+            Some(classifier) => Self::Model(crate::vad::StreamTracker::new(classifier, sample_rate)),
+            None => Self::Energy(GapTracker::new(sample_rate)),
+        }
+    }
+
+    /// Classifies new audio. When the model fails partway through, the rest
+    /// of the recording falls back to the energy threshold, which reads the
+    /// whole buffer again, so no audio is skipped.
+    fn scan(&mut self, buffer: &[i16], sample_rate: u32) {
+        if let Self::Model(tracker) = self {
+            if let Err(err) = tracker.scan(buffer) {
+                eprintln!("Speech detection failed partway through a recording, so the rest of it uses the volume threshold: {err}");
+                *self = Self::Energy(GapTracker::new(sample_rate));
+            }
+        }
+        if let Self::Energy(gap) = self {
+            gap.scan(buffer);
+        }
+    }
+}
+
+/// Puts audio set aside earlier back in front of the buffer.
+fn restore_deferred(buffer: &mut Vec<i16>, deferred: &mut Vec<i16>) {
+    let mut restored = std::mem::take(deferred);
+    restored.extend_from_slice(buffer);
+    *buffer = restored;
+}
+
+/// `dispatch_ready_chunks` with the speech detection model. A chunk ends
+/// where speech has stopped for the model's tail. Speech that runs past the
+/// longest chunk is cut at its longest short pause, and only when it has
+/// none at a fixed length with an overlap, as the energy chunker does.
+///
+/// Once the model has heard speech, it alone decides which audio is silent.
+/// Until then, audio that it calls silent is set aside in `deferred` rather
+/// than dropped, so that a recording in which it never hears speech can
+/// still be decoded at the end if the volume threshold hears some.
+#[allow(clippy::too_many_arguments)]
+fn dispatch_at_speech_pauses(
+    buffer: &mut Vec<i16>,
+    sample_rate: u32,
+    max_chunk_seconds: usize,
+    job_tx: &mpsc::Sender<WhisperChunkJob>,
+    chunk_index: &mut usize,
+    dispatched_chunks: &mut usize,
+    next_overlaps_previous: &mut bool,
+    tracker: &mut crate::vad::StreamTracker,
+    deferred: &mut Vec<i16>,
+    completed_chunks: usize,
+) -> Result<(), String> {
+    if tracker.heard_speech() {
+        // What was set aside came before the first speech: it was noise.
+        *deferred = Vec::new();
+    }
+    let max_chunk_samples = sample_rate as usize * max_chunk_seconds;
+    let overlap_samples = sample_rate as usize * CHUNK_OVERLAP_SECONDS;
+    let min_gap_samples = sample_rate as usize * MIN_GAP_CHUNK_SECONDS;
+    let send = |pcm: Vec<i16>, index: usize, overlaps_previous: bool| {
+        job_tx
+            .send(WhisperChunkJob {
+                index,
+                pcm_i16: pcm,
+                sample_rate,
+                overlaps_previous,
+            })
+            .map_err(|_| "Transcription chunk worker stopped while receiving audio".to_string())
+    };
+    loop {
+        if dispatched_chunks.saturating_sub(completed_chunks) >= MAX_PENDING_CHUNK_JOBS {
+            return Ok(());
+        }
+
+        // Speech has stopped: the chunk is the whole utterance, trimmed to
+        // its speech, and the next one starts after the pause.
+        if let Some(end) = tracker.gap_cut(min_gap_samples) {
+            let keep = tracker.trimmed(end, !*next_overlaps_previous, true);
+            send(buffer[keep].to_vec(), *chunk_index, *next_overlaps_previous)?;
+            buffer.drain(..end);
+            tracker.drain(end);
+            *chunk_index += 1;
+            *dispatched_chunks += 1;
+            *next_overlaps_previous = false;
+            return Ok(());
+        }
+
+        if buffer.len() < max_chunk_samples {
+            return Ok(());
+        }
+
+        // Speech has run as long as a chunk may be. A short pause inside it
+        // still makes a clean boundary, with no overlap to reconcile.
+        if let Some(end) = tracker.pause_cut(min_gap_samples, max_chunk_samples) {
+            if tracker.holds_speech(end) {
+                let keep = tracker.trimmed(end, !*next_overlaps_previous, true);
+                send(buffer[keep].to_vec(), *chunk_index, *next_overlaps_previous)?;
+                *dispatched_chunks += 1;
+            } else if !tracker.heard_speech() {
+                deferred.extend_from_slice(&buffer[..end]);
+            }
+            *chunk_index += 1;
+            buffer.drain(..end);
+            tracker.drain(end);
+            *next_overlaps_previous = false;
+            continue;
+        }
+
+        // No pause at all: a cut at the length limit that keeps the overlap
+        // tail, as the energy chunker does. Its end is mid-speech, so only
+        // its start may be trimmed.
+        let has_speech = tracker.holds_speech(max_chunk_samples);
+        if has_speech {
+            let keep = tracker.trimmed(max_chunk_samples, !*next_overlaps_previous, false);
+            send(buffer[keep].to_vec(), *chunk_index, *next_overlaps_previous)?;
+            *dispatched_chunks += 1;
+        }
+        *chunk_index += 1;
+        let drain_samples = max_chunk_samples
+            .saturating_sub(overlap_samples)
+            .max(1)
+            .min(buffer.len());
+        if !has_speech && !tracker.heard_speech() {
+            // The overlap stays in the buffer, so the audio set aside and
+            // the buffer still join up without a gap or a repeat.
+            deferred.extend_from_slice(&buffer[..drain_samples]);
+        }
+        buffer.drain(..drain_samples);
+        tracker.drain_keeping_overlap(drain_samples);
+        *next_overlaps_previous = has_speech;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn dispatch_final_chunk(
     buffer: &mut Vec<i16>,
     sample_rate: u32,
@@ -1408,7 +1676,25 @@ fn dispatch_final_chunk(
     chunk_index: &mut usize,
     dispatched_chunks: usize,
     overlaps_previous: bool,
+    mut segmenter: Option<&mut Segmenter>,
+    deferred: &mut Vec<i16>,
 ) -> Result<(), String> {
+    let mut overlaps_previous = overlaps_previous;
+    if let Some(segmenter) = segmenter.as_deref_mut() {
+        segmenter.scan(buffer, sample_rate);
+    }
+    if !deferred.is_empty() {
+        match segmenter.as_deref() {
+            // The model heard speech after all: what was set aside was noise.
+            Some(Segmenter::Model(tracker)) if tracker.heard_speech() => deferred.clear(),
+            // The model heard nothing in the whole recording, or failed:
+            // the recording is judged whole below, from its first sample.
+            _ => {
+                restore_deferred(buffer, deferred);
+                overlaps_previous = false;
+            }
+        }
+    }
     if buffer.is_empty() {
         return Ok(());
     }
@@ -1417,15 +1703,35 @@ fn dispatch_final_chunk(
     if dispatched_chunks > 0 && overlaps_previous && buffer.len() <= overlap_samples {
         return Ok(());
     }
-    if !contains_probable_speech(buffer, sample_rate) {
+    let keep = match segmenter.as_deref() {
+        Some(Segmenter::Model(tracker)) if tracker.heard_speech() => {
+            // The recording may stop on a word too short to have started
+            // speech yet.
+            (tracker.holds_speech(buffer.len()) || tracker.onset_pending())
+                .then(|| tracker.trimmed(buffer.len(), !overlaps_previous, true))
+        }
+        // The model heard no speech in the whole recording. Losing a
+        // whispered dictation is worse than decoding some noise, so the
+        // volume threshold decides, and all of it is decoded.
+        Some(Segmenter::Model(tracker)) => (tracker.onset_pending()
+            || model_missed_speech(buffer, sample_rate))
+        .then_some(0..buffer.len()),
+        Some(Segmenter::Energy(_)) | None => {
+            contains_probable_speech(buffer, sample_rate).then_some(0..buffer.len())
+        }
+    };
+    let Some(keep) = keep else {
         buffer.clear();
         return Ok(());
-    }
+    };
+    let mut pcm = std::mem::take(buffer);
+    pcm.truncate(keep.end);
+    pcm.drain(..keep.start);
 
     job_tx
         .send(WhisperChunkJob {
             index: *chunk_index,
-            pcm_i16: std::mem::take(buffer),
+            pcm_i16: pcm,
             sample_rate,
             overlaps_previous,
         })
@@ -1812,25 +2118,21 @@ fn normalize_transcript_word(word: &str) -> String {
         .to_lowercase()
 }
 
-/// True when a chunk's whole transcript is a stock closing phrase and its audio
-/// holds too little voiced sound for anyone to have said it. Both must hold:
-/// the phrase alone is something people really dictate ("Thank you." closes
-/// many emails), and quiet audio alone is often real speech. Only a chunk that
-/// starts fresh after a silence gap qualifies — one that overlaps its
+/// True when a chunk's transcript is something the model made up from noise
+/// (`bark_core::phantom`): a lone filler whatever the audio holds, or a stock
+/// closing phrase from audio that holds too little voiced sound for anyone to
+/// have said it. The lists and the text matching are bark-core's; measuring
+/// the voiced sound stays here with the audio. Only a chunk that starts fresh
+/// after a silence gap can be a stock phrase, because one that overlaps its
 /// predecessor carries real speech by construction.
 fn is_phantom_phrase(text: &str, job: &WhisperChunkJob) -> bool {
-    if job.overlaps_previous {
-        return false;
+    if phantom::is_lone_filler(text) {
+        return true;
     }
-    let spoken = text
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
-        .collect::<Vec<_>>()
-        .join(" ");
-    PHANTOM_PHRASES.contains(&spoken.as_str())
+    !job.overlaps_previous
+        && phantom::is_stock_phrase(text)
         && audio_activity_stats(&job.pcm_i16, job.sample_rate).active_speech_ms
-            < PHANTOM_MIN_SPEECH_MS
+            < phantom::MIN_VOICED_MS as usize
 }
 
 fn contains_probable_speech(samples: &[i16], sample_rate: u32) -> bool {
@@ -2124,6 +2426,7 @@ mod tests {
             chunk_seconds,
             None,
             trace.clone(),
+            None,
         )
         .expect("start session");
 
@@ -2531,7 +2834,7 @@ mod tests {
         let (tx, rx) = mpsc::channel::<WhisperChunkJob>();
         let mut chunk_index = 1;
 
-        dispatch_final_chunk(&mut buffer, sample_rate, &tx, &mut chunk_index, 1, true)
+        dispatch_final_chunk(&mut buffer, sample_rate, &tx, &mut chunk_index, 1, true, None, &mut Vec::new())
             .expect("dispatch final chunk");
 
         assert!(rx.try_recv().is_err());
@@ -2547,7 +2850,7 @@ mod tests {
         let (tx, rx) = mpsc::channel::<WhisperChunkJob>();
         let mut chunk_index = 1;
 
-        dispatch_final_chunk(&mut buffer, sample_rate, &tx, &mut chunk_index, 1, true)
+        dispatch_final_chunk(&mut buffer, sample_rate, &tx, &mut chunk_index, 1, true, None, &mut Vec::new())
             .expect("dispatch final chunk");
 
         let job = rx.try_recv().expect("final chunk job");
@@ -2568,7 +2871,7 @@ mod tests {
         let (tx, rx) = mpsc::channel::<WhisperChunkJob>();
         let mut chunk_index = 1;
 
-        dispatch_final_chunk(&mut buffer, sample_rate, &tx, &mut chunk_index, 1, false)
+        dispatch_final_chunk(&mut buffer, sample_rate, &tx, &mut chunk_index, 1, false, None, &mut Vec::new())
             .expect("dispatch final chunk");
 
         let job = rx.try_recv().expect("final chunk job");
@@ -2584,7 +2887,7 @@ mod tests {
         let (tx, rx) = mpsc::channel::<WhisperChunkJob>();
         let mut chunk_index = 1;
 
-        dispatch_final_chunk(&mut buffer, sample_rate, &tx, &mut chunk_index, 1, true)
+        dispatch_final_chunk(&mut buffer, sample_rate, &tx, &mut chunk_index, 1, true, None, &mut Vec::new())
             .expect("dispatch final chunk");
 
         assert!(rx.try_recv().is_err());
@@ -2843,5 +3146,349 @@ mod tests {
         assert!(cancelled.load(Ordering::SeqCst));
         std::thread::sleep(std::time::Duration::from_millis(100));
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    /// A chunk state whose chunker reads these per-frame probabilities.
+    fn model_cut_state(probabilities: Vec<f32>) -> ChunkCutState {
+        ChunkCutState {
+            vad: Some(super::VadSource::Classifier(Box::new(
+                crate::vad::tests::Scripted::new(probabilities),
+            ))),
+            ..ChunkCutState::default()
+        }
+    }
+
+    /// Loud audio throughout, which the energy threshold always calls speech,
+    /// as it does a running fan.
+    fn loud_frames(frames: usize) -> Vec<i16> {
+        vec![2_000_i16; frames * 512]
+    }
+
+    fn dispatch_all(
+        buffer: &mut Vec<i16>,
+        cut: &mut ChunkCutState,
+        max_chunk_seconds: usize,
+    ) -> Vec<WhisperChunkJob> {
+        let (tx, rx) = mpsc::channel::<WhisperChunkJob>();
+        let mut chunk_index = 0;
+        let mut dispatched_chunks = 0;
+        // Audio arrives 32 ms at a time, as it does live; every job counts
+        // as already transcribed so backpressure never holds a cut back.
+        let audio = std::mem::take(buffer);
+        for frame in audio.chunks(512) {
+            buffer.extend_from_slice(frame);
+            let completed = dispatched_chunks;
+            dispatch_ready_chunks(
+                buffer,
+                16_000,
+                max_chunk_seconds,
+                &tx,
+                &mut chunk_index,
+                &mut dispatched_chunks,
+                cut,
+                completed,
+            )
+            .expect("dispatch");
+        }
+        let overlaps = cut.next_overlaps_previous;
+        dispatch_final_chunk(
+            buffer,
+            16_000,
+            &tx,
+            &mut chunk_index,
+            dispatched_chunks,
+            overlaps,
+            cut.segmenter.as_mut(),
+            &mut cut.deferred,
+        )
+        .expect("final chunk");
+        drop(tx);
+        rx.into_iter().collect()
+    }
+
+    #[test]
+    fn the_model_cuts_at_a_pause_that_noise_hides_from_the_energy_threshold() {
+        use crate::vad::tests::runs;
+        use crate::vad::PAD_FRAMES;
+        // 1 s of noise, 3 s of speech, a 1 s pause, 2 s of speech, 1 s of noise.
+        let probabilities = runs(&[(0.05, 31), (0.9, 94), (0.05, 31), (0.9, 63), (0.05, 31)]);
+        let frames = probabilities.len();
+
+        let mut buffer = loud_frames(frames);
+        let mut energy = ChunkCutState::default();
+        let energy_jobs = dispatch_all(&mut buffer, &mut energy, 15);
+        assert_eq!(energy_jobs.len(), 1, "the energy threshold hears no pause in the noise");
+
+        let mut buffer = loud_frames(frames);
+        let mut cut = model_cut_state(probabilities);
+        let jobs = dispatch_all(&mut buffer, &mut cut, 15);
+        assert!(matches!(cut.segmenter, Some(super::Segmenter::Model(_))));
+        // One chunk for each stretch of speech. The model has heard speech,
+        // so the noise left at the end is not decoded, although the volume
+        // threshold hears it.
+        assert_eq!(jobs.len(), 2);
+        // The first chunk ends after the tail of the first speech; the noise
+        // before it is trimmed down to the pad.
+        assert_eq!(jobs[0].pcm_i16.len(), (PAD_FRAMES + 94 + PAD_FRAMES) * 512);
+        assert!(!jobs[1].overlaps_previous);
+        // The second chunk starts in the pause after the first cut, so its
+        // start is trimmed to the pad too, and so is the noise after it.
+        assert_eq!(jobs[1].pcm_i16.len(), (PAD_FRAMES + 63 + PAD_FRAMES) * 512);
+    }
+
+    #[test]
+    fn the_model_cuts_long_speech_at_a_short_pause_instead_of_a_fixed_length() {
+        use crate::vad::tests::runs;
+        // 3.5 s of speech, a 192 ms pause, then 3 s more, in 5 s chunks.
+        let probabilities = runs(&[(0.9, 109), (0.1, 6), (0.9, 94), (0.05, 20)]);
+        let mut buffer = loud_frames(probabilities.len() - 20);
+        buffer.extend(vec![0_i16; 20 * 512]);
+        let mut cut = model_cut_state(probabilities);
+        let jobs = dispatch_all(&mut buffer, &mut cut, 5);
+        assert_eq!(jobs.len(), 2);
+        assert_eq!(jobs[0].pcm_i16.len(), (109 + 3) * 512, "cut in the middle of the pause");
+        assert!(!jobs[1].overlaps_previous, "a cut at a pause needs no overlap");
+    }
+
+    #[test]
+    fn a_chunk_that_decodes_to_a_lone_filler_is_dropped() {
+        let job = |overlaps_previous| WhisperChunkJob {
+            index: 0,
+            // Two seconds of loud audio: plenty of voiced sound.
+            pcm_i16: speech_then_silence(16_000, 2_000, 0),
+            sample_rate: 16_000,
+            overlaps_previous,
+        };
+        for filler in ["Uh.", "um", "Er...", "ERM!", "Hmm?", " uh "] {
+            assert!(is_phantom_phrase(filler, &job(false)), "{filler}");
+            assert!(is_phantom_phrase(filler, &job(true)), "{filler}");
+        }
+        for kept in ["Yeah.", "Uh, send it.", "um what", "Hmmm", "Thank you."] {
+            assert!(!is_phantom_phrase(kept, &job(false)), "{kept}");
+        }
+    }
+
+    #[test]
+    fn noise_set_aside_before_the_first_speech_is_dropped_once_speech_starts() {
+        use crate::vad::tests::runs;
+        use crate::vad::PAD_FRAMES;
+        // 8 s of loud noise, then 2 s of speech and a tail, in 5 s chunks.
+        let probabilities = runs(&[(0.1, 250), (0.9, 63), (0.05, 31)]);
+        let mut buffer = loud_frames(probabilities.len());
+        let mut cut = model_cut_state(probabilities);
+        let jobs = dispatch_all(&mut buffer, &mut cut, 5);
+        assert_eq!(jobs.len(), 1, "only the speech is decoded");
+        assert_eq!(jobs[0].pcm_i16.len(), (PAD_FRAMES + 63 + PAD_FRAMES) * 512);
+        assert!(cut.deferred.is_empty());
+    }
+
+    #[test]
+    fn audio_set_aside_goes_back_to_the_energy_chunker_when_the_model_fails() {
+        use crate::vad::tests::Scripted;
+        // The model hears nothing for 6 s, so it sets the first 4 s aside,
+        // and then it fails.
+        let mut classifier = Scripted::new(vec![0.1]);
+        classifier.fail_at = Some(190);
+        let mut cut = ChunkCutState {
+            vad: Some(super::VadSource::Classifier(Box::new(classifier))),
+            ..ChunkCutState::default()
+        };
+        let audio: Vec<i16> = (0..250 * 512).map(|i| 1_000 + (i % 20_000) as i16).collect();
+        let mut buffer = audio.clone();
+        let jobs = dispatch_all(&mut buffer, &mut cut, 5);
+        assert!(matches!(cut.segmenter, Some(super::Segmenter::Energy(_))));
+        assert_eq!(&jobs[0].pcm_i16[..1_000], &audio[..1_000], "decoding starts at the first sample");
+        let sent: usize = jobs.iter().map(|job| job.pcm_i16.len()).sum();
+        assert!(sent >= audio.len(), "{sent} of {}", audio.len());
+    }
+
+    #[test]
+    fn audio_is_dropped_only_when_the_model_and_the_volume_threshold_agree() {
+        // The model hears nothing in the whole recording, but the volume
+        // threshold hears speech, as it might in a whisper: all of the
+        // recording is decoded, once, at the end.
+        let mut buffer = loud_frames(200);
+        let mut cut = model_cut_state(vec![0.1]);
+        let jobs = dispatch_all(&mut buffer, &mut cut, 5);
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].pcm_i16.len(), 200 * 512);
+        assert!(!jobs[0].overlaps_previous);
+        // Both hear nothing: nothing is decoded.
+        let mut buffer = vec![0_i16; 200 * 512];
+        let mut cut = model_cut_state(vec![0.1]);
+        assert!(dispatch_all(&mut buffer, &mut cut, 5).is_empty());
+    }
+
+    #[test]
+    fn a_whole_recording_is_rejected_only_when_the_model_and_the_volume_threshold_agree() {
+        use super::{reject_as_no_speech, whole_recording_to_decode};
+        let quiet = vec![0_i16; 32_000];
+        let sounded = speech_then_silence(16_000, 1_000, 1_000);
+        // The model hears nothing and neither does the volume threshold.
+        assert!(reject_as_no_speech(Some(false), &quiet, 16_000));
+        assert_eq!(whole_recording_to_decode(&quiet, 16_000, Some(None)), Err(super::NO_SPEECH.to_string()));
+        // The model hears nothing but the volume threshold hears speech: it
+        // is transcribed whole.
+        assert!(!reject_as_no_speech(Some(false), &sounded, 16_000));
+        assert_eq!(whole_recording_to_decode(&sounded, 16_000, Some(None)).unwrap().len(), sounded.len());
+        // The model heard speech, or could not run.
+        assert!(!reject_as_no_speech(Some(true), &quiet, 16_000));
+        assert!(!reject_as_no_speech(None, &quiet, 16_000));
+        assert_eq!(whole_recording_to_decode(&sounded, 16_000, Some(Some(100..200))).unwrap().len(), 100);
+    }
+
+    #[test]
+    fn the_last_short_word_is_kept_even_before_speech_has_started() {
+        use crate::vad::tests::runs;
+        let probabilities = runs(&[(0.05, 60), (0.9, 1)]);
+        let mut buffer = loud_frames(61);
+        let mut cut = model_cut_state(probabilities);
+        let jobs = dispatch_all(&mut buffer, &mut cut, 15);
+        assert_eq!(jobs.len(), 1);
+    }
+
+    #[test]
+    fn a_model_that_fails_partway_hands_the_rest_to_the_energy_threshold() {
+        use crate::vad::tests::{runs, Scripted};
+        // Speech, then the model fails while the speech goes on.
+        let mut classifier = Scripted::new(runs(&[(0.9, 200)]));
+        classifier.fail_at = Some(50);
+        let mut cut = ChunkCutState {
+            vad: Some(super::VadSource::Classifier(Box::new(classifier))),
+            ..ChunkCutState::default()
+        };
+        let mut buffer = speech_then_silence(16_000, 4_000, GAP_SILENCE_MS + 200);
+        let jobs = dispatch_all(&mut buffer, &mut cut, 15);
+        assert!(matches!(cut.segmenter, Some(super::Segmenter::Energy(_))));
+        // The energy chunker read the buffer again from its start, so the
+        // chunks hold all of the speech, from the first sample on. Only
+        // silence after the gap cut is left out, as it always was.
+        let sent: Vec<i16> = jobs.iter().flat_map(|job| job.pcm_i16.iter().copied()).collect();
+        assert_eq!(&sent[..4_000 * 16], &speech_then_silence(16_000, 4_000, 0)[..]);
+    }
+
+    #[test]
+    fn a_session_with_the_model_transcribes_speech_and_drops_noise() {
+        use crate::vad::tests::runs;
+        let seen = Arc::new(AtomicUsize::new(0));
+        struct Counting(Arc<AtomicUsize>);
+        impl ChunkTranscriber for Counting {
+            fn transcribe_pcm(&self, samples: &[i16], _: u32, _: &str, _: Option<&str>) -> Result<String, String> {
+                self.0.fetch_add(samples.len(), Ordering::SeqCst);
+                Ok("hello".to_string())
+            }
+        }
+        let probabilities = runs(&[(0.05, 60), (0.9, 40), (0.05, 100)]);
+        let handle = SessionHandle::start_traced(
+            Arc::new(Counting(Arc::clone(&seen))),
+            "en".to_string(),
+            None,
+            15,
+            None,
+            None,
+            Some(super::VadSource::Classifier(Box::new(crate::vad::tests::Scripted::new(probabilities)))),
+        )
+        .unwrap();
+        // Quiet before and after the speech, so neither check hears it.
+        let mut audio = vec![0_i16; 60 * 512];
+        audio.extend(loud_frames(40));
+        audio.extend(vec![0_i16; 100 * 512]);
+        for frame in audio.chunks(1_600) {
+            handle.audio_tx.send(speech_frame_from(frame)).unwrap();
+        }
+        assert_eq!(handle.finish(&AtomicBool::new(false)).unwrap(), "hello");
+        let pad = crate::vad::PAD_FRAMES;
+        assert_eq!(seen.load(Ordering::SeqCst), (pad + 40 + pad) * 512);
+    }
+
+    fn speech_frame_from(samples: &[i16]) -> AudioFrame {
+        AudioFrame {
+            pcm_i16: samples.to_vec(),
+            sample_rate: 16_000,
+        }
+    }
+
+    /// Compares the energy chunker with the model chunker on real
+    /// recordings: where each one cuts, how long the model takes, and, when
+    /// `FAIRSPOKEN_MEASURE_PARAKEET` names a Parakeet model folder, what each
+    /// one's chunks decode to. `FAIRSPOKEN_VAD_MEASURE_DIR` names a folder of
+    /// mono WAV files and `FAIRSPOKEN_VAD_MODEL` the model. Run it in release.
+    #[test]
+    #[ignore = "measures chunking on the recordings in FAIRSPOKEN_VAD_MEASURE_DIR"]
+    fn measure_chunking_on_recordings() {
+        let dir = crate::app_dirs::env_var("FAIRSPOKEN_VAD_MEASURE_DIR").expect("FAIRSPOKEN_VAD_MEASURE_DIR");
+        let model = std::path::PathBuf::from(crate::app_dirs::env_var("FAIRSPOKEN_VAD_MODEL").expect("FAIRSPOKEN_VAD_MODEL"));
+        let parakeet = crate::app_dirs::env_var("FAIRSPOKEN_MEASURE_PARAKEET")
+            .map(|dir| super::ParakeetTranscriber::load(std::path::Path::new(&dir)).expect("Parakeet loads"));
+        let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
+        files.sort();
+        for file in files {
+            let mut reader = hound::WavReader::open(&file).unwrap();
+            let rate = reader.spec().sample_rate;
+            let audio: Vec<i16> = reader.samples::<i16>().map(Result::unwrap).collect();
+            let seconds = audio.len() as f64 / f64::from(rate);
+            println!("\n{} ({seconds:.1} s at {rate} Hz)", file.file_name().unwrap().to_string_lossy());
+            for (label, vad) in [("energy", None), ("model", Some(model.clone()))] {
+                // Live preview's 5 s ceiling, fed 10 ms at a time as capture does.
+                let mut cut = ChunkCutState { vad: vad.map(super::VadSource::Model), ..ChunkCutState::default() };
+                let (tx, rx) = mpsc::channel::<WhisperChunkJob>();
+                let (mut buffer, mut index, mut dispatched) = (Vec::new(), 0, 0);
+                let started = std::time::Instant::now();
+                for frame in audio.chunks(rate as usize / 100) {
+                    buffer.extend_from_slice(frame);
+                    let completed = dispatched;
+                    dispatch_ready_chunks(&mut buffer, rate, 5, &tx, &mut index, &mut dispatched, &mut cut, completed).unwrap();
+                }
+                let overlaps = cut.next_overlaps_previous;
+                dispatch_final_chunk(&mut buffer, rate, &tx, &mut index, dispatched, overlaps, cut.segmenter.as_mut(), &mut cut.deferred).unwrap();
+                let elapsed = started.elapsed();
+                drop(tx);
+                let jobs: Vec<WhisperChunkJob> = rx.into_iter().collect();
+                let decoded: usize = jobs.iter().map(|job| job.pcm_i16.len()).sum();
+                let mut spans = Vec::new();
+                let mut texts = Vec::new();
+                let mut decode_ms = 0;
+                let mut from = 0;
+                for job in &jobs {
+                    let head = &job.pcm_i16[..job.pcm_i16.len().min(64)];
+                    let at = (from..audio.len()).find(|&i| audio[i..].starts_with(head))
+                        .or_else(|| (0..audio.len()).find(|&i| audio[i..].starts_with(head)))
+                        .unwrap_or(0);
+                    from = at;
+                    let start = at as f64 / f64::from(rate);
+                    let end = start + job.pcm_i16.len() as f64 / f64::from(rate);
+                    spans.push(format!("{start:.2}-{end:.2}{}", if job.overlaps_previous { "o" } else { "" }));
+                    if let Some(engine) = &parakeet {
+                        let decode = std::time::Instant::now();
+                        texts.push(engine.transcribe_pcm(&job.pcm_i16, rate, "en", None).unwrap_or_default());
+                        decode_ms += decode.elapsed().as_millis();
+                    }
+                }
+                println!(
+                    "  {label:6} chunking {:6.1} ms, decoded {:5.2} s of audio{}: {}",
+                    elapsed.as_secs_f64() * 1000.0,
+                    decoded as f64 / f64::from(rate),
+                    if parakeet.is_some() { format!(" in {decode_ms} ms") } else { String::new() },
+                    spans.join(" "),
+                );
+                if parakeet.is_some() {
+                    println!("         {}", texts.join(" | "));
+                }
+            }
+            let mut classifier = crate::vad::classifier(&model).unwrap();
+            let started = std::time::Instant::now();
+            let heard = crate::vad::has_speech(&audio, rate, &mut classifier).unwrap();
+            let gate = started.elapsed();
+            let started = std::time::Instant::now();
+            let range = crate::vad::speech_range(&audio, rate, &mut classifier).unwrap();
+            let trim = started.elapsed();
+            println!(
+                "  whole recording: speech {heard} (gate {:.1} ms), kept {} (trim {:.1} ms)",
+                gate.as_secs_f64() * 1000.0,
+                range.map_or("nothing".to_string(), |r| format!("{:.2}-{:.2} s", r.start as f64 / f64::from(rate), r.end as f64 / f64::from(rate))),
+                trim.as_secs_f64() * 1000.0,
+            );
+        }
     }
 }

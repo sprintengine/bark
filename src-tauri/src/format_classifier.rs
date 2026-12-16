@@ -11,7 +11,7 @@
 //! that is not a label — is unavailable, and the dictation stays `plain`.
 
 use crate::format_context::{Classifier, ClassifierInput};
-use crate::polish_input::Format;
+use bark_core::polish_input::Format;
 use crate::settings::{cloud_url, PolishProvider, Settings};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;

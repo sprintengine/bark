@@ -5,6 +5,12 @@
 #   Fairspoken        → Bark.app               (dictation client, ie.fairspoken.mac)
 #   FairspokenServer  → Bark Server.app        (transcription server, ie.fairspoken.server)
 #
+# The text pipeline is bark-core, the Rust library in crates/bark-core, through Packages/BarkCore.
+# Its XCFramework and Swift bindings are build products of scripts/build-bark-core.sh, which
+# build.sh runs before generating this project. Each scheme runs it again as a build pre-action,
+# so a change to the Rust code reaches the next Xcode build. Xcode does not stop a build when a
+# pre-action fails, so run the script by hand when a Rust change does not show up.
+#
 # Both update with Sparkle 2 (Packages/FairspokenUpdates). CFBundleVersion is CURRENT_PROJECT_VERSION
 # (Config/Base.xcconfig); releases set it to the UTC build timestamp YYYYMMDDHHMM.
 name: Fairspoken
@@ -27,6 +33,8 @@ packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     exactVersion: 2.10.0
+  BarkCore:
+    path: Packages/BarkCore
   FairspokenCore:
     path: Packages/FairspokenCore
   FairspokenSpeech:
@@ -113,11 +121,16 @@ schemes:
     build:
       targets:
         Fairspoken: all
+      preActions:
+        - name: Build bark-core
+          script: '"${SRCROOT}/scripts/build-bark-core.sh"'
+          settingsTarget: Fairspoken
     run:
       config: Debug
     test:
       config: Debug
       targets:
+        - package: BarkCore/BarkCoreTests
         - package: FairspokenCore/FairspokenCoreTests
         - package: FairspokenUpdates/FairspokenUpdateModelTests
     archive:
@@ -126,6 +139,10 @@ schemes:
     build:
       targets:
         FairspokenServer: all
+      preActions:
+        - name: Build bark-core
+          script: '"${SRCROOT}/scripts/build-bark-core.sh"'
+          settingsTarget: FairspokenServer
     run:
       config: Debug
       commandLineArguments:

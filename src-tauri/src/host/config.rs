@@ -27,6 +27,8 @@ pub(super) const MODEL_LINKS_ENV: &str = "FAIRSPOKEN_MODEL_LINKS";
 /// The local polish model that `POST /v1/polish` runs after the deterministic
 /// cleanup: a catalog id (`local_models::MODELS`), or `off`.
 pub(super) const POLISH_MODEL_ENV: &str = "FAIRSPOKEN_HOST_POLISH_MODEL";
+/// Seeds whether the host uses the speech detection model (default on).
+pub(super) const VAD_ENV: &str = "FAIRSPOKEN_HOST_VAD";
 
 #[derive(Clone)]
 pub(super) struct HostRuntimeConfig {
@@ -142,6 +144,14 @@ pub(super) struct PersistedHostConfig {
     /// overrides it. Absent means no model pass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) polish_model: Option<String>,
+    /// Whether the Silero model decides where speech starts and stops, as
+    /// the app's setting of the same name does. `FAIRSPOKEN_HOST_VAD` seeds it.
+    #[serde(default = "default_voice_activity_detection")]
+    pub(super) voice_activity_detection: bool,
+}
+
+fn default_voice_activity_detection() -> bool {
+    true
 }
 
 impl PersistedHostConfig {
@@ -160,6 +170,7 @@ impl PersistedHostConfig {
             super_mode: None,
             model_links: BTreeMap::new(),
             polish_model: None,
+            voice_activity_detection: env_bool(VAD_ENV, true),
         }
     }
 }
@@ -352,6 +363,7 @@ pub(super) fn persist_live_config(path: &Path, live: &HostLiveConfig) -> Result<
             super_mode: Some(live.super_mode),
             model_links: live.saved_model_links(),
             polish_model: live.saved_polish_model(),
+            voice_activity_detection: live.voice_activity_detection(),
         },
     )
 }
@@ -434,6 +446,7 @@ pub(super) struct HostLiveConfig {
     saved_polish_model: Mutex<Option<String>>,
     /// Restart-only: whether clients may get super mode at all.
     pub(super) super_mode: super::super_mode::SuperModePolicy,
+    voice_activity_detection: AtomicBool,
 }
 
 impl HostLiveConfig {
@@ -449,7 +462,16 @@ impl HostLiveConfig {
             saved_model_links: Mutex::new(BTreeMap::new()),
             saved_polish_model: Mutex::new(None),
             super_mode: config.super_mode,
+            voice_activity_detection: AtomicBool::new(env_bool(VAD_ENV, true)),
         }
+    }
+
+    pub(super) fn voice_activity_detection(&self) -> bool {
+        self.voice_activity_detection.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn set_voice_activity_detection(&self, on: bool) {
+        self.voice_activity_detection.store(on, Ordering::Relaxed);
     }
 
     pub(super) fn auth(&self) -> HostAuth {
@@ -833,5 +855,19 @@ mod model_link_tests {
         live.set_saved_polish_model(None);
         persist_live_config(&path, &live).unwrap();
         assert!(!fs::read_to_string(&path).unwrap().contains("polishModel"));
+    }
+
+    #[test]
+    fn speech_detection_is_on_by_default_and_saved_when_turned_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("host-config.json");
+        fs::write(&path, r#"{"maxActiveStreams":4,"maxRecordingSeconds":600,"useGpu":true,"workerModels":["parakeet-tdt-0.6b-v3"]}"#).unwrap();
+        assert!(load_persisted_config(&path).unwrap().unwrap().voice_activity_detection);
+
+        let live = HostLiveConfig::new(&super::super::test_support::test_config());
+        live.set_voice_activity_detection(false);
+        persist_live_config(&path, &live).unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains(r#""voiceActivityDetection": false"#));
+        assert!(!load_persisted_config(&path).unwrap().unwrap().voice_activity_detection);
     }
 }

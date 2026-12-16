@@ -35,6 +35,8 @@ case "$APP" in
   *) echo "build.sh: --app must be client, server or all" >&2; exit 1 ;;
 esac
 command -v xcodegen >/dev/null || { echo "xcodegen missing: brew install xcodegen" >&2; exit 1; }
+# The Rust text pipeline must exist before Xcode resolves the BarkCore package.
+scripts/build-bark-core.sh
 xcodegen generate --quiet
 for scheme in "${SCHEMES[@]}"; do
   xcodebuild -project Fairspoken.xcodeproj -scheme "$scheme" -configuration "$CONFIG" \

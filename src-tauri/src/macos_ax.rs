@@ -11,8 +11,9 @@
 //! - every entry point is wrapped in a caller-side thread timeout because AX
 //!   calls are cross-process IPC and can hang.
 
+use bark_core::cursor::CaretContext;
 use crate::ax_context::{
-    collect_context_text, extract_candidate_terms, is_secure_role, CaretContext, ContextNode,
+    collect_context_text, extract_candidate_terms, is_secure_role, ContextNode,
     WalkBudget,
 };
 use core_foundation::base::{CFRange, CFType, TCFType};
