@@ -5,6 +5,7 @@ mod events;
 mod http;
 mod metrics;
 mod pairing;
+mod polish;
 mod routes;
 mod super_mode;
 #[cfg(test)]
@@ -22,8 +23,8 @@ use crate::transcription::TranscriptionService;
 use catalog::{ModelInventory, ModelSnapshot};
 use config::{
     apply_config_update, default_host_config_path, load_persisted_config, overlay_persisted_config,
-    persist_live_config, resolve_model_links, HostConfigUpdate, HostLiveConfig, HostRuntimeConfig,
-    DEFAULT_HOST_MODEL, MODEL_LINKS_ENV,
+    persist_live_config, resolve_model_links, resolve_polish_model, HostConfigUpdate,
+    HostLiveConfig, HostRuntimeConfig, DEFAULT_HOST_MODEL, MODEL_LINKS_ENV, POLISH_MODEL_ENV,
 };
 #[cfg(test)]
 use config::{parse_bool, parse_worker_models, PersistedHostConfig};
@@ -34,6 +35,7 @@ use pairing::{
     attempt_pairing, resolve_host_name, Hello, HostAuth, PairOutcome, PairRequest, PairingLimiter,
     HOST_NAME_ENV, PAIRING_PASSWORD_ENV,
 };
+use polish::{handle_polish, HostPolish};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -119,8 +121,21 @@ pub fn run_transcription_host() -> Result<(), String> {
         .as_ref()
         .map(|persisted| persisted.model_links.clone())
         .unwrap_or_default();
-    let valid_model_ids: Vec<&str> = SttModel::all().into_iter().map(SttModel::model_id).collect();
-    let model_links = resolve_model_links(
+    let saved_polish_model = persisted
+        .as_ref()
+        .and_then(|persisted| persisted.polish_model.clone());
+    let polish_model = resolve_polish_model(
+        crate::app_dirs::env_var(POLISH_MODEL_ENV).as_deref(),
+        saved_polish_model.as_deref(),
+        &config_path,
+    )?;
+    // A polish model may have a download link too.
+    let valid_model_ids: Vec<&str> = SttModel::all()
+        .into_iter()
+        .map(SttModel::model_id)
+        .chain(crate::local_models::MODELS.iter().map(|model| model.id))
+        .collect();
+    let mut model_links = resolve_model_links(
         &cli_model_links,
         crate::app_dirs::env_var(MODEL_LINKS_ENV).as_deref(),
         &saved_model_links,
@@ -141,6 +156,13 @@ pub fn run_transcription_host() -> Result<(), String> {
     for (model, resolved) in &model_links {
         println!("{model} installs from {} ({})", resolved.link, resolved.origin);
     }
+    let polish = polish_model.map(|model| {
+        let link = model_links.remove(model).map(|resolved| resolved.link);
+        println!("Polish model {model}: preparing it for POST /v1/polish");
+        HostPolish::start(model, link)
+    });
+    // Links for the other polish models have nothing to install here.
+    model_links.retain(|model, _| crate::local_models::spec(model).is_err());
     let models = ModelService::default().with_links(
         model_links
             .into_iter()
@@ -153,11 +175,13 @@ pub fn run_transcription_host() -> Result<(), String> {
         config,
         Arc::clone(&metrics),
         config_path,
+        polish,
     )?);
     runtime.live.set_update_prefs(update_prefs);
     runtime.live.set_auth(auth);
     runtime.live.set_name(host_name, saved_name);
     runtime.live.set_saved_model_links(saved_model_links);
+    runtime.live.set_saved_polish_model(saved_polish_model);
     if generated_token {
         // Pairing hands out the token, so it must survive a restart.
         persist_live_config(&runtime.config_path, &runtime.live)
@@ -577,6 +601,7 @@ mod tests {
                 name: None,
                 super_mode: None,
                 model_links: Default::default(),
+                polish_model: None,
             },
         );
         assert_eq!(config.max_active_streams, 32);
