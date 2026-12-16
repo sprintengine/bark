@@ -1,0 +1,19 @@
+# Training venv for the cleanup tagger (Python 3.12).
+# PyTorch rather than the polish model's MLX: the tagger is an encoder with
+# classification heads, and both exporters (ONNX and Core ML) read PyTorch.
+# Install with: pip install -r requirements.txt
+#
+# On a Linux machine with an NVIDIA card, install PyTorch from its CUDA index
+# first (for example `pip install torch --index-url
+# https://download.pytorch.org/whl/cu130`, which had 2.14.1 when this was
+# written), then the rest of this file without the torch line. Training does
+# not need onnx, onnxruntime or coremltools; exporting is done on the Mac.
+torch==2.15.0
+transformers==5.27.1
+tokenizers==0.23.3
+safetensors==0.8.0
+huggingface-hub==2.7.0
+numpy==2.5.5
+onnx==1.23.2
+onnxruntime==1.32.0
+coremltools==9.0
