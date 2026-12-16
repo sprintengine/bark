@@ -176,6 +176,11 @@ final class DictationController {
     @ObservationIgnored private var liveGeneration = 0
     /// The recording being captured, and the writer putting it on disk.
     @ObservationIgnored private var kept: (item: PendingDictation, writer: PendingAudioWriter?)?
+    /// The voice activity model when it is ready (Silero VAD); nil otherwise.
+    @ObservationIgnored var voiceActivityModel: () -> (any VoiceActivityModel)? = { nil }
+    /// The speech found in the recording being captured. Nil when voice activity detection is
+    /// off or its model isn't ready, and the energy rules decide instead.
+    @ObservationIgnored private var voiceActivity: VoiceActivityTracker?
 
     private let settings: SettingsStore
     private let models: ModelLibrary
@@ -288,6 +293,7 @@ final class DictationController {
         let s = settings.settings
         let hints = VocabularyPacks.hints(userTerms: s.vocabularyHints, enabledPacks: s.enabledPacks)
         let options = TranscriptionRequestOptions(language: s.language, vocabularyHints: hints)
+        let tracker = makeVoiceActivity(s)
         let newSession: any TranscriptionSession
         if s.transcriptionLocation == .remoteHost {
             do {
@@ -303,13 +309,15 @@ final class DictationController {
             }
         } else {
             if !models.engineState.isReady && !models.engineState.isBusy { models.use(s.model) }
-            newSession = s.showTextWhileSpeaking ? liveSession(options: options) : LocalBatchSession(engine: models.engine, options: options)
+            newSession = s.showTextWhileSpeaking ? liveSession(options: options, voiceActivity: tracker)
+                : LocalBatchSession(engine: models.engine, options: options)
             placement = .neuralEngine
         }
 
         let front = NSWorkspace.shared.frontmostApplication
         targetApp = front?.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : front
         startedInWindow = targetApp == nil ? NSApp.keyWindow?.identifier : nil
+        voiceActivity = tracker
         if targetApp == nil, startedInWindow == Self.measuredWindow, let measure {
             startMeasured(session: newSession, settings: s, trigger: trigger, handler: measure)
             return
@@ -321,8 +329,9 @@ final class DictationController {
                                     appName: targetApp?.localizedName, appBundleId: targetApp?.bundleIdentifier)
         let writer = pending.begin(item)
         do {
-            try capture.start(deviceName: s.audioDevice, maxSeconds: s.maxRecordingSeconds) { [newSession, writer] chunk in
+            try capture.start(deviceName: s.audioDevice, maxSeconds: s.maxRecordingSeconds) { [newSession, writer, tracker] chunk in
                 newSession.append(chunk)
+                tracker?.append(chunk)
                 writer?.append(chunk)
             }
         } catch {
@@ -393,6 +402,7 @@ final class DictationController {
         deadline?.cancel()
         if capture.isRunning { capture.stop() }
         session?.cancel()
+        voiceActivity = nil
         // Still listening: the recording is thrown away. Once transcribing it is on disk already.
         if let kept { pending.drop(kept.item.id, writer: kept.writer) }
         kept = nil
@@ -432,7 +442,8 @@ final class DictationController {
         let s = settings.settings
         Sounds.play(.stop, enabled: s.interactionSounds)
         let stats = AudioStats(samples: samples, sampleRate: AudioCapture.sampleRate)
-        switch RecordingGate.evaluate(stats) {
+        let activity = finishVoiceActivity()
+        switch RecordingGate.evaluate(stats, speech: activity) {
         case .tooShort:
             session.cancel()
             lifecycle.finish(id)
@@ -476,10 +487,13 @@ final class DictationController {
                                  durationSeconds: stats.durationSeconds, released: released,
                                  retried: retried.isSet, fieldRead: retried.isSet ? nil : fieldRead) ?? false
         }
+        // This Mac decodes only the speech and the pads around it. Everything is kept on disk and
+        // for post-training, and a host trims what it was streamed itself.
+        let decodeSamples = placement == .neuralEngine ? Self.trimmed(samples, activity, id: id) : samples
         let live: @Sendable () async throws -> TranscriptionOutput = { [weak self] in
             do {
                 if placement == .neuralEngine { try await self?.waitForEngine() }
-                return try await session.finish(allSamples: samples)
+                return try await session.finish(allSamples: decodeSamples)
             } catch {
                 // The engine never became ready, or the dictation was cancelled: stop the
                 // session's live decoding too.
@@ -577,8 +591,9 @@ final class DictationController {
     private func startMeasured(session newSession: any TranscriptionSession, settings s: AppSettings, trigger: Trigger,
                                handler: @escaping (MeasuredOutcome) -> Void) {
         do {
-            try capture.start(deviceName: s.audioDevice, maxSeconds: s.maxRecordingSeconds) { [newSession] chunk in
+            try capture.start(deviceName: s.audioDevice, maxSeconds: s.maxRecordingSeconds) { [newSession, tracker = voiceActivity] chunk in
                 newSession.append(chunk)
+                tracker?.append(chunk)
             }
         } catch {
             // The test says what went wrong; no pill as well.
@@ -612,7 +627,8 @@ final class DictationController {
         let s = settings.settings
         Sounds.play(.stop, enabled: s.interactionSounds)
         let stats = AudioStats(samples: samples, sampleRate: AudioCapture.sampleRate)
-        let verdict = RecordingGate.evaluate(stats)
+        let activity = finishVoiceActivity()
+        let verdict = RecordingGate.evaluate(stats, speech: activity)
         guard verdict == .accept else {
             session.cancel()
             lifecycle.finish(id)
@@ -632,7 +648,7 @@ final class DictationController {
                 if placement == .neuralEngine { try await self?.waitForEngine() }
                 // Cancelled while the model loaded: never start decoding.
                 guard !Task.isCancelled, self?.measuredRun == run else { return }
-                result = .success(try await session.finish(allSamples: samples))
+                result = .success(try await session.finish(allSamples: placement == .neuralEngine ? Self.trimmed(samples, activity, id: id) : samples))
             } catch {
                 session.cancel()
                 result = .failure(error)
@@ -798,10 +814,41 @@ final class DictationController {
 
     // MARK: Helpers
 
-    private func liveSession(options: TranscriptionRequestOptions) -> any TranscriptionSession {
+    /// Voice activity for the recording about to start, or nil when it's off or Silero isn't
+    /// ready yet (the energy rules then decide, as they always did).
+    private func makeVoiceActivity(_ s: AppSettings) -> VoiceActivityTracker? {
+        guard s.vadEnabled else { return nil }
+        guard let model = voiceActivityModel() else {
+            Self.log.notice("Silero VAD isn't ready; this recording uses the energy rules")
+            return nil
+        }
+        return VoiceActivityTracker(model: model, label: "Dictation")
+    }
+
+    /// The speech found in the recording that just stopped, once all of it is analysed (well
+    /// under a millisecond after release). Nil when there was no voice activity detection or
+    /// its model failed.
+    private func finishVoiceActivity() -> VoiceActivity? {
+        defer { voiceActivity = nil }
+        return voiceActivity?.finish()
+    }
+
+    /// The recording without the silence before and after the speech (`VoiceActivity`), or all
+    /// of it without voice activity.
+    private static func trimmed(_ samples: [Float], _ activity: VoiceActivity?, id: Int) -> [Float] {
+        guard let activity else { return samples }
+        let kept = activity.trimmed(samples)
+        if kept.count < samples.count {
+            let cut = Double(samples.count - kept.count) / AudioCapture.sampleRate
+            log.info("Dictation \(id): trimmed \(cut, format: .fixed(precision: 2)) s of silence before decoding")
+        }
+        return Array(kept)
+    }
+
+    private func liveSession(options: TranscriptionRequestOptions, voiceActivity: VoiceActivityTracker?) -> any TranscriptionSession {
         liveGeneration += 1
         let generation = liveGeneration
-        return LiveTranscriptionSession(engine: models.engine, options: options) { [weak self] text in
+        return LiveTranscriptionSession(engine: models.engine, options: options, voiceActivity: voiceActivity) { [weak self] text in
             Task { @MainActor in
                 guard let self, self.liveGeneration == generation, self.phase.isActive else { return }
                 self.liveText = text
