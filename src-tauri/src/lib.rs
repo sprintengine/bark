@@ -56,6 +56,7 @@ mod transcript_history;
 mod transcription;
 mod updates;
 mod usage_stats;
+mod vad;
 mod vocabulary_packs;
 
 pub use host::run_transcription_host;
