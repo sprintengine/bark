@@ -134,8 +134,8 @@ still accepted when the `FAIRSPOKEN_*` name is unset.
 ## The server on this computer
 
 The app starts its own transcription server when it opens and stops it when it
-quits. It listens on `127.0.0.1` only, so no other machine can reach it, and it
-shares the app's models, so nothing is downloaded or loaded twice. Every
+quits. It listens on `127.0.0.1`, so no other machine can reach it unless you
+share it with your devices (below, Mac only for now), and it shares the app's models, so nothing is downloaded or loaded twice. Every
 dictation, the speed test and the voice accuracy test stream their audio to it
 with the same protocol that a Bark Server speaks
 ([`src-tauri/src/host/PROTOCOL.md`](src-tauri/src/host/PROTOCOL.md)). Your
@@ -148,6 +148,14 @@ port `48173` and a saved token, so that other apps on this computer can use it
 too, and you can give it a pairing password for them. If another server already
 has that port, it takes a free one. With sharing off, it takes a free port and
 a new token each time the app starts, and pairing is off.
+
+On a Mac, **Share with my devices** (off by default, shown while sharing with
+other apps is on) lets your other computers on Tailscale use this Mac's server
+while Bark is open. The server then also listens on this Mac's Tailscale
+address, on the same port and with the same token or pairing password, so
+**Find Servers** on your other computers finds it. Bark checks the Tailscale
+address every 15 seconds, so the server is shared once Tailscale connects and
+follows the address if it changes. No other network can reach it.
 
 The speech model, GPU use, speech detection and the polish model that you
 choose in Settings and Models are applied to this server. A Bark Server on
