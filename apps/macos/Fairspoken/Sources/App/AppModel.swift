@@ -195,7 +195,8 @@ final class AppModel {
         let s = settings.settings
         let model = SpeechModelCatalog.resolve(s.model).id
         Task {
-            await server.start(sharing: s.shareThisMacServer, model: model, voiceActivityDetection: s.voiceActivityDetection)
+            await server.start(sharing: s.shareThisMacServer, sharingWithDevices: s.shareWithMyDevices, model: model,
+                               voiceActivityDetection: s.voiceActivityDetection)
             // A kept dictation can go to the server now.
             await pending.retryDue()
         }
@@ -246,6 +247,13 @@ final class AppModel {
     func setSharing(_ on: Bool) {
         settings.update { $0.shareThisMacServer = on }
         Task { await server.setSharing(on) }
+    }
+
+    /// Whether the person's other devices on Tailscale may use this Mac's server, while sharing
+    /// with other apps is on.
+    func setSharingWithDevices(_ on: Bool) {
+        settings.update { $0.shareWithMyDevices = on }
+        Task { await server.setSharingWithDevices(on) }
     }
 
     /// Stars or unstars a model in the Models library (favourites are listed first).

@@ -47,8 +47,5 @@ nonisolated struct NetworkAddresses: Equatable, Sendable {
     }
 
     /// Tailscale hands out addresses in 100.64.0.0/10 (CGNAT space).
-    static func isTailscale(_ address: String) -> Bool {
-        let parts = address.split(separator: ".").compactMap { Int($0) }
-        return parts.count == 4 && parts[0] == 100 && (64...127).contains(parts[1])
-    }
+    static func isTailscale(_ address: String) -> Bool { TailnetAddress.isTailnet(address) }
 }
