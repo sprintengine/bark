@@ -452,6 +452,23 @@ mod tests {
             .unwrap()
     }
 
+    /// Whether nothing listens at `addr` within a couple of seconds. A
+    /// stopped tiny_http server wakes its own accept thread and lets it go
+    /// without waiting for it, so its socket closes a moment after `stop`
+    /// returns.
+    fn closes(addr: SocketAddr) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            if std::net::TcpStream::connect(addr).is_err() {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
     /// The devices' listener, tested on `::1` because a test machine has no
     /// Tailscale address.
     #[test]
@@ -477,7 +494,7 @@ mod tests {
         // Sharing off closes it, and it can't open without sharing.
         host.set_sharing(false).unwrap();
         assert!(host.device_url().is_none());
-        assert!(std::net::TcpStream::connect(device).is_err());
+        assert!(closes(device));
         assert!(host.share_on(Some(ipv6_loopback)).is_err());
 
         // Back on, it opens again at the main port, and none closes it.
@@ -488,7 +505,7 @@ mod tests {
         assert_eq!(get_at(again, "/v1/health", &host.token()).0, 200);
         host.share_on(None).unwrap();
         assert!(host.device_url().is_none());
-        assert!(std::net::TcpStream::connect(again).is_err());
+        assert!(closes(again));
         host.shutdown();
     }
 
