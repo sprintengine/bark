@@ -829,7 +829,7 @@ fn host_allows_plain_http(host: &str) -> bool {
 
 /// Tailscale assigns node addresses from the 100.64.0.0/10 CGNAT range, and
 /// tailnet traffic is already WireGuard-encrypted end to end.
-fn is_tailscale_cgnat(ip: std::net::Ipv4Addr) -> bool {
+pub(crate) fn is_tailscale_cgnat(ip: std::net::Ipv4Addr) -> bool {
     let [a, b, ..] = ip.octets();
     a == 100 && (64..=127).contains(&b)
 }

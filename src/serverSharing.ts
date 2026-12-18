@@ -5,12 +5,18 @@ import { addEvent } from "./events";
 import type { ServerStatus, SettingsFormHost } from "./settingsSchema";
 
 // Settings → Bark Server → This computer: the server that the app runs inside
-// itself, and whether other apps on this computer may use it. The sharing
-// switch is a setting (shareServer), which settings.ts saves; this module
-// shows the server's address and token, and sets or clears its pairing
+// itself, and whether other apps on this computer, and the person's other
+// devices on Tailscale, may use it. The sharing switches are settings
+// (shareServer and shareWithMyDevices), which settings.ts saves; this module
+// shows the server's addresses and token, and sets or clears its pairing
 // password.
 
 const shareServer = required<HTMLInputElement>("shareServer");
+const shareWithMyDevices = required<HTMLInputElement>("shareWithMyDevices");
+const deviceRow = required<HTMLElement>("localServerDeviceRow");
+const deviceLabel = required<HTMLElement>("localServerDeviceLabel");
+const deviceProblem = required<HTMLElement>("localServerDeviceProblem");
+const deviceUrl = required<HTMLElement>("localServerDeviceUrl");
 const details = required<HTMLElement>("localServerDetails");
 const urlText = required<HTMLElement>("localServerUrl");
 const tokenField = required<HTMLInputElement>("localServerToken");
@@ -23,15 +29,19 @@ const pairingOff = required<HTMLButtonElement>("localServerPairingOff");
 let form: SettingsFormHost;
 let status: ServerStatus | null = null;
 let busy = false;
+// The app checks the Tailscale address every 15 seconds, so the page asks
+// again as often while sharing with devices is on.
+let deviceRefresh: ReturnType<typeof setInterval> | null = null;
 
 function pairingText(enabled: boolean): string {
   return enabled
-    ? "Other apps can pair with this computer by its password."
-    : "Set one so that other apps can pair without the token.";
+    ? "Other apps and devices can pair with this computer by its password."
+    : "Set one so that other apps and devices can pair without the token.";
 }
 
 function render(): void {
   const sharing = form.current().shareServer;
+  watchDevices(sharing && form.current().shareWithMyDevices);
   details.hidden = !sharing || status === null;
   if (!status) return;
   urlText.textContent = status.url;
@@ -39,6 +49,34 @@ function render(): void {
   pairingStatus.textContent = pairingText(status.pairingEnabled);
   pairingOff.hidden = !status.pairingEnabled;
   pairingSet.textContent = status.pairingEnabled ? "Change" : "Set";
+  renderDevices(form.current().shareWithMyDevices);
+}
+
+function renderDevices(on: boolean): void {
+  deviceRow.hidden = !on || !status;
+  if (!on || !status) return;
+  if (status.deviceError) {
+    deviceLabel.textContent = "Other devices can't reach this computer";
+    deviceProblem.textContent = status.deviceError;
+    deviceUrl.textContent = "";
+  } else if (status.deviceUrl) {
+    deviceLabel.textContent = "Address for your devices";
+    deviceProblem.textContent = "";
+    deviceUrl.textContent = status.deviceUrl;
+  } else {
+    deviceLabel.textContent = "Opening this computer to your devices…";
+    deviceProblem.textContent = "";
+    deviceUrl.textContent = "";
+  }
+}
+
+function watchDevices(on: boolean): void {
+  if (on && deviceRefresh === null) {
+    deviceRefresh = setInterval(() => void refreshServerStatus(), 15_000);
+  } else if (!on && deviceRefresh !== null) {
+    clearInterval(deviceRefresh);
+    deviceRefresh = null;
+  }
 }
 
 function setBusy(next: boolean): void {
@@ -94,6 +132,8 @@ async function copyToken(): Promise<void> {
 // Settings were applied to the form, perhaps from another window's save.
 export function applyServerSharing(): void {
   shareServer.checked = form.current().shareServer;
+  shareWithMyDevices.checked = form.current().shareWithMyDevices;
+  watchDevices(form.current().shareServer && form.current().shareWithMyDevices);
   if (status && status.sharing !== form.current().shareServer) void refreshServerStatus();
   else render();
 }

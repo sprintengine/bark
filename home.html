@@ -782,6 +782,20 @@
               <button class="btn" id="localServerPairingSet" type="button">Set</button>
             </div>
           </div>
+          <div class="row">
+            <div class="row-text">
+              <label class="row-label" for="shareWithMyDevices">Share with my devices</label>
+              <div class="row-help">Your other computers on Tailscale can find this computer and dictate with it while Bark is open.</div>
+            </div>
+            <div class="row-control"><input id="shareWithMyDevices" class="switch" type="checkbox" role="switch" /></div>
+          </div>
+          <div class="row" id="localServerDeviceRow" hidden>
+            <div class="row-text">
+              <div class="row-label" id="localServerDeviceLabel"></div>
+              <div class="row-help" id="localServerDeviceProblem" role="status"></div>
+            </div>
+            <div class="row-control"><span class="mono" id="localServerDeviceUrl"></span></div>
+          </div>
         </div>
       </div>
     </section>

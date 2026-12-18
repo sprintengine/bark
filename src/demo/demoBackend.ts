@@ -69,7 +69,7 @@ const NOTES = HISTORY.map((item) => ({
 
 const SETTINGS: Record<string, unknown> = {
   transcriptionLocation: "local", model: "parakeet-tdt-0.6b-v3", remoteUrl: "http://build-box.tail1234.ts.net:48173",
-  remoteAuthToken: "", remoteTimeoutSeconds: 30, shareServer: true, language: "en", audioDevice: "",
+  remoteAuthToken: "", remoteTimeoutSeconds: 30, shareServer: true, shareWithMyDevices: false, language: "en", audioDevice: "",
   noiseSuppression: true, echoCancellation: true, inputGain: 2, postProcess: true,
   vocabularyHints: ["Aoife", "Declan", "Parakeet", "loadQuote"], enabledPacks: [],
   transcriptCorrections: [{ enabled: true, from: "cue four", to: "Q4", caseSensitive: false, wholePhrase: true, origin: "Manual", models: [] }],
@@ -85,7 +85,14 @@ const SETTINGS: Record<string, unknown> = {
 };
 
 // This computer's server, as get_server_status reports it.
-const SERVER = { url: "http://127.0.0.1:48173", token: "demo-token-0123456789abcdef", sharing: true, pairingEnabled: false };
+const SERVER = { url: "http://127.0.0.1:48173", token: "demo-token-0123456789abcdef", sharing: true, pairingEnabled: false,
+  deviceUrl: null as string | null, deviceError: null as string | null };
+// The demo's Tailscale address, shown while Share with my devices is on.
+const serverStatus = () => ({
+  ...SERVER,
+  sharing: SETTINGS.shareServer !== false,
+  deviceUrl: SETTINGS.shareServer !== false && SETTINGS.shareWithMyDevices === true ? "http://100.101.102.103:48173" : null,
+});
 
 const week = Array.from({ length: 7 }, (_, i) => ({
   dayLabel: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][i], words: [1820, 2210, 1540, 2400, 1980, 620, 1217][i], isToday: i === 6,
@@ -113,12 +120,12 @@ function respond(cmd: string, args: Record<string, unknown> | undefined): unknow
     }
     case "get_usage_stats": return USAGE;
     case "get_dictation_models": return SPEECH;
-    case "get_server_status": return { ...SERVER, sharing: SETTINGS.shareServer !== false };
+    case "get_server_status": return serverStatus();
     case "set_server_pairing_password": {
       const password = typeof args?.password === "string" ? args.password : "";
       if (password && (password.length < 6 || password.length > 128)) throw "The pairing password must be 6 to 128 characters long.";
       SERVER.pairingEnabled = password !== "";
-      return { ...SERVER, sharing: SETTINGS.shareServer !== false };
+      return serverStatus();
     }
     case "get_app_status": return { state: "idle", message: "Ready" };
     case "get_local_model_catalog": return { polish: [], download: null, metadataError: null };

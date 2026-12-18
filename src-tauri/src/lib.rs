@@ -115,6 +115,9 @@ struct AppServices {
     local_models: Arc<local_models::LocalModels>,
     /// The server that the app runs on this computer, once it has started.
     server: Mutex<Option<EmbeddedHost>>,
+    /// Why the person's other devices can't reach the server now, while
+    /// sharing with them is on.
+    device_error: Mutex<Option<String>>,
     audio: Mutex<AudioService>,
     clipboard: ClipboardService,
     models: ModelService,
@@ -409,6 +412,9 @@ fn apply_server_settings(
         }
         ServerTarget::this_computer(&server.base_url(), &server.token())?
     };
+    if changed(|s| format!("{}|{}", s.share_server, s.share_with_my_devices)) {
+        share_with_devices(services, next);
+    }
     let mut body = serde_json::Map::new();
     if changed(|s| s.model.model_id().to_string()) {
         body.insert("model".into(), next.model.model_id().into());
@@ -430,6 +436,62 @@ fn apply_server_settings(
         host_client::post_config(&target, &serde_json::Value::Object(body))?;
     }
     Ok(())
+}
+
+/// Opens or closes the server's listener for the person's other devices, to
+/// match the settings and this computer's Tailscale address now, and keeps
+/// why they can't reach it. Returns that reason when it changed, so that the
+/// caller can report it once.
+fn share_with_devices(services: &AppServices, settings: &Settings) -> Option<Option<String>> {
+    let wanted = settings.share_server && settings.share_with_my_devices;
+    let address = wanted.then(host::embedded::tailnet_address).flatten();
+    let problem = {
+        let server = lock_unpoisoned(&services.server);
+        let server = server.as_ref()?;
+        match server.share_on(address) {
+            Ok(()) if wanted && address.is_none() => {
+                Some("Tailscale isn't connected on this computer.".to_string())
+            }
+            Ok(()) => None,
+            Err(err) => Some(err),
+        }
+    };
+    let mut current = lock_unpoisoned(&services.device_error);
+    (*current != problem).then(|| {
+        current.clone_from(&problem);
+        problem
+    })
+}
+
+/// While the app runs, checks every 15 seconds that other devices can reach
+/// the server: Tailscale often connects after the app starts, and its
+/// address can change.
+fn watch_device_sharing(app: AppHandle) {
+    let _ = thread::Builder::new()
+        .name("share-with-devices".to_string())
+        .spawn(move || loop {
+            let services = app.state::<AppServices>();
+            let settings = services.settings_snapshot().unwrap_or_default();
+            if let Some(change) = share_with_devices(&services, &settings) {
+                let url = lock_unpoisoned(&services.server)
+                    .as_ref()
+                    .and_then(EmbeddedHost::device_url);
+                match (change, url) {
+                    (Some(problem), _) => emit_backend_event(
+                        &app,
+                        "warning",
+                        format!("Other devices can't reach this computer's server: {problem}"),
+                    ),
+                    (None, Some(url)) => emit_backend_event(
+                        &app,
+                        "info",
+                        format!("Other devices can reach this computer's server at {url}"),
+                    ),
+                    (None, None) => {}
+                }
+            }
+            thread::sleep(Duration::from_secs(15));
+        });
 }
 
 /// Locks a mutex whose holders only read or replace its value, so that a
@@ -506,6 +568,7 @@ fn start_server(app: &AppHandle) {
                     format!("Could not apply the settings to this computer's server: {err}"),
                 );
             }
+            watch_device_sharing(app.clone());
         }
         Err(err) => emit_backend_event(
             app,
@@ -523,15 +586,24 @@ struct ServerStatus {
     token: String,
     sharing: bool,
     pairing_enabled: bool,
+    /// Where other devices reach the server, while they can.
+    device_url: Option<String>,
+    /// Why other devices can't reach it, while sharing with them is on.
+    device_error: Option<String>,
 }
 
 fn server_status(services: &AppServices) -> Result<ServerStatus, String> {
-    let (url, token, sharing) = {
+    let (url, token, sharing, device_url) = {
         let server = lock_unpoisoned(&services.server);
         let server = server
             .as_ref()
             .ok_or("This computer's server is not running. Restart Bark and try again.")?;
-        (server.base_url(), server.token(), server.sharing())
+        (
+            server.base_url(),
+            server.token(),
+            server.sharing(),
+            server.device_url(),
+        )
     };
     let stats = host_client::stats(&ServerTarget::this_computer(&url, &token)?)?;
     Ok(ServerStatus {
@@ -539,6 +611,8 @@ fn server_status(services: &AppServices) -> Result<ServerStatus, String> {
         token,
         sharing,
         pairing_enabled: stats["pairingEnabled"].as_bool().unwrap_or(false),
+        device_url,
+        device_error: lock_unpoisoned(&services.device_error).clone(),
     })
 }
 
@@ -3677,6 +3751,7 @@ pub fn run() {
             usage_stats: Mutex::new(UsageStatsService::default()),
             speed_test: Mutex::new(SpeedTestService::default()),
             server: Mutex::new(None),
+            device_error: Mutex::new(None),
             dictation_stream: Mutex::new(None),
             format_session: Mutex::new(None),
             format_memory: Arc::new(Mutex::new(format_context::FormatMemory::default())),

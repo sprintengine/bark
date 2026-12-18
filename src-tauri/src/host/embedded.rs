@@ -17,11 +17,17 @@
 //! Changing sharing replaces the listener and the token without touching the
 //! worker, so the speech model stays loaded. The speech model is loaded only
 //! by the host's worker.
+//!
+//! With sharing on, the app may also open the host to the person's other
+//! devices on this computer's Tailscale address (`share_on`). That second
+//! listener uses the same port and the same token or pairing password, and it
+//! closes when sharing is turned off.
 
 use super::config::{parse_polish_model_change, PersistedHostConfig};
 use super::pairing::generate_token;
 use super::*;
 use crate::local_models::LocalModels;
+use std::net::IpAddr;
 use std::thread::JoinHandle;
 
 pub use super::polish::PolishOverrides;
@@ -48,6 +54,8 @@ pub struct EmbeddedOptions {
 pub struct EmbeddedHost {
     runtime: Arc<HostRuntime>,
     listener: Mutex<Option<Listener>>,
+    /// The second listener, on the address that other devices use.
+    device: Mutex<Option<Listener>>,
 }
 
 struct Listener {
@@ -129,10 +137,52 @@ pub fn start(options: EmbeddedOptions) -> Result<EmbeddedHost, String> {
     let host = EmbeddedHost {
         runtime,
         listener: Mutex::new(None),
+        device: Mutex::new(None),
     };
     host.set_sharing(options.sharing)?;
     host.runtime.polish.prepare_current();
     Ok(host)
+}
+
+/// This computer's Tailscale address: the first IPv4 address in
+/// 100.64.0.0/10 on an interface, or none when Tailscale isn't connected.
+pub fn tailnet_address() -> Option<IpAddr> {
+    if_addrs::get_if_addrs()
+        .ok()?
+        .into_iter()
+        .filter(|interface| !interface.is_loopback())
+        .find_map(|interface| match interface.ip() {
+            IpAddr::V4(ip) if crate::host_client::is_tailscale_cgnat(ip) => Some(IpAddr::V4(ip)),
+            _ => None,
+        })
+}
+
+/// Starts serving `server` on its own accept thread.
+fn spawn_listener(
+    runtime: &Arc<HostRuntime>,
+    server: Server,
+    sharing: bool,
+) -> Result<Listener, String> {
+    let addr = server
+        .server_addr()
+        .to_ip()
+        .ok_or("The app's transcription host has no IP address")?;
+    let server = Arc::new(server);
+    let accept = {
+        let server = Arc::clone(&server);
+        let runtime = Arc::clone(runtime);
+        let bind_addr = addr.to_string();
+        thread::Builder::new()
+            .name("transcription-host-embedded".to_string())
+            .spawn(move || serve(&server, &runtime, &runtime.metrics, None, &bind_addr))
+            .map_err(|err| format!("Failed to start the app's transcription host: {err}"))?
+    };
+    Ok(Listener {
+        server,
+        accept: Some(accept),
+        addr,
+        sharing,
+    })
 }
 
 /// The auth for a sharing mode, from the current one, and whether the
@@ -207,36 +257,65 @@ impl EmbeddedHost {
             listen(ANY_LOOPBACK_PORT)
         }
         .map_err(|err| format!("Failed to start the app's transcription host: {err}"))?;
-        let addr = server
-            .server_addr()
-            .to_ip()
-            .ok_or("The app's transcription host has no IP address")?;
         self.runtime.live.set_sharing(on);
         self.runtime.live.set_auth(auth);
         if generated {
             persist_live_config(&self.runtime.config_path, &self.runtime.live)
                 .map_err(|err| format!("Failed to save the host token: {err}"))?;
         }
-        let server = Arc::new(server);
-        let accept = {
-            let server = Arc::clone(&server);
-            let runtime = Arc::clone(&self.runtime);
-            let bind_addr = addr.to_string();
-            thread::Builder::new()
-                .name("transcription-host-embedded".to_string())
-                .spawn(move || serve(&server, &runtime, &runtime.metrics, None, &bind_addr))
-                .map_err(|err| format!("Failed to start the app's transcription host: {err}"))?
-        };
-        let previous = listener.replace(Listener {
-            server,
-            accept: Some(accept),
-            addr,
-            sharing: on,
-        });
+        let previous = listener.replace(spawn_listener(&self.runtime, server, on)?);
         if let Some(previous) = previous {
             previous.stop();
         }
+        // The devices' listener follows the main one: closed with sharing
+        // off, and gone from the old port with sharing on. The app opens it
+        // again with `share_on`.
+        if let Some(device) = lock_unpoisoned(&self.device).take() {
+            device.stop();
+        }
         Ok(())
+    }
+
+    /// Opens the host to other devices on `address` (this computer's
+    /// Tailscale address), at the port and with the credentials that it has
+    /// now, or closes that listener with none. It needs sharing on, because
+    /// other devices use the saved token or the pairing password. Opening it
+    /// on the address that it already has does nothing. On failure no
+    /// devices' listener is left.
+    pub fn share_on(&self, address: Option<IpAddr>) -> Result<(), String> {
+        let main = lock_unpoisoned(&self.listener);
+        let mut device = lock_unpoisoned(&self.device);
+        let Some(address) = address else {
+            if let Some(device) = device.take() {
+                device.stop();
+            }
+            return Ok(());
+        };
+        let main = main
+            .as_ref()
+            .ok_or("The app's transcription host has stopped")?;
+        if !main.sharing {
+            return Err("Turn on sharing with other apps first.".to_string());
+        }
+        let wanted = SocketAddr::new(address, main.addr.port());
+        if device.as_ref().is_some_and(|device| device.addr == wanted) {
+            return Ok(());
+        }
+        if let Some(previous) = device.take() {
+            previous.stop();
+        }
+        let server = listen(&wanted.to_string())
+            .map_err(|err| format!("Couldn't listen on {wanted} for your other devices: {err}"))?;
+        *device = Some(spawn_listener(&self.runtime, server, true)?);
+        Ok(())
+    }
+
+    /// Where other devices reach the host (`http://100.101.102.103:48173`),
+    /// while it listens for them.
+    pub fn device_url(&self) -> Option<String> {
+        lock_unpoisoned(&self.device)
+            .as_ref()
+            .map(|device| format!("http://{}", device.addr))
     }
 
     /// The polish options that the protocol does not carry, because they
@@ -254,6 +333,9 @@ impl EmbeddedHost {
 
 impl Drop for EmbeddedHost {
     fn drop(&mut self) {
+        if let Some(device) = lock_unpoisoned(&self.device).take() {
+            device.stop();
+        }
         if let Some(listener) = lock_unpoisoned(&self.listener).take() {
             listener.stop();
         }
@@ -350,6 +432,75 @@ mod tests {
         let addr = host.addr();
         host.set_sharing(true).unwrap();
         assert_eq!(host.addr(), addr);
+        host.shutdown();
+    }
+
+    fn get_at(addr: SocketAddr, path: &str, token: &str) -> (u16, String) {
+        exchange(
+            addr,
+            &format!(
+                "GET {path} HTTP/1.1\r\nHost: test\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+            ),
+        )
+    }
+
+    fn device_addr(host: &EmbeddedHost) -> SocketAddr {
+        host.device_url()
+            .expect("the devices' listener is open")
+            .trim_start_matches("http://")
+            .parse()
+            .unwrap()
+    }
+
+    /// The devices' listener, tested on `::1` because a test machine has no
+    /// Tailscale address.
+    #[test]
+    fn sharing_with_devices_adds_a_listener_with_the_same_token_that_closes_with_sharing() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = start_in(dir.path(), true);
+        let token = host.token();
+        let ipv6_loopback: IpAddr = "::1".parse().unwrap();
+        host.share_on(Some(ipv6_loopback)).unwrap();
+        let device = device_addr(&host);
+        assert_eq!(device.port(), host.addr().port());
+        assert_eq!(
+            host.device_url().unwrap(),
+            format!("http://[::1]:{}", device.port())
+        );
+        assert_eq!(get_at(device, "/v1/health", &token).0, 200);
+        assert_eq!(get_at(device, "/v1/health", "wrong").0, 401);
+        assert_eq!(get_at(device, "/v1/hello", "").0, 200);
+        // The same address again keeps the listener.
+        host.share_on(Some(ipv6_loopback)).unwrap();
+        assert_eq!(device_addr(&host), device);
+
+        // Sharing off closes it, and it can't open without sharing.
+        host.set_sharing(false).unwrap();
+        assert!(host.device_url().is_none());
+        assert!(std::net::TcpStream::connect(device).is_err());
+        assert!(host.share_on(Some(ipv6_loopback)).is_err());
+
+        // Back on, it opens again at the main port, and none closes it.
+        host.set_sharing(true).unwrap();
+        host.share_on(Some(ipv6_loopback)).unwrap();
+        let again = device_addr(&host);
+        assert_eq!(again.port(), host.addr().port());
+        assert_eq!(get_at(again, "/v1/health", &host.token()).0, 200);
+        host.share_on(None).unwrap();
+        assert!(host.device_url().is_none());
+        assert!(std::net::TcpStream::connect(again).is_err());
+        host.shutdown();
+    }
+
+    #[test]
+    fn a_taken_port_on_the_devices_address_fails_and_leaves_no_listener() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = start_in(dir.path(), true);
+        let other = std::net::TcpListener::bind(("::1", host.addr().port())).unwrap();
+        let err = host.share_on(Some("::1".parse().unwrap())).unwrap_err();
+        assert!(err.contains("other devices"), "{err}");
+        assert!(host.device_url().is_none());
+        drop(other);
         host.shutdown();
     }
 

@@ -132,6 +132,7 @@ const SETTINGS: Array<{ page: Page; title: string; anchor: string; keywords: str
   { page: "dictionary", title: "Learn from your corrections", anchor: "learnFromEdits", keywords: "edits automatic learned" },
   { page: "transcription", title: "Clean up the text", anchor: "postProcess", keywords: "verbatim exact words cleanup dictionary" },
   { page: "server", title: "Share with other apps on this computer", anchor: "shareServer", keywords: "server sharing token pairing password local" },
+  { page: "server", title: "Share with my devices", anchor: "shareWithMyDevices", keywords: "server sharing devices tailscale tailnet network other computers" },
   { page: "server", title: "Pairing password for this computer", anchor: "localServerPassword", keywords: "server sharing pair apps local" },
   { page: "server", title: "Server address", anchor: "remoteUrl", keywords: "host url address remote network" },
   { page: "server", title: "Server token", anchor: "remoteAuthToken", keywords: "host password auth key" },

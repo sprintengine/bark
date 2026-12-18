@@ -40,6 +40,7 @@ export interface Settings {
   /** Lets other apps on this computer use this computer's server, with its
    * token or its pairing password. */
   shareServer: boolean;
+  shareWithMyDevices: boolean;
   language: string;
   alwaysOnTop: boolean;
   interactionSounds: boolean;
@@ -94,6 +95,10 @@ export interface ServerStatus {
   token: string;
   sharing: boolean;
   pairingEnabled: boolean;
+  /** Where other devices reach the server, while they can. */
+  deviceUrl: string | null;
+  /** Why other devices can't reach it, while sharing with them is on. */
+  deviceError: string | null;
 }
 
 export interface RemoteHealth {
@@ -130,6 +135,7 @@ export const DEFAULTS: Settings = {
   remoteAuthToken: "",
   remoteTimeoutSeconds: 60,
   shareServer: true,
+  shareWithMyDevices: false,
   language: "en",
   alwaysOnTop: true,
   interactionSounds: true,
@@ -193,6 +199,7 @@ export function normalizeSettings(settings: Partial<Settings>): Settings {
     remoteTimeoutSeconds: Math.max(5, Math.min(300, Math.round(Number(settings.remoteTimeoutSeconds ?? DEFAULTS.remoteTimeoutSeconds)))),
     transcriptionLocation: settings.transcriptionLocation === "remote-host" ? "remote-host" : "local",
     shareServer: settings.shareServer ?? DEFAULTS.shareServer,
+    shareWithMyDevices: settings.shareWithMyDevices ?? DEFAULTS.shareWithMyDevices,
     polishEnabled: settings.polishEnabled ?? DEFAULTS.polishEnabled,
     polishTones: normalizePolishTones(settings.polishTones ?? DEFAULTS.polishTones),
     contextAwareness: settings.contextAwareness ?? DEFAULTS.contextAwareness,
