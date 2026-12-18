@@ -180,4 +180,18 @@ struct ThinClientTests {
         // An older file without the key shares.
         #expect(try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8)).shareThisMacServer)
     }
+
+    @Test func sharingWithMyDevicesIsOffByDefaultAndKept() throws {
+        #expect(!AppSettings().shareWithMyDevices)
+        var s = AppSettings()
+        s.shareWithMyDevices = true
+        #expect(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(s)).shareWithMyDevices)
+        #expect(try !JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8)).shareWithMyDevices)
+    }
+
+    @Test func tailnetAddressesAreTheSharedAddressSpace() {
+        #expect(TailnetAddress.isTailnet("100.64.0.1") && TailnetAddress.isTailnet("100.127.255.254"))
+        #expect(!TailnetAddress.isTailnet("100.128.0.1") && !TailnetAddress.isTailnet("100.63.0.1"))
+        #expect(!TailnetAddress.isTailnet("192.168.1.20") && !TailnetAddress.isTailnet("100.64.0") && !TailnetAddress.isTailnet("100..1.2"))
+    }
 }

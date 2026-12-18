@@ -16,6 +16,10 @@ import Synchronization
 ///
 /// Turning sharing on or off replaces the listener and the credentials, and keeps the workers
 /// and their loaded model. Requests in flight on the old listener are cut off.
+///
+/// With sharing on, the app may also open the host to the person's other devices on one more
+/// address, this computer's Tailscale address (`shareOn(address:)`). That listener uses the
+/// same port and the same token or pairing password, and it closes when sharing is turned off.
 public actor EmbeddedHost {
     /// Where the host answers now, and with which token.
     public struct Endpoint: Sendable, Equatable {
@@ -23,6 +27,9 @@ public actor EmbeddedHost {
         public var port: UInt16
         public var token: String
         public var sharing: Bool
+        /// Where other devices reach the host (`http://100.101.102.103:48173`), while it listens
+        /// on another address as well.
+        public var deviceURL: URL?
     }
 
     public static let loopback = "127.0.0.1"
@@ -36,6 +43,8 @@ public actor EmbeddedHost {
     private let preferredPort: UInt16
     private let limits: HTTPServerLimits
     private var listener: HTTPListener?
+    /// The second listener, on the address that other devices use.
+    private var deviceListener: HTTPListener?
 
     /// The base URL, port, token and sharing mode in force now.
     public nonisolated var endpoint: Endpoint { current.withLock { $0 } }
@@ -97,7 +106,46 @@ public actor EmbeddedHost {
         let old = listener
         listener = next
         old?.stop()
+        // The devices' listener follows the main one: closed with sharing off, and gone from the
+        // old port with sharing on. The app opens it again with `shareOn(address:)`.
+        closeDeviceListener()
+        return self.endpoint
+    }
+
+    /// Opens the host to other devices on `address` (this computer's Tailscale address), at the
+    /// port and with the credentials that it has now, or closes that listener with nil. It needs
+    /// sharing on, because other devices use the saved token or the pairing password. Opening it
+    /// on the address that it already has does nothing while it still listens. On failure no
+    /// devices' listener is left.
+    @discardableResult
+    public func shareOn(address: String?) async throws -> Endpoint {
+        guard listener != nil else { throw EmbeddedHostError.stopped }
+        let now = endpoint
+        guard let address else {
+            closeDeviceListener()
+            return endpoint
+        }
+        guard now.sharing else { throw EmbeddedHostError.notSharing }
+        if let open = deviceListener, open.isListening, open.host == address, open.port == now.port { return now }
+        closeDeviceListener()
+        let handler: @Sendable (HTTPServerRequest) async -> Void = { [router] in await router.handle($0) }
+        let next = try HTTPListener(host: address, port: now.port, limits: limits, handler: handler)
+        do {
+            try await next.start()
+        } catch {
+            next.stop()
+            throw error
+        }
+        deviceListener = next
+        let url = Self.url(address: address, port: now.port)
+        current.withLock { $0.deviceURL = url }
         return endpoint
+    }
+
+    private func closeDeviceListener() {
+        deviceListener?.stop()
+        deviceListener = nil
+        current.withLock { $0.deviceURL = nil }
     }
 
     /// Sets the pairing password, or turns pairing off with nil or "". The same rules as
@@ -112,12 +160,17 @@ public actor EmbeddedHost {
         guard let listener else { return }
         self.listener = nil
         listener.stop()
+        closeDeviceListener()
         await runtime.stop()
     }
 
     // MARK: Helpers
 
-    static func url(_ port: UInt16) -> URL { URL(string: "http://\(loopback):\(port)")! }
+    static func url(_ port: UInt16) -> URL { url(address: loopback, port: port) }
+
+    static func url(address: String, port: UInt16) -> URL {
+        URL(string: address.contains(":") ? "http://[\(address)]:\(port)" : "http://\(address):\(port)")!
+    }
 
     /// Sharing on: the file's token, made and saved when there is none, and its pairing
     /// password. Sharing off: a new token that only this process knows, and no pairing.
@@ -160,5 +213,11 @@ public actor EmbeddedHost {
 
 public enum EmbeddedHostError: Error, LocalizedError, Equatable {
     case stopped
-    public var errorDescription: String? { "The app's transcription host has stopped" }
+    case notSharing
+    public var errorDescription: String? {
+        switch self {
+        case .stopped: "The app's transcription host has stopped"
+        case .notSharing: "Turn on sharing with other apps first"
+        }
+    }
 }

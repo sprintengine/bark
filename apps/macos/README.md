@@ -262,6 +262,18 @@ doesn't change them. Settings › Transcription › **Share with other apps on t
 port when another server has that one, with its token (Copy Token) or a pairing password that you
 set there. With it off, the server listens on a private port with a token that only Bark knows.
 
+While sharing is on, **Share with my devices** (`shareWithMyDevices`, off by default) lets the
+person's other computers on Tailscale use this Mac's server while Bark is open. `ThisMacServer` then
+asks `EmbeddedHost.shareOn(address:)` for a second listener on this Mac's Tailscale address
+(`TailnetAddress.current()`), at the same port and with the same token or pairing password. Find
+Servers on another computer finds it at `http://<tailscale-ip>:48173`, which is one of the addresses
+that it probes. Bark checks the address every 15 s, because Tailscale often connects after Bark
+starts at login and its address can change. The listener closes when either switch is turned off.
+Settings shows the address that devices use, or why they can't reach it: Tailscale isn't connected,
+or another server, usually Bark Server, already has the port on that address. A connection from this
+Mac to its own Tailscale address arrives on loopback rather than on the Tailscale interface, so a
+listener bound to the Tailscale address doesn't answer it. Apps on this Mac keep using `127.0.0.1`.
+
 Restyling a dictation from history, and the previews in Settings › App styles, still run bark-core
 in the app. They change text that is already in history, so there is no audio to send, and a server
 on the network may not be reachable when you do it.

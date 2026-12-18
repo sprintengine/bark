@@ -148,6 +148,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// Other apps on this Mac may use this Mac's own transcription server, with its token or its
     /// pairing password. Off, the server takes a private port and a token that only Bark knows.
     public var shareThisMacServer = true
+    /// The person's other devices on Tailscale may use this Mac's server too, while sharing with
+    /// other apps is on. The server then also listens on this Mac's Tailscale address.
+    public var shareWithMyDevices = false
     /// Which style each app and website gets, and the default (`clean`).
     public var styleRules = StyleRules()
     /// Cleanup switches (Settings › Transcription): fillers, stutters and repeats.
@@ -213,6 +216,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         favoriteModels = c.lenient([String].self, .favoriteModels) ?? d.favoriteModels
         showTextWhileSpeaking = c.lenient(Bool.self, .showTextWhileSpeaking) ?? d.showTextWhileSpeaking
         shareThisMacServer = c.lenient(Bool.self, .shareThisMacServer) ?? d.shareThisMacServer
+        shareWithMyDevices = c.lenient(Bool.self, .shareWithMyDevices) ?? d.shareWithMyDevices
         styleRules = c.lenient(StyleRules.self, .styleRules) ?? d.styleRules
         cleanupFillers = c.lenient(Bool.self, .cleanupFillers) ?? d.cleanupFillers
         cleanupSelfCorrections = c.lenient(Bool.self, .cleanupSelfCorrections) ?? d.cleanupSelfCorrections

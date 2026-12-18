@@ -177,6 +177,12 @@ apps on the same computer, such as BuildDog's Bark extension.
 - **Sharing off**: the host listens on a free port that only the app knows,
   pairing is off, and its token is made anew at each start and kept in
   memory, so no other app can use it.
+- **Sharing with my devices** (it needs sharing on, and is off by default):
+  the host also listens on the computer's Tailscale address, at the
+  same port and with the same token and pairing password, so the person's
+  other computers find it on their tailnet. The app follows the Tailscale
+  address while the setting is on, and the listener closes when sharing is
+  turned off.
 
 The person may choose a host on their tailnet instead, from the discovered
 list or by its address. The app never moves a dictation from its own host to

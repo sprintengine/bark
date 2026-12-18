@@ -134,8 +134,8 @@ still accepted when the `FAIRSPOKEN_*` name is unset.
 ## The server on this computer
 
 The app starts its own transcription server when it opens and stops it when it
-quits. It listens on `127.0.0.1` only, so no other machine can reach it, and it
-shares the app's models, so nothing is downloaded or loaded twice. Every
+quits. It listens on `127.0.0.1`, so no other machine can reach it unless you
+share it with your devices (below), and it shares the app's models, so nothing is downloaded or loaded twice. Every
 dictation, the speed test and the voice accuracy test stream their audio to it
 with the same protocol that a Bark Server speaks
 ([`src-tauri/src/host/PROTOCOL.md`](src-tauri/src/host/PROTOCOL.md)). Your
@@ -148,6 +148,21 @@ port `48173` and a saved token, so that other apps on this computer can use it
 too, and you can give it a pairing password for them. If another server already
 has that port, it takes a free one. With sharing off, it takes a free port and
 a new token each time the app starts, and pairing is off.
+
+**Share with my devices** (off by default, shown while sharing with other apps
+is on) lets your other computers on Tailscale use this computer's server while
+Bark is open, on macOS, Windows and Linux. The server then also listens on this
+computer's Tailscale address, on the same port and with the same token or
+pairing password, so the tailnet search on your other computers finds it. Bark
+checks the Tailscale address every 15 seconds, so the server is shared once
+Tailscale connects and follows the address if it changes. No other network can
+reach it.
+
+The first time you turn it on, Windows may ask whether to let Bark through
+the firewall. Allow it, or your other devices can't connect. On Linux, a
+firewall such as `ufw` that blocks incoming connections needs to allow port
+48173 on the Tailscale interface (`sudo ufw allow in on tailscale0 to any port
+48173 proto tcp`).
 
 The speech model, GPU use, speech detection and the polish model that you
 choose in Settings and Models are applied to this server. A Bark Server on

@@ -71,6 +71,7 @@ const remoteUrl = required<HTMLInputElement>("remoteUrl");
 const remoteAuthToken = required<HTMLInputElement>("remoteAuthToken");
 const remoteTimeoutSeconds = required<HTMLInputElement>("remoteTimeoutSeconds");
 const shareServer = required<HTMLInputElement>("shareServer");
+const shareWithMyDevices = required<HTMLInputElement>("shareWithMyDevices");
 const polishLocalModelRow = required<HTMLElement>("polishLocalModelRow");
 const polishDeveloperPanel = required<HTMLElement>("polishDeveloperPanel");
 const contextAwarenessHelp = required<HTMLElement>("contextAwarenessHelp");
@@ -222,6 +223,7 @@ function readFromForm(): Settings {
     remoteAuthToken: remoteAuthToken.value,
     remoteTimeoutSeconds: Number(remoteTimeoutSeconds.value),
     shareServer: shareServer.checked,
+    shareWithMyDevices: shareWithMyDevices.checked,
     language: langSelect.value,
     audioDevice: audioDeviceSelect.value,
     noiseSuppression: noiseSuppression.checked,
@@ -375,6 +377,7 @@ const PERSIST_ON_CHANGE: Array<[HTMLInputElement | HTMLSelectElement, PersistOnC
   [remoteTimeoutSeconds],
   // The server's address and token change with sharing, so ask for them again.
   [shareServer, { after: () => refreshServerStatus() }],
+  [shareWithMyDevices, { after: () => refreshServerStatus() }],
   [polishEnabled, { after: refreshPolish }],
   [contextAwareness],
   [formatAiDetection],

@@ -43,6 +43,15 @@ enum TranscriptionSettings {
                                view: ThisMacServerRow()))
             listens.append(Row(id: "pairing-password", searchText: "Pairing password share other apps pair",
                                view: PairingPasswordRow()))
+            listens.append(Row("Share with my devices",
+                               detail: "Your other computers on Tailscale can find this Mac in Find Servers and dictate with it while Bark is open.",
+                               keywords: "share devices tailscale tailnet network other computers remote host server") {
+                SettingSwitch(label: "Share with my devices",
+                              isOn: Binding(get: { model.settings.settings.shareWithMyDevices }, set: { model.setSharingWithDevices($0) }))
+            })
+            if s.shareWithMyDevices {
+                listens.append(Row(id: "device-address", searchText: "Tailscale address devices share", view: DeviceAddressRow()))
+            }
         } else if case .failed = model.server.state {
             listens.append(Row(id: "this-mac-server", searchText: "This Mac server", view: ThisMacServerRow()))
         }
@@ -184,6 +193,22 @@ private struct ThisMacServerRow: View {
     }
 }
 
+/// Where the person's other devices reach this Mac's server, or why they can't.
+private struct DeviceAddressRow: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let server = model.server
+        if let problem = server.deviceError {
+            SettingsRow("Other devices can't reach this Mac", detail: problem)
+        } else if let url = server.deviceURL {
+            SettingsRow(url.absoluteString, mono: true)
+        } else {
+            SettingsRow("Opening this Mac to your devices…")
+        }
+    }
+}
+
 /// The password that other apps on this Mac can pair with, instead of copying the token.
 private struct PairingPasswordRow: View {
     @Environment(AppModel.self) private var model
@@ -192,8 +217,8 @@ private struct PairingPasswordRow: View {
     var body: some View {
         let server = model.server
         let detail = server.settingError
-            ?? (server.hasPairingPassword ? "Other apps can pair with the password that you set."
-                : "Set one so that other apps can pair without the token.")
+            ?? (server.hasPairingPassword ? "Other apps and devices can pair with the password that you set."
+                : "Set one so that other apps and devices can pair without the token.")
         SettingsRow("Pairing password", detail: detail) {
             SettingsTextField("Pairing password", text: $password, prompt: server.hasPairingPassword ? "New password" : "6 characters or more",
                               secure: true, onSubmit: save)

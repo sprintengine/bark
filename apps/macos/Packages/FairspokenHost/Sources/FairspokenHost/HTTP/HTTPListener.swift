@@ -197,6 +197,13 @@ public final class HTTPListener: @unchecked Sendable {
     /// The port actually bound (useful with port 0 in tests).
     public var boundPort: UInt16 { listener.port?.rawValue ?? port }
 
+    /// Whether it is still listening. A listener whose interface went away (Tailscale
+    /// disconnected) cancels itself and stays down.
+    public var isListening: Bool {
+        if case .ready = listener.state { return true }
+        return false
+    }
+
     /// Connections currently being served.
     public var connectionCount: Int { registry.withLock { $0.connections.count } }
 

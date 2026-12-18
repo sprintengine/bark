@@ -118,6 +118,11 @@ pub struct Settings {
     /// port and with a token that only the app knows.
     #[serde(default = "default_share_server")]
     pub share_server: bool,
+    /// Whether the person's other devices on Tailscale may use the app's own
+    /// server too, while `share_server` is on. The server then also listens
+    /// on this computer's Tailscale address.
+    #[serde(default)]
+    pub share_with_my_devices: bool,
     pub language: String,
     pub audio_device: String,
     pub noise_suppression: bool,
@@ -318,6 +323,7 @@ impl Default for Settings {
             remote_auth_token: String::new(),
             remote_timeout_seconds: default_remote_timeout_seconds(),
             share_server: default_share_server(),
+            share_with_my_devices: false,
             language: "en".to_string(),
             audio_device: String::new(),
             noise_suppression: true,
@@ -877,6 +883,12 @@ mod tests {
         let restored: Settings =
             serde_json::from_value(serde_json::json!({ "shareServer": false })).unwrap();
         assert!(!restored.share_server);
+        // Sharing with other devices is off unless it was turned on.
+        assert!(!settings.share_with_my_devices);
+        assert!(!restored.share_with_my_devices);
+        let on: Settings =
+            serde_json::from_value(serde_json::json!({ "shareWithMyDevices": true })).unwrap();
+        assert!(on.share_with_my_devices);
     }
 
     #[test]

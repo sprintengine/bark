@@ -157,4 +157,52 @@ struct EmbeddedHostTests {
         await host.stop()
         await #expect(throws: EmbeddedHostError.stopped) { try await host.setSharing(true) }
     }
+
+    func status(_ url: URL, _ path: String, token: String?) async throws -> Int {
+        var request = URLRequest(url: url.appendingPathComponent(path))
+        request.timeoutInterval = 2
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        let (_, response) = try await URLSession.shared.data(for: request)
+        return (response as? HTTPURLResponse)?.statusCode ?? 0
+    }
+
+    /// The devices' listener, tested on `::1` because a test machine has no Tailscale address.
+    @Test func sharingWithDevicesAddsAListenerWithTheSameTokenThatClosesWithSharing() async throws {
+        let url = tempConfig()
+        let host = try await EmbeddedHost.start(configURL: url, backend: StubSpeechBackend(), serverVersion: "1.0.0-test", preferredPort: 0)
+        let shared = try await host.shareOn(address: "::1")
+        let device = try #require(shared.deviceURL)
+        #expect(device.absoluteString == "http://[::1]:\(shared.port)")
+        #expect(try await status(device, "v1/health", token: shared.token) == 200)
+        #expect(try await status(device, "v1/health", token: nil) == 401)
+        #expect(try await status(device, "v1/hello", token: nil) == 200)
+        // The same address again keeps the listener.
+        #expect(try await host.shareOn(address: "::1").deviceURL == device)
+
+        // Sharing off closes it, and the devices' listener can't open without sharing.
+        let off = try await host.setSharing(false)
+        #expect(off.deviceURL == nil)
+        await #expect(throws: (any Error).self) { _ = try await status(device, "v1/hello", token: nil) }
+        await #expect(throws: EmbeddedHostError.notSharing) { try await host.shareOn(address: "::1") }
+
+        // Back on, it opens again at the new port, and nil closes it.
+        let on = try await host.setSharing(true)
+        let again = try #require(try await host.shareOn(address: "::1").deviceURL)
+        #expect(again.port == Int(on.port))
+        #expect(try await status(again, "v1/health", token: on.token) == 200)
+        #expect(try await host.shareOn(address: nil).deviceURL == nil)
+        await #expect(throws: (any Error).self) { _ = try await status(again, "v1/hello", token: nil) }
+        await host.stop()
+    }
+
+    @Test func aTakenPortOnTheDevicesAddressFailsAndLeavesNoListener() async throws {
+        let host = try await EmbeddedHost.start(configURL: tempConfig(), backend: StubSpeechBackend(), serverVersion: "1.0.0-test",
+                                                preferredPort: 0)
+        let other = try HTTPListener(host: "::1", port: host.endpoint.port) { await $0.respondError(500, "other host") }
+        try await other.start()
+        defer { other.stop() }
+        await #expect(throws: HTTPListener.ListenError.self) { try await host.shareOn(address: "::1") }
+        #expect(host.endpoint.deviceURL == nil)
+        await host.stop()
+    }
 }

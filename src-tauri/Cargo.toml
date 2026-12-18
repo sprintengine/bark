@@ -68,6 +68,7 @@ self-replace = "1"
 # commons-codec). Default features embed Beider-Morse/Daitch-Mokotoff rule
 # files the app does not use.
 rphonetic = { version = "4", default-features = false }
+if-addrs = "0.16"
 
 [dev-dependencies]
 # Host self-update tests sign throwaway archives with a generated keypair.
