@@ -1,0 +1,91 @@
+<!doctype html>
+<!-- Paints Bark's scenes, in the hand of BuildDog's own paintings. A scene is drawn flat first (S.howl, S.call, S.shore),
+     then laid down again as four passes of brush strokes that follow the edges and `flow`. bake.mjs opens it and saves the results. -->
+<body style="margin:0;background:#333"><canvas id=out></canvas><script>
+const Q=new URLSearchParams(location.search),SC=Q.get('scene'),W=2400,H=1400;
+let seed=7;const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296},rr=(a,b)=>a+(b-a)*rnd();
+// value noise
+const P=Array.from({length:65536},()=>rnd());const nz=(x,y)=>{const i=Math.floor(x),j=Math.floor(y),f=x-i,g=y-j,h=(a,b)=>P[((a*73856093)^(b*19349663))&65535],s=t=>t*t*(3-2*t),u=s(f),v=s(g);return (h(i,j)*(1-u)+h(i+1,j)*u)*(1-v)+(h(i,j+1)*(1-u)+h(i+1,j+1)*u)*v};
+const fbm=(x,y,o=4)=>{let a=.5,s=0,t=0;for(let i=0;i<o;i++){s+=a*nz(x,y);t+=a;x=x*2.03+17;y=y*2.03+5;a*=.5}return s/t};
+const mk=()=>{const c=document.createElement('canvas');c.width=W;c.height=H;return c};
+const ref=mk(),g=ref.getContext('2d',{willReadFrequently:true});
+const grad=(y0,y1,...s)=>{const q=g.createLinearGradient(0,y0,0,y1);s.forEach(([o,c])=>q.addColorStop(o,c));return q};
+const ridge=(base,amp,f,sd,col,o=5)=>{g.beginPath();g.moveTo(0,H);for(let x=0;x<=W;x+=4)g.lineTo(x,base-amp*(fbm(x*f+sd,sd,o)-.35)*2);g.lineTo(W,H);g.fillStyle=col;g.fill()};
+const blob=(x,y,rx,ry,c,a=1)=>{g.save();g.translate(x,y);g.scale(rx,ry);const q=g.createRadialGradient(0,0,0,0,0,1);q.addColorStop(0,c);q.addColorStop(1,c+'00');g.globalAlpha=a;g.fillStyle=q;g.fillRect(-1,-1,2,2);g.restore()};
+const cloud=(x,y,w,h,top,bot)=>{for(let i=0;i<34;i++){const u=rr(-1,1),e=1-u*u;const r=h*rr(.35,.8)*(.4+e);g.fillStyle=i%3?bot:top;g.globalAlpha=.55;g.beginPath();g.ellipse(x+u*w,y-rr(0,1)*h*e+(i%3?h*.18:-h*.12),r*2.1,r*.62,0,0,7);g.fill()}g.globalAlpha=1};
+let flow;const S={};
+const load=(n)=>new Promise(r=>{const i=new Image();i.onload=()=>r(i);i.src=n});
+// ---- Bark's scenes. The dog barks, and the strokes ripple out from his mouth.
+const DOG=Q.get('dog')!=='0';
+// The bark: arcs that open out from his mouth and thin toward their ends.
+const rings=(mx,my,r0,step,n,cols,a0,yMax)=>{g.save();g.beginPath();g.rect(0,0,W,yMax);g.clip();g.lineCap='round';for(let k=0;k<n;k++){const mid=Math.PI*1.13+(fbm(k*1.9,3,2)-.5)*.3,half=.62-.014*k;for(let u=-1;u<1;u+=.02){const e=Math.cos(u*Math.PI/2),a=mid+u*half,R=r0+k*step*(1+k*.03)+(fbm(u*2+k*5,k,2)-.5)*26;g.globalAlpha=a0*(1-k/n)*Math.pow(e,.7);g.strokeStyle=cols[k%cols.length];g.lineWidth=(15+k*2.4)*(.25+.75*e);g.beginPath();g.arc(mx,my,R,a,a+.03*half);g.stroke()}}g.restore();g.globalAlpha=1};
+const ringFlow=(mx,my,reach,wob)=>(x,y)=>{const dx=x-mx,dy=y-my,d=Math.hypot(dx,dy),k=Math.exp(-d/reach),a=Math.atan2(dy,dx)+Math.PI/2,b=(fbm(x*.0015,y*.003,3)-.5)*wob;return Math.atan2(Math.sin(a)*k*2.4+Math.sin(b)*(1-k),Math.cos(a)*k*2.4+Math.cos(b)*(1-k))};
+const put=async(n,x,foot,s)=>{const i=await load(n);g.drawImage(i,x-s/2,foot-s*.875,s,s)};
+S.howl=async()=>{const hz=H*.8,dx=W*.79,ds=500,foot=H*.84,mx=dx-ds*.3,my=foot-ds*.66,Mx=dx-6,My=foot-300;
+  g.fillStyle=grad(0,hz,[0,'#0a1030'],[.4,'#13296a'],[.72,'#2a55a8'],[.92,'#5f8fc4'],[1,'#a9c0cf']);g.fillRect(0,0,W,H);
+  blob(Mx,My,900,760,'#5f86d8',.6);blob(Mx,My,520,500,'#ffe2a0',.6);
+  for(let i=0;i<120;i++){const x=rr(0,W),y=Math.pow(rnd(),1.25)*hz*.8,r=rr(2.5,7.5);if(Math.hypot(x-Mx,y-My)<400)continue;blob(x,y,r*5,r*5,'#9cc4ff',.45);g.fillStyle=i%4?'#fff4cf':'#ffd27a';g.beginPath();g.arc(x,y,r,0,7);g.fill()}
+  rings(mx,my,250,112,12,['#ffe9b0','#bcd4ff'],.8,hz);
+  g.fillStyle='#fff0bd';g.beginPath();g.arc(Mx,My,300,0,7);g.fill();blob(Mx-90,My-120,190,130,'#fffbe6',.9);blob(Mx+130,My-130,100,70,'#efd394',.6);blob(Mx+30,My-190,70,40,'#efd394',.5);
+  ridge(H*.80,90,.0017,19,'#34609e');ridge(H*.85,70,.0024,72,'#21447c');ridge(H*.90,50,.0022,41,'#15305c');
+  for(let i=0;i<20;i++){const x=rr(W*.05,W*.4),y=H*.845+rr(-10,18);g.fillStyle=['#ffc65a','#ff9a58'][i%2];g.fillRect(x,y,rr(6,11),rr(8,13));blob(x+5,y+5,36,30,'#ffb14a',.4)}
+  g.fillStyle='#0c1c3c';g.beginPath();g.moveTo(0,H);for(let x=0;x<=W;x+=6)g.lineTo(x,H*.95-H*.115*Math.exp(-Math.pow((x-dx)/430,2))+5*Math.sin(x*.01));g.lineTo(W,H);g.fill();
+  if(DOG)await put('dog-night.png',dx,foot+16,ds);
+  for(let i=0;i<1300;i++){const x=rr(0,W),top=H*.95-H*.115*Math.exp(-Math.pow((x-dx)/430,2)),y=top+Math.pow(rnd(),.8)*(H-top)+10,l=rr(12,34);g.strokeStyle=['#0a1732','#27518c','#3f74b4','#122a52','#7ea6d8'][i%5];g.lineWidth=rr(2,4.5);g.beginPath();g.moveTo(x,y);g.quadraticCurveTo(x-3,y-l*.6,x+rr(-14,5),y-l);g.stroke()}
+  const f=ringFlow(mx,my,1500,2);flow=(x,y)=>y>hz*1.04?(fbm(x*.003,y*.006,2)-.5)*.6:Math.hypot(x-Mx,y-My)<312?Math.atan2(y-My,x-Mx)+Math.PI/2:f(x,y)};
+S.call=async()=>{const hz=H*.6,dx=W*.8,ds=500,foot=H*.80,mx=dx-ds*.3,my=foot-ds*.6,sx=W*.36,sy=H*.44;
+  g.fillStyle=grad(0,hz,[0,'#6db4e8'],[.4,'#a9d6ee'],[.75,'#fbe3c0'],[1,'#ffd0a6']);g.fillRect(0,0,W,H);
+  blob(sx,sy,900,520,'#fff0c0',.85);
+  rings(mx,my,190,112,12,['#fffdf2','#ff9f78'],.85,hz);
+  cloud(W*.14,H*.16,330,54,'#fffdf4','#d6e4f2');cloud(W*.5,H*.09,280,40,'#fffaf0','#cfe2f2');cloud(W*.93,H*.13,300,56,'#fff6e8','#e9cfd6');cloud(W*.1,H*.42,260,30,'#fff3dc','#f3c9b4');
+  g.fillStyle='#fffbe6';g.beginPath();g.arc(sx,sy,88,0,7);g.fill();
+  // far headlands, then the sea
+  ridge(H*.575,80,.0016,14,'#9cb4dc');
+  g.fillStyle=grad(hz,H,[0,'#8ccbd8'],[.3,'#4ea6c8'],[1,'#1f6aa6']);g.fillRect(0,hz,W,H-hz);
+  blob(sx,hz+40,520,170,'#fff0c8',.8);
+  for(let i=0;i<420;i++){const t=Math.pow(rnd(),1.4),y=hz+5+t*(H-hz);g.globalAlpha=rr(.25,.7);const near=i%4===0;g.fillStyle=near?'#fff3d4':['#2f7fb4','#bfe6e6','#3b95bf','#7cc4d2'][i%4];g.beginPath();g.ellipse(near?sx+rr(-230,230)*(1+t):rr(0,W),y,rr(24,150)*(.35+t),rr(2,8)*(.5+t),0,0,7);g.fill()}g.globalAlpha=1;
+  // two sails, far out
+  for(const [x,h] of [[W*.2,46],[W*.265,30]]){g.fillStyle='#fffaf0';g.beginPath();g.moveTo(x,hz+8-h);g.lineTo(x+h*.55,hz+4);g.lineTo(x,hz+4);g.fill();g.fillStyle='#ff6b3a';g.beginPath();g.moveTo(x-3,hz+10-h*.8);g.lineTo(x-h*.35,hz+4);g.lineTo(x-3,hz+4);g.fill()}
+  // the headland he stands on
+  const top=x=>H*1.02-H*.245/(1+Math.exp(-(x-W*.52)/120))+9*Math.sin(x*.008);
+  g.fillStyle='#8a6f8e';g.beginPath();g.moveTo(0,H);for(let x=0;x<=W;x+=6)g.lineTo(x,top(x)+26);g.lineTo(W,H);g.fill();
+  g.fillStyle=grad(H*.76,H,[0,'#a6cc62'],[.4,'#6fae52'],[1,'#35784a']);g.beginPath();g.moveTo(W*.46,H);for(let x=W*.46;x<=W;x+=6)g.lineTo(x,top(x));g.lineTo(W,H);g.fill();
+  for(let i=0;i<60;i++){const x=rr(W*.42,W*.6),y=top(x)+rr(10,150);g.fillStyle=['#a98aa6','#6d5478','#c9a8b4','#83688c'][i%4];g.beginPath();g.moveTo(x,y);g.lineTo(x+rr(20,60),y+rr(20,70));g.lineTo(x-rr(10,40),y+rr(30,80));g.fill()}
+  if(DOG){blob(dx+40,foot-8,280,34,'#24583c',.6);await put('dog-day.png',dx,foot+14,ds)}
+  for(let i=0;i<1900;i++){const x=rr(W*.5,W),t=top(x),y=t+Math.pow(rnd(),.6)*(H-t)+12;if(Math.abs(x-dx)<240&&y<foot+18)continue;const l=rr(12,38);g.strokeStyle=['#2f7a45','#b4d766','#e4e487','#4c9a4c'][i%4];g.lineWidth=rr(2,5);g.beginPath();g.moveTo(x,y);g.quadraticCurveTo(x-3,y-l*.6,x+rr(-14,6),y-l);g.stroke()}
+  for(let i=0;i<260;i++){const x=rr(W*.55,W),t=top(x),y=t+rr(30,H-t);if(Math.abs(x-dx)<230&&y<foot+24)continue;g.fillStyle=['#ffc2d4','#ff8fb0','#fff6dc','#ffd24a','#c9a5ff'][i%5];g.beginPath();g.arc(x,y,rr(4,9),0,7);g.fill()}
+  const f=ringFlow(mx,my,1500,2);flow=(x,y)=>y>hz?(y>top(x)&&x>W*.46?(fbm(x*.003,y*.006,2)-.5)*.8+.1:(fbm(x*.004,y*.01,2)-.5)*.2):f(x,y)};
+// The same morning with nobody in it, on level ground: the live dog walks here.
+S.shore=async()=>{const hz=H*.605,sx=W*.7,sy=H*.47;
+  g.fillStyle=grad(0,hz,[0,'#2f62f0'],[.35,'#5f95f6'],[.68,'#a9d0f4'],[.88,'#ffe3bd'],[1,'#ffcf9e']);g.fillRect(0,0,W,H);
+  blob(sx,sy,1000,560,'#fff0c0',.85);
+  cloud(W*.45,H*.33,340,46,'#fffaf0','#9fc4f4');cloud(W*.93,H*.24,320,60,'#fff6e8','#a9c4f2');cloud(W*.62,H*.13,360,42,'#cfe0ff','#5f8ff2');cloud(W*.1,H*.45,300,38,'#fff3dc','#f3c3a8');cloud(W*.88,H*.42,200,24,'#fffaf0','#ffc99e');
+  g.fillStyle='#fffbe6';g.beginPath();g.arc(sx,sy,140,0,7);g.fill();
+  ridge(H*.575,80,.0016,14,'#7f9fe0');
+  g.fillStyle=grad(hz-30,H*.7,[0,'#a5d8e0'],[1,'#3f93c4']);g.fillRect(0,hz-34,W,H*.12);blob(sx,hz,420,70,'#fff3d0',.9);
+  for(let i=0;i<150;i++){const y=hz-30+rnd()*H*.1;g.globalAlpha=rr(.3,.7);g.fillStyle=i%3?['#2f7fb4','#bfe6e6','#3b95bf'][i%3]:'#fff3d4';g.beginPath();g.ellipse(i%3?rr(0,W):sx+rr(-260,260),y,rr(20,90),rr(2,5),0,0,7);g.fill()}g.globalAlpha=1;
+  const top=x=>hz+H*.055+9*Math.sin(x*.0045)+5*Math.sin(x*.013);
+  g.fillStyle=grad(hz+H*.05,H,[0,'#c3da7a'],[.3,'#8fc162'],[1,'#2f7a4c']);g.beginPath();g.moveTo(0,H);for(let x=0;x<=W;x+=6)g.lineTo(x,top(x));g.lineTo(W,H);g.fill();blob(sx,hz+190,800,170,'#f0eb9a',.7);
+  for(let i=0;i<150;i++){const t=Math.pow(rnd(),1.6),y=hz+100+t*(H-hz);g.globalAlpha=rr(.15,.45);g.fillStyle=['#dfe486','#5d9a4c','#b8d068','#3f8050','#efe39a'][i%5];g.beginPath();g.ellipse(rr(0,W),y,rr(70,260)*(.3+t),rr(4,14)*(.3+t),0,0,7);g.fill()}g.globalAlpha=1;
+  for(let i=0;i<1700;i++){const y=rr(H*.85,H),x=rr(0,W),l=rr(14,44);g.strokeStyle=['#2f6b3f','#9cc659','#d8dc7a','#3f8050'][i%4];g.lineWidth=rr(2,5);g.beginPath();g.moveTo(x,y);g.quadraticCurveTo(x+4,y-l*.6,x+rr(-6,16),y-l);g.stroke()}
+  for(let i=0;i<300;i++){g.fillStyle=['#ffc2d4','#ff8fb0','#fff6dc','#ffd24a','#c9a5ff'][i%5];g.beginPath();g.arc(rr(0,W),rr(H*.86,H),rr(4,9),0,7);g.fill()}
+  flow=(x,y)=>{if(y>hz)return(fbm(x*.003,y*.006,2)-.5)*.6;const dx=x-sx,dy=y-sy,d=Math.hypot(dx,dy),k=Math.exp(-d/560),a=Math.atan2(dy,dx)+Math.PI/2,b=(fbm(x*.0016,y*.003,3)-.5)*2.2;return Math.atan2(Math.sin(a)*k+Math.sin(b)*(1-k),Math.cos(a)*k+Math.cos(b)*(1-k))}};
+(async()=>{await S[SC]();
+
+const out=document.getElementById('out');out.width=W;out.height=H;const c=out.getContext('2d',{willReadFrequently:true}),hc=mk(),h=hc.getContext('2d',{willReadFrequently:true});
+c.fillStyle='#c98a5a';c.fillRect(0,0,W,H);h.fillStyle='#808080';h.fillRect(0,0,W,H);c.lineCap=h.lineCap='round';
+const LAY=[[46,.9,0],[24,.8,16],[12,.8,20],[6,.9,26]];
+for(const [R,step,T] of LAY){const b=mk().getContext('2d',{willReadFrequently:true});b.filter=`blur(${R*.35}px)`;b.drawImage(ref,0,0);const D=b.getImageData(0,0,W,H).data,C=c.getImageData(0,0,W,H).data;
+ const at=(x,y)=>{x=Math.max(0,Math.min(W-1,x|0));y=Math.max(0,Math.min(H-1,y|0));return (y*W+x)*4},lum=(x,y)=>{const i=at(x,y);return D[i]*.3+D[i+1]*.59+D[i+2]*.11};
+ const pts=[];const G=R*step;for(let y=G/2;y<H+G;y+=G)for(let x=G/2;x<W+G;x+=G){const X=x+rr(-.5,.5)*G,Y=y+rr(-.5,.5)*G;const i=at(X,Y),e=Math.abs(D[i]-C[i])+Math.abs(D[i+1]-C[i+1])+Math.abs(D[i+2]-C[i+2]);if(e<T&&rnd()>.06)continue;pts.push([X,Y])}
+ for(let i=pts.length-1;i>0;i--){const j=rnd()*(i+1)|0;[pts[i],pts[j]]=[pts[j],pts[i]]}
+ for(const [X,Y] of pts){const i0=at(X,Y),j=rr(-13,13),col=[D[i0]+j+rr(-5,5),D[i0+1]+j+rr(-5,5),D[i0+2]+j+rr(-7,7)];
+  let x=X,y=Y,a=null;const path=[[x,y]];const n=R>20?7:R>8?6:4;for(let s=0;s<n;s++){const gx=lum(x+R*.5,y)-lum(x-R*.5,y),gy=lum(x,y+R*.5)-lum(x,y-R*.5),m=Math.hypot(gx,gy);let t=m>9?Math.atan2(gx,-gy):flow(x,y);if(a!==null&&Math.cos(t-a)<0)t+=Math.PI;if(a!==null)t=a+Math.atan2(Math.sin(t-a),Math.cos(t-a))*.6;a=t;x+=Math.cos(a)*R*.72;y+=Math.sin(a)*R*.72;const q=at(x,y);if(s>1&&Math.abs(D[q]-D[i0])+Math.abs(D[q+1]-D[i0+1])+Math.abs(D[q+2]-D[i0+2])>70)break;path.push([x,y])}
+  const br=Math.max(3,Math.round(R/2.6)),w=R*rr(.42,.62);
+  for(let b2=0;b2<br;b2++){const o=(b2/(br-1)*2-1),off=o*w,v=rr(-1,1),l=v*9-Math.abs(o)*4,sk=rnd()<.25?1:0;const L=(cx,st,lw)=>{cx.strokeStyle=st;cx.lineWidth=lw;cx.beginPath();for(let s=sk;s<path.length;s++){const p0=path[Math.max(0,s-1)],p1=path[Math.min(path.length-1,s+1)],an=Math.atan2(p1[1]-p0[1],p1[0]-p0[0])+Math.PI/2;const px=path[s][0]+Math.cos(an)*off,py=path[s][1]+Math.sin(an)*off;s===sk?cx.moveTo(px,py):cx.lineTo(px,py)}cx.stroke()};
+   const lw=Math.max(1.6,2*w/br*1.7);L(c,`rgba(${col.map(z=>Math.max(0,Math.min(255,z+l))|0)},.86)`,lw);const hv=128+v*52-Math.abs(o)*30+(Math.abs(o)>.9?40:0)|0;L(h,`rgba(${hv},${hv},${hv},.8)`,lw)}}
+}
+// light the paint's relief
+{const I=c.getImageData(0,0,W,H),d=I.data,Z=h.getImageData(0,0,W,H).data;for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){const i=(y*W+x)*4;const l=((Z[i+4]-Z[i-4])+(Z[i+W*4]-Z[i-W*4]))*-.16+(((x^y)&1)?.8:-.8);d[i]+=l;d[i+1]+=l;d[i+2]+=l}c.putImageData(I,0,0)}
+window.png=()=>out.toDataURL('image/png');document.title='done';})();
+</script>

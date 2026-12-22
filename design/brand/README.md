@@ -1,4 +1,20 @@
-> The product is now called **Bark**. These notes are a record of the earlier Fairspoken name and are kept as written.
+> The product is now called **Bark**, and the first section below is its current brand. Everything after it is a record of the
+> earlier Fairspoken name and is kept as written.
+
+# Bark
+
+Bark is a sibling of BuildDog, so the two share a dog, a hand and a letter shape. Bark's dog is blue, and its mouth is open.
+
+- **Mark:** [`logo/bark/bark.json`](logo/bark/bark.json) holds the shapes, the pivots and the colours. The dog is BuildDog's, block for
+  block. Its muzzle is split into a snout and a chin, so the mouth can open when somebody speaks. `_tools/gen-bark-icons.mjs` draws every
+  logo file, app icon, menu bar mark and vector path from that one file.
+- **Colours:** blue `#2f62f0` on light grounds and `#7ba4ff` on dark ones, on a dark blue tile `#0f1d4d`, with cream `#fff6e9` for the
+  eyes and warm ink `#190d08` for the wordmark.
+- **Paintings:** [`paintings/`](paintings) holds the masters. *Howl* is the dark theme and *Call* is the light one. *Shore* is used on the
+  website. `paintings/bake.mjs` paints them and writes the copies that the apps ship. Each theme has a full painting, which Home shows, and
+  a quiet copy with its tones squeezed together, which sits behind the sidebar so that its text stays readable.
+
+---
 
 # Fairspoken brand identity
 
@@ -6,7 +22,7 @@ October 2026. Brand, website prototype and macOS 26 Liquid Glass mockups for **F
 
 | | |
 |---|---|
-| **Mark** | Pixel art of a black-and-white border collie barking into a microphone, on black, in white and greys. The artwork as drawn is [`logo/dog/dog-art-source.png`](logo/dog/dog-art-source.png); `_tools/trace-dog-art.mjs` crops it square and traces it to vectors: [`dog-art.svg`](logo/dog/dog-art.svg), the logo, and [`dog-mark.svg`](logo/dog/dog-mark.svg), its white shapes alone, for where only one colour or vector paths will do. The scene only reads from about 128 px, so smaller sizes are simpler: from 64 px down the icons and brand tiles show the barking head and bark lines alone, and the 16 px icon is drawn by hand, pixel for pixel ([`dog-small.svg`](logo/dog/dog-small.svg)), with its silhouette ([`dog-mark-small.svg`](logo/dog/dog-mark-small.svg)) as the one-colour mark below 48 pt. Every app icon is generated from them by `_tools/gen-dog-icons.mjs`. It replaces an earlier sheepdog photograph and, before that, "the Settle"; the notes on the Settle below are kept as history |
+| **Mark** | A damped voice wave that settles into one line and stops at a red caret (section 2) |
 | **Palette** | Limestone, Bog Oak, Copybook Blue, and Margin Red for the signal only |
 | **Type** | Host Grotesk (signal), Newsreader italic (fair copy), Atkinson Hyperlegible Mono (data). All SIL OFL, self-hosted, **nothing to buy** |
 | **Website** | [`site/index.html`](site/index.html): raw WebGL2 hero, scroll story, light/dark, responsive, reduced motion |

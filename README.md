@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="design/brand/logo/dog/readme-header.png" width="480" alt="The logo: pixel art of a black-and-white border collie barking into a microphone, on black">
+  <img src="design/brand/logo/bark/readme-header.webp" width="720" alt="Bark: a painting of a blue dog howling at the moon, with its voice running across the night sky as arcs of light">
 </p>
 
 # Bark

@@ -1,9 +1,8 @@
 {
   "images": [
     {
-      "filename": "home-banner@2x.jpg",
-      "idiom": "mac",
-      "scale": "2x"
+      "filename": "howl-quiet.heic",
+      "idiom": "universal"
     }
   ],
   "info": {
