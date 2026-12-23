@@ -254,7 +254,7 @@ public struct SettingsSwitchStyle: ToggleStyle {
                             if hovered && isEnabled { Capsule().fill(Color.white.opacity(on ? 0.08 : 0.05)) }
                         }
                     Circle()
-                        .fill(on ? (scheme == .dark ? Color.black : Color.white) : (scheme == .dark ? Crystal.ink2 : Color.white))
+                        .fill(on ? Crystal.onAccent : (scheme == .dark ? Crystal.ink2 : Color.white))
                         .shadow(color: .black.opacity(scheme == .dark || on ? 0 : 0.25), radius: 1, y: 0.5)
                         .frame(width: 14, height: 14)
                         .padding(2)
@@ -432,7 +432,7 @@ public struct RadioMark: View {
         ZStack {
             if on {
                 Circle().fill(Crystal.primary)
-                Circle().fill(Color.white).frame(width: 6, height: 6)
+                Circle().fill(Crystal.onAccent).frame(width: 6, height: 6)
             } else {
                 Circle().strokeBorder(Crystal.ink3.opacity(0.6), lineWidth: 1)
             }

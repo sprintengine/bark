@@ -10,7 +10,7 @@ text lands in whatever app you're typing in.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.png">
-    <img src="docs/images/home-light.png" width="800" alt="Bark's Home window: a banner with the dog, a greeting and the shortcut, the last dictation beside a big microphone, the time saved, and today's, this week's, latency and streak tiles">
+    <img src="docs/images/home-light.png" width="800" alt="Bark's Home window: how to dictate, a box to try it in and the week's numbers, over a painting of a blue dog calling across the water, with the dictation history down the left">
   </picture>
 </p>
 

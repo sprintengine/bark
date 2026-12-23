@@ -3,34 +3,49 @@ import FairspokenUI
 import SwiftUI
 
 /// Home: the new-dictation screen. How to dictate, a composer to try it in (type, or dictate into
-/// it, and save it as a note), the keyboard hints, the week in four numbers and the model. Before
-/// setup is finished, what's missing takes the numbers' place; a dictation that hasn't been
-/// transcribed yet comes first.
+/// it, and save it as a note) and the week in three numbers, over the painting on the painted
+/// themes. Before setup is finished, what's missing takes the numbers' place; a dictation that
+/// hasn't been transcribed yet comes first.
 struct HomeView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                if !model.pending.items.isEmpty {
-                    PendingDictationsCard().padding(.bottom, 28)
+        let painted = Look.shared.painted
+        let ready = SetupGuide.isReady(model.setupChecklist())
+        let showsWeek = ready && model.history.usage.totalDictations > 0
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(spacing: 0) {
+                    Group {
+                        if !model.pending.items.isEmpty {
+                            PendingDictationsCard()
+                                .padding(16)
+                                .background(Crystal.card, in: .rect(cornerRadius: Radius.composer, style: .continuous))
+                                .padding(.bottom, 28)
+                        }
+                        HomeHeading()
+                        HomeComposer().padding(.top, 28)
+                        if !ready {
+                            SetupCard()
+                                .background(Crystal.card, in: .rect(cornerRadius: Radius.card, style: .continuous))
+                                .padding(.top, 20)
+                        }
+                    }
+                    .frame(maxWidth: 640)
+                    // The painted themes keep the numbers in the corner, out of the picture.
+                    if showsWeek && painted { Spacer(minLength: 24) }
+                    if showsWeek {
+                        WeekStats()
+                            .padding(.top, painted ? 0 : 24)
+                            .frame(maxWidth: .infinity, alignment: painted ? .leading : .center)
+                    }
                 }
-                HomeHeading()
-                HomeComposer().padding(.top, 22)
-                if !SetupGuide.isReady(model.setupChecklist()) {
-                    SetupCard().padding(.top, 32)
-                } else if model.history.usage.totalDictations > 0 {
-                    WeekStats().padding(.top, 32)
-                }
-                ModelSection().padding(.top, 28)
+                .padding(.top, geometry.size.height * (painted ? 0.07 : 0.17))
+                .padding([.horizontal, .bottom], 20)
+                .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .top)
             }
-            .frame(maxWidth: 688, alignment: .leading)
-            .padding(.horizontal, 24)
-            .padding(.top, 56)
-            .padding(.bottom, 40)
-            .frame(maxWidth: .infinity)
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .scrollEdgeEffectStyle(.soft, for: .top)
     }
 }
 
@@ -38,15 +53,19 @@ struct HomeView: View {
 
 private struct HomeHeading: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let s = model.settings.settings
         let push = s.recordingShortcutMode == .pushToTalk
         let key = s.fnPushToTalk ? "fn" : HotkeyController.currentShortcutSymbols
         Text(s.fnPushToTalk || push ? "Hold \(key) and speak." : "Press \(key) and speak.")
-            .font(TypeScale.title)
-            .tracking(-0.33)
+            .font(.system(size: 42, weight: .bold))
+            .tracking(-1.4)
             .foregroundStyle(Crystal.ink)
+            // Lifts the letters off the painting's brighter strokes.
+            .shadow(color: Look.shared.painted ? Crystal.canvas.opacity(scheme == .dark ? 0.8 : 0.6) : .clear, radius: 12)
+            .multilineTextAlignment(.center)
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -209,20 +228,21 @@ private struct HomeComposer: View {
     }
 }
 
-/// While listening: the red dot, the time and the level.
+/// While listening: the dog that speaks along, the time and the level.
 private struct ListeningStatus: View {
     var dictation: DictationController
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 8) {
-            Circle().fill(Crystal.recording).frame(width: 8, height: 8)
+            SpeakingMark(meter: dictation.meter, reduceMotion: reduceMotion)
             if case .listening(let since) = dictation.phase {
                 TimelineView(.periodic(from: since, by: 1)) { ctx in
                     Text(PillView.clock(ctx.date.timeIntervalSince(since))).monospacedDigit()
                 }
                 .font(.system(size: 12)).foregroundStyle(Crystal.ink2)
             }
-            LevelBars(meter: dictation.meter, active: true, bars: 24, color: Crystal.ink)
+            LevelBars(meter: dictation.meter, active: true, bars: 24, color: Crystal.recording)
                 .frame(width: 96, height: 16)
         }
         .padding(.leading, 8)
@@ -280,60 +300,36 @@ private struct EngineChip: View {
 
 // MARK: - The week
 
-/// Words this week, time saved, average pace and how much cleanup took out.
+/// Words this week, the time they saved and the speaking pace. The time opens the speed test.
 private struct WeekStats: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let usage = model.history.usage
         let week = (0..<7).map { usage.bucket(daysAgo: $0) }
-        let lastWeek = (7..<14).map { usage.bucket(daysAgo: $0) }
         let words = week.reduce(0) { $0 + $1.words }
-        let dictations = week.reduce(0) { $0 + $1.dictations }
         let seconds = week.reduce(0) { $0 + $1.recordingSeconds }
-        let typing = Double(words) / usage.typingWPMInUse * 60
-        let saved = max(0, typing - seconds)
-        let pace = seconds > 30 ? Double(words) / (seconds / 60) : nil
-        let lastSeconds = lastWeek.reduce(0) { $0 + $1.recordingSeconds }
-        let lastPace = lastSeconds > 30 ? Double(lastWeek.reduce(0) { $0 + $1.words }) / (lastSeconds / 60) : nil
-        let cleaned = Self.cleanedShare(model.history.items)
-        HStack(spacing: 0) {
-            tile("Words this week", Format.number(words), unit: nil, note: Text("\(dictations) dictation\(dictations == 1 ? "" : "s")"))
-            SoftDivider(vertical: true)
-            Button { model.speedTest.isPresented = true } label: {
-                tile("Time saved", Self.hoursMinutes(saved), unit: nil,
-                     note: Text("vs typing at \(Int(usage.typingWPMInUse.rounded())) wpm \(Image(systemName: "chevron.right"))"))
-            }
-            .buttonStyle(.plain)
-            .help(usage.measuredTypingWpm == nil ? "A typical typing pace. Take the speed test to use your own."
-                                                 : "Your typing speed from the speed test. Take it again.")
-            .accessibilityHint("Opens the speed test")
-            SoftDivider(vertical: true)
-            tile("Average pace", pace.map { "\(Int($0.rounded()))" } ?? "–", unit: pace == nil ? nil : "wpm",
-                 note: Text(Self.paceNote(pace, lastPace)))
-            SoftDivider(vertical: true)
-            tile("Cleaned up", cleaned.map { "\(Int(($0 * 100).rounded()))%" } ?? "–", unit: nil,
-                 note: Text(cleaned == nil ? "once cleanup has run" : "of words were filler"))
+        let saved = max(0, Double(words) / usage.typingWPMInUse * 60 - seconds)
+        HStack(spacing: 32) {
+            stat(Format.number(words), words == 1 ? "word this week" : "words this week")
+            Button { model.speedTest.isPresented = true } label: { stat(Self.hoursMinutes(saved), "saved") }
+                .buttonStyle(.plain)
+                .help("Compared with typing at \(Int(usage.typingWPMInUse.rounded())) words a minute. "
+                      + (usage.measuredTypingWpm == nil ? "Take the speed test to use your own pace." : "Take the speed test again."))
+                .accessibilityHint("Opens the speed test")
+            if seconds > 30 { stat("\(Int((Double(words) / (seconds / 60)).rounded()))", "words a minute") }
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .background(Crystal.card.opacity(0.4), in: .rect(cornerRadius: Radius.card, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Crystal.hairlineSoft))
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+        .background(Crystal.card, in: .rect(cornerRadius: Radius.composer, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Radius.composer, style: .continuous).strokeBorder(Crystal.hairline))
     }
 
-    private func tile(_ label: String, _ value: String, unit: String?, note: Text) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(label).font(.system(size: 12)).foregroundStyle(Crystal.ink3)
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(value).font(.mvNumber(20, weight: .semibold)).tracking(-0.2).foregroundStyle(Crystal.ink)
-                if let unit { Text(unit).font(.system(size: 13)).foregroundStyle(Crystal.ink2) }
-            }
-            .padding(.top, 6)
-            note.font(.system(size: 12)).foregroundStyle(Crystal.ink3).lineLimit(1).padding(.top, 3)
+    private func stat(_ value: String, _ label: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(value).font(.mvNumber(22, weight: .bold)).tracking(-0.6).foregroundStyle(Crystal.ink)
+            Text(label).font(.system(size: 13)).foregroundStyle(Crystal.ink2)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 15)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
     }
@@ -341,115 +337,6 @@ private struct WeekStats: View {
     static func hoursMinutes(_ seconds: Double) -> String {
         let minutes = Int(seconds / 60)
         return minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes)m"
-    }
-
-    static func paceNote(_ pace: Double?, _ last: Double?) -> String {
-        guard let pace else { return "speak a little more" }
-        guard let last else { return "this week" }
-        let change = Int((pace - last).rounded())
-        if abs(change) < 3 { return "steady on last week" }
-        return change > 0 ? "up \(change) on last week" : "down \(-change) on last week"
-    }
-
-    /// The share of words heard in the last 7 days that cleanup took out (fillers, repeats,
-    /// restarts, corrections), from dictations that recorded their edits.
-    static func cleanedShare(_ items: [TranscriptHistoryItem], now: Date = .now) -> Double? {
-        let since = now.addingTimeInterval(-7 * 86_400)
-        var heard = 0, removed = 0
-        for item in items where item.date >= since {
-            guard let edits = item.cleanupEdits, let raw = item.rawText else { continue }
-            heard += WordCounter.count(raw)
-            for edit in edits where [.filler, .repetition, .restart, .selfCorrection].contains(edit.kind) {
-                removed += max(0, WordCounter.count(edit.removed) - WordCounter.count(edit.inserted))
-            }
-        }
-        return heard > 0 ? Double(removed) / Double(heard) : nil
-    }
-}
-
-// MARK: - Model
-
-/// The model in use, and Bark Server when one is set up.
-private struct ModelSection: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let s = model.settings.settings
-        let remote = s.transcriptionLocation == .remoteHost
-        let info = model.models.activeModel
-        let state = model.models.engineState
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Model").font(.system(size: 16, weight: .semibold)).foregroundStyle(Crystal.ink)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button { model.section = .models } label: {
-                    HStack(spacing: 4) {
-                        Text("Manage models")
-                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
-                    }
-                }
-                .buttonStyle(GhostButtonStyle())
-            }
-            .padding(.horizontal, 16)
-            GroupCard {
-                row(title: info.name,
-                    badge: Badge(state.isReady ? "Ready" : state.label,
-                                 style: state.isReady ? .neutral : { if case .failed = state { return .error } else { return .neutral } }()),
-                    detail: nil) {
-                    Text(Format.bytes(model.models.shownBytes(info))).font(.mono(12)).foregroundStyle(Crystal.ink3)
-                }
-                if !s.remoteUrl.isEmpty {
-                    SoftDivider()
-                    row(title: "Bark Server", badge: Badge(serverBadge, style: serverStyle),
-                        detail: model.hostStatus.hostName) {
-                        Button(remote ? "Use This Mac" : "Use Bark Server") {
-                            model.settings.update { $0.transcriptionLocation = remote ? .local : .remoteHost }
-                            if !remote { model.hostStatus.refresh() }
-                        }
-                        .buttonStyle(OutlineButtonStyle())
-                    }
-                }
-            }
-        }
-    }
-
-    private var serverBadge: String {
-        switch model.hostStatus.state {
-        case .connected: "Reachable"
-        case .checking: "Checking"
-        case .failed: "Not reachable"
-        case .notConfigured: "Not set"
-        }
-    }
-
-    private var serverStyle: Badge.Style {
-        switch model.hostStatus.state {
-        case .connected: .info
-        case .failed: .error
-        default: .neutral
-        }
-    }
-
-    private func row<Control: View>(title: String, badge: Badge, detail: String?, @ViewBuilder control: () -> Control) -> some View {
-        HStack(alignment: .center, spacing: 32) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 8) {
-                    Text(title).font(.system(size: 14, weight: .medium)).foregroundStyle(Crystal.ink)
-                    badge
-                }
-                if let detail {
-                    Text(detail).font(.system(size: 12)).foregroundStyle(Crystal.ink2).lineSpacing(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: 520, alignment: .leading)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            control()
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .accessibilityElement(children: .contain)
     }
 }
 

@@ -3,7 +3,7 @@ import FairspokenCore
 import SwiftUI
 
 /// The floating recording pill: an opaque voice capsule (a solid card, a hairline ring and a
-/// soft shadow; nothing behind it shows through). Listening: cancel, the recording dot, a timer,
+/// soft shadow; nothing behind it shows through). Listening: cancel, the dog that speaks along, a timer,
 /// the style this dictation will get, a waveform that follows the voice, and finish. Then
 /// transcribing, and what happened: where the words went, a clipboard fallback, nothing heard,
 /// a microphone that wouldn't start, or a recording saved to retry.
@@ -129,7 +129,7 @@ struct PillView: View {
     private func listeningRow(since: Date) -> some View {
         HStack(spacing: 6) {
             PillIconButton(symbol: "xmark", label: "Cancel", help: "Cancel (\(Self.cancelKey ?? "esc"))") { dictation.cancel() }
-            Circle().fill(Crystal.recording).frame(width: 8, height: 8).padding(.leading, 2).accessibilityHidden(true)
+            SpeakingMark(meter: dictation.meter, reduceMotion: reduceMotion).padding(.trailing, 2)
             TimelineView(.periodic(from: since, by: 1)) { ctx in
                 Text(Self.clock(ctx.date.timeIntervalSince(since)))
                     .font(.system(size: 12).monospacedDigit())
@@ -256,7 +256,7 @@ struct PillView: View {
     /// Before a recording (screenshots and the demo only: the floating pill hides when idle).
     private var readyRow: some View {
         HStack(spacing: 6) {
-            BrandMark(size: 20).frame(width: 28, height: 28)
+            BarkMark(width: 24, open: 0).frame(width: 28, height: 28)
             VoiceWaveform(meter: dictation.meter, reduceMotion: true, bars: 14, resting: true).frame(width: 54)
             Keycap(label: shortcut).padding(.leading, 4)
         }

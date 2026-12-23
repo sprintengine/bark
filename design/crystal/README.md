@@ -4,8 +4,8 @@ One look for every Bark surface: the Mac apps (SwiftUI, Liquid Glass), the deskt
 (Tauri web UI) and the host's web dashboard.
 
 > **The desktop app now follows Bark for Mac.** Its main window, pill, setup guide and ⌘K
-> (Ctrl+K) palette are drawn as the Mac app draws them: a true-black (or near-white) opaque
-> ground, one blue accent, the dictation history as a thread list, and Settings with its own
+> (Ctrl+K) palette are drawn as the Mac app draws them: a painting
+> behind the sidebar and on Home (or a plain light or dark ground), opaque pages, one blue accent, the dictation history as a thread list, and Settings with its own
 > sidebar. `src/crystalTokens.css` carries the Mac's values from `Theme.swift` as `--bark-*`
 > (the `--crystal-*` names below point at them) and `src/bark.css` lays out the main window.
 > Only the operating system's chrome differs: native window buttons, Ctrl rather than ⌘, and
@@ -157,7 +157,7 @@ pieces (the recording pill, toasts and popovers) and the system's own toolbar.
   bright pink.
 - **Status colours** stay as they are: green for ready, amber for a warning, red for an error.
 - **Type:** system font, 13 pt body, six steps: 11 / 12 / 13 / 15 / 20 / 28 (`TypeScale`); the
-  Bark wordmark and Home's greeting in Fraunces.
+  Bark wordmark drawn as vectors.
 - **Motion:** 120 / 180 / 260 ms on one ease-out curve (`Motion`), none with Reduce Motion.
 
 | Token | Light | Dark |

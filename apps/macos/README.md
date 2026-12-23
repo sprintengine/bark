@@ -280,15 +280,21 @@ on the network may not be reachable when you do it.
 
 ### The window
 
-True-black ground, a thread list down the left, a conversation in the middle, and one blue for the
-thing you are about to do. Surfaces step up in white from black: cards and the composer at #111111,
-what you said at #1e1e1e, the selected row at #191a1d, with 8% white hairlines; text in three greys
-(#f5f5f5, #a3a3a3, #8f8f8f); the primary blue #346bf1; blue and orange for what was added and removed;
-red only for a live microphone. Corners are 8 pt (controls), 12 pt (cards) and 16 pt (the composer);
-type is the system font with system mono for data. Light mode keeps the same structure on a near-white
-ground. Every surface is opaque: nothing behind the window shows through. No gradients, no green.
-The tokens live in `FairspokenUI/Theme.swift` (`Crystal`, `Radius`, `TypeScale`), each with an
-Increase Contrast variant, and every text colour holds 4.5:1 on the surfaces it sits on.
+A thread list down the left, the page as an inset card beside it, and one blue for the thing you are
+about to do. There are four themes, in Settings › General: *Bark Light* and *Bark Dark* are painted, and
+*Light* and *Dark* are plain. Bark starts painted and matches the Mac's light and dark mode until someone
+picks a theme of the other mode (`Appearance.swift`, kept in the user defaults).
+
+On a painted theme one picture fills the window. The sidebar sits on its quiet copy, Home shows it in
+full, and every other page covers it with an opaque ground, so text never sits on the painting itself
+apart from Home's heading. With Increase Contrast the paintings go and the plain colours take over.
+
+The tokens live in `FairspokenUI/Theme.swift` (`Crystal`, `Radius`, `TypeScale`). `Crystal` reads one of
+two palettes, `Palette.plain` and `Palette.painted`, by `Look.shared.painted`; Bark Server is always
+plain. Text holds 4.5:1 on the surfaces it sits on, and the plain palette has an Increase Contrast
+variant. Blue and orange show what was added and removed, and red is only for a live microphone. Corners
+are 8 pt (controls), 12 pt (cards) and 16 pt (the composer); type is the system font with system mono for
+data. Nothing behind the window shows through.
 
 - **Sidebar.** Bark's name beside the traffic lights and the sidebar's button (⌃⌘S); search over the
   history (⌘F; a filter for notes and for dictations that went to the clipboard; its ⌘K opens the palette); the history grouped
@@ -298,10 +304,9 @@ Increase Contrast variant, and every text colour holds 4.5:1 on the surfaces it 
   ⌫ deletes it after asking, esc goes back to Home. At the foot: the model and whether it's ready, then
   Home, Models, Post-training and Settings.
 - **Home** is the new-dictation screen: how to dictate, a composer ("Try it here") to type or dictate
-  into and keep as a note (⌘⏎), the keyboard hints, the week in four numbers (words, time saved, which
-  opens the speed test, average pace, the share cleanup took out) and the model, with Bark Server when
-  one is set up. Before setup is finished, what's missing takes the numbers' place; dictations still to
-  transcribe come first.
+  into and keep as a note (⌘⏎) that also says which model or server is in use, and the week in three
+  numbers: words, time saved, which opens the speed test, and words a minute. Before setup is finished,
+  what's missing takes the numbers' place; dictations still to transcribe come first.
 - **A dictation, opened**: what you said in a grey bubble with the words cleanup took out dimmed, what
   was pasted as the reply, then "Cleaned up in N ms", which opens a table of the changes, the style and
   why, and a word diff (blue added, orange removed; worked out from the words as heard when no edits
@@ -352,7 +357,7 @@ host is Bark Server's job (or the web dashboard at the host's `/`); the client h
 
 An opaque capsule floating above the app you're typing in: a solid card with a hairline ring and a soft
 shadow, nothing behind it showing through. While listening: cancel (×) with an "esc to cancel" hint, the
-red recording dot, a timer, the style this dictation will get and why ("Email · Mail rule"), a waveform
+dog, whose mouth moves with your voice, a timer, the style this dictation will get and why ("Email · Mail rule"), a waveform
 that follows the microphone, and finish (✓). Then "Transcribing…" (with cancel; "Trying again" when
 the answer failed, and "Transcribing on this Mac" after a host on the network failed), and what happened: "Pasted into Mail · 38 words" (with "via build-box"
 after a dictation on Bark Server), "Copied to the clipboard ⌘V to paste" with the reason when there is
@@ -737,6 +742,7 @@ Run as `…/Contents/MacOS/<executable> <flags>` (`Fairspoken` or `Fairspoken Se
 |---|---|---|
 | both | `--demo` | Sample data: the client's dictations and stats; the server window on the simulated practice server |
 | both | `--screenshots <dir>` | Renders every screen in light and dark into `<dir>` and quits (`scripts/screenshots.sh`). The server uses a sample configuration and binds nothing |
+| client | `--screenshots <dir> --plain` | The same in the plain themes; without it the painted ones are captured. It goes with the flags below too |
 | both | `--screenshots <dir> --updates` | Captures the update UI instead: every update state, the toast and the Updates settings (simulated, no Sparkle) |
 | client | `--screenshots <dir> --dashboard-only` | Renders the main window's screens alone (no setup guide or pill), for quick review |
 | client | `--screenshots <dir> --stage3` | Renders the pill, the menu-bar menu and the ⌘K palette alone, for quick review |
@@ -792,11 +798,11 @@ address may bring up macOS's Local Network prompt the first time another device 
   `Config/Server-{Debug,Release}.xcconfig` include the client's and then `Server.xcconfig`, so version,
   signing and Swift settings are shared.
 - **Brand:** `FairspokenUI` holds the tokens (`Crystal`, `Radius`, `TypeScale`; see *The window*) and
-  the marks: `BrandMark` is the app icon's sheepdog art on its tile (the client's `BrandTile` image, the barking
-  head, up to 48 pt; `BrandTileFull`, the whole scene, above), and `DogMark` is the one-colour mark
-  traced from it (`design/brand/logo/dog/dog-mark.svg`; below 48 pt the head's silhouette, `dog-mark-small.svg`), which
-  `FairspokenMark` fits to a square. Bark Server shares the tokens: the same opaque true-black ground,
-  cards and blue. Both app icons, `BrandTile` and `DogMarkPaths.swift` come from `design/brand/_tools/gen-dog-icons.mjs`; the server's tile adds
+  the marks: `BrandMark` is the app icon's dog on its tile (the client's `BrandTile` image), `BarkMark` is
+  the dog alone as vectors, with a chin that opens by `open`, and `BarkWordmark` is the name. Bark Server
+  shares the plain palette. Both app icons, `BrandTile`, the menu bar's mark and `BarkMarkPaths.swift`
+  come from `design/brand/_tools/gen-bark-icons.mjs`, and the paintings from
+  `design/brand/paintings/bake.mjs`; the server's tile adds
   faint ruled lines. No taglines anywhere.
 - **Wire identifiers** (per `PROTOCOL.md`, protocol 2): the `application/vnd.fairspoken.transcription`
   content type and `FAIRSPOKEN_HOST_*`. Protocol 2 has no `x-fairspoken-*` headers: the options

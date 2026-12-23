@@ -45,6 +45,10 @@ enum GeneralSettings {
         }
 
         return [
+            Section("Appearance", rows: [
+                Row(id: "theme", searchText: "Appearance theme colour painting light dark mode look", view: ThemeCards()),
+                Row(id: "match-mode", searchText: "Match my Mac's light and dark mode system automatic appearance", view: MatchModeRow()),
+            ]),
             Section("Shortcut", rows: shortcut),
             Section("Microphone", rows: [
                 Row(id: "microphone", searchText: "Microphone input device audio mic",
@@ -103,6 +107,84 @@ enum GeneralSettings {
                     }),
             ]),
         ]
+    }
+}
+
+/// The four themes as small windows.
+private struct ThemeCards: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let appearance = model.appearance
+        let current = Theme(painted: appearance.painted, dark: scheme == .dark)
+        HStack(spacing: 14) {
+            ForEach(Theme.allCases, id: \.self) { theme in
+                Button { appearance.choose(theme, systemIsDark: scheme == .dark) } label: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ThemePreview(theme: theme)
+                            .overlay {
+                                if theme == current {
+                                    RoundedRectangle(cornerRadius: Radius.card + 4, style: .continuous)
+                                        .strokeBorder(Crystal.primary, lineWidth: 2.5)
+                                        .padding(-4)
+                                }
+                            }
+                        Text(theme.title).font(.system(size: 13, weight: .medium)).foregroundStyle(Crystal.ink)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(theme.title)
+                .accessibilityAddTraits(theme == current ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, SettingsMetrics.rowH)
+        .padding(.vertical, 16)
+    }
+}
+
+/// A theme's window in miniature: its sidebar, its ground and a composer.
+private struct ThemePreview: View {
+    var theme: Theme
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+        let grey: (Double) -> Color = { Color(white: $0) }
+        ZStack {
+            if theme.painted { Painting(dark: theme.isDark) } else { theme.isDark ? grey(0.043) : grey(1) }
+        }
+        .overlay(alignment: .leading) {
+            Group {
+                if theme.painted { Painting(dark: theme.isDark, quiet: true) } else { theme.isDark ? grey(0.11) : grey(0.93) }
+            }
+            .frame(width: 34)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(theme.isDark ? grey(0.12) : grey(1))
+                .strokeBorder(.gray.opacity(0.3))
+                .frame(height: 22)
+                .padding(.leading, 50)
+                .padding(.trailing, 16)
+        }
+        .frame(height: 92)
+        .frame(maxWidth: .infinity)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Crystal.hairline))
+    }
+}
+
+private struct MatchModeRow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        SettingsRow("Match my Mac's light and dark mode") {
+            SettingSwitch(label: "Match my Mac's light and dark mode",
+                          isOn: Binding(get: { model.appearance.mode == .system },
+                                        set: { model.appearance.setMatching($0, currentIsDark: scheme == .dark) }))
+        }
     }
 }
 
