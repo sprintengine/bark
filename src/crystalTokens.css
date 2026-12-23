@@ -3,24 +3,26 @@
    declares tokens. It re-points the vendored design-system's semantic colours
    at this palette, so every component follows.
 
-   The look in one breath: dark is a true-black ground with surfaces a few
-   steps of white above it, 8% white hairlines, neutral text in three steps and
-   one blue for the primary action. Light keeps the same structure on a
-   near-white ground. Every surface is opaque: nothing shows through the
-   window, and cards have an edge but no shadow. Diffs are blue (added) and
-   orange (removed); red is kept for the microphone being on.
+   There are four themes, from two attributes (appearance.ts sets both on the
+   root). `data-mode` is light or dark. `data-look="painted"` adds Bark's
+   paintings and their warmer palette, and without it the theme is plain.
+   In every theme the pages stand on an opaque canvas, text comes in three
+   steps, and one blue marks the action about to happen. Diffs are blue
+   (added) and orange (removed); red is kept for the microphone being on.
+   Text holds 4.5:1 on every surface that it sits on.
 
    It wins over tokens.css and light-scope.css by order, not specificity:
    theme.css imports all three, once per page, in that order. A nested
-   `[data-mode]` preview pane still resolves to its own mode. */
+   `[data-mode]` preview pane still resolves to its own theme. */
 
 :root,
 [data-mode="light"] {
   /* Surfaces (`Crystal.canvas`, `card`, `message`, `selected`). */
-  --bark-canvas: #fafafa;
+  --bark-window: #f4f4f6;
+  --bark-canvas: #ffffff;
   --bark-card: #ffffff;
   --bark-message: #ebebed;
-  --bark-selected: #ececee;
+  --bark-selected: #e6e6e9;
   /* Text. */
   --bark-ink: #18181b;
   --bark-ink-2: #52525b;
@@ -33,11 +35,11 @@
   --bark-key-fill: rgba(0, 0, 0, 0.06);
   --bark-row-hover: rgba(0, 0, 0, 0.04);
   /* Accents and status. */
-  --bark-primary: #1b4ed8;
-  --bark-primary-hover: #1743bb;
+  --bark-primary: #2350d8;
+  --bark-primary-hover: #1d45bd;
   --bark-on-accent: #ffffff;
-  --bark-info: #1d4ed8;
-  --bark-removed: #c2410c;
+  --bark-info: #2350d8;
+  --bark-removed: #b23a1c;
   --bark-recording: #dc2626;
   --bark-warn: #92400e;
   --bark-error: #b91c1c;
@@ -57,13 +59,19 @@
   --bark-composer-shadow: 0 6px 12px rgba(0, 0, 0, 0.07);
   --bark-float-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.06);
   --bark-scrim: rgba(0, 0, 0, 0.22);
+  /* The painting that Home shows, the quiet copy behind the sidebar, and a
+     wash that keeps Home's text clear of the brush strokes. */
+  --bark-painting: none;
+  --bark-painting-quiet: none;
+  --bark-painting-wash: none;
 }
 
 [data-mode="dark"] {
-  --bark-canvas: #000000;
-  --bark-card: #111111;
+  --bark-window: #000000;
+  --bark-canvas: #0b0b0b;
+  --bark-card: #141414;
   --bark-message: #1e1e1e;
-  --bark-selected: #191a1d;
+  --bark-selected: #1f2023;
   --bark-ink: #f5f5f5;
   --bark-ink-2: #a3a3a3;
   --bark-ink-3: #8f8f8f;
@@ -73,10 +81,10 @@
   --bark-well: rgba(255, 255, 255, 0.035);
   --bark-key-fill: rgba(245, 245, 245, 0.07);
   --bark-row-hover: rgba(255, 255, 255, 0.045);
-  --bark-primary: #346bf1;
-  --bark-primary-hover: #4a7cf3;
-  --bark-on-accent: #ffffff;
-  --bark-info: #51a2ff;
+  --bark-primary: #5b8cff;
+  --bark-primary-hover: #759eff;
+  --bark-on-accent: #04102e;
+  --bark-info: #6f9bff;
   --bark-removed: #ff8904;
   --bark-recording: #fb414a;
   --bark-warn: #ffb900;
@@ -94,21 +102,85 @@
   --bark-composer-shadow: 0 12px 16px rgba(0, 0, 0, 0.45);
   --bark-float-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.06);
   --bark-scrim: rgba(0, 0, 0, 0.55);
+  --bark-painting: none;
+  --bark-painting-quiet: none;
+  --bark-painting-wash: none;
+}
+
+/* Bark Light: the call painting, on warm paper. */
+[data-look="painted"][data-mode="light"] {
+  --bark-window: #dcd5c4;
+  --bark-canvas: #f9f1df;
+  --bark-card: #fffaf0;
+  --bark-message: #efe4cc;
+  --bark-selected: rgba(25, 13, 8, 0.1);
+  --bark-ink: #190d08;
+  --bark-ink-2: #55463b;
+  --bark-ink-3: #665648;
+  --bark-hairline: rgba(25, 13, 8, 0.13);
+  --bark-hairline-soft: rgba(25, 13, 8, 0.09);
+  --bark-input: rgba(25, 13, 8, 0.2);
+  --bark-well: rgba(25, 13, 8, 0.035);
+  --bark-key-fill: rgba(25, 13, 8, 0.07);
+  --bark-row-hover: rgba(25, 13, 8, 0.055);
+  --bark-removed: #a3341f;
+  --bark-recording: #d82d1c;
+  --bark-warn: #84400c;
+  --bark-error: #a92018;
+  --bark-composer-shadow: 0 18px 40px -18px rgba(8, 14, 40, 0.45);
+  --bark-float-shadow: 0 14px 34px -10px rgba(8, 14, 40, 0.3), 0 1px 2px rgba(25, 13, 8, 0.08);
+  --bark-scrim: rgba(25, 13, 8, 0.28);
+  --bark-painting: url("./assets/paintings/call.webp");
+  --bark-painting-quiet: url("./assets/paintings/call-quiet.webp");
+  --bark-painting-wash: linear-gradient(rgba(255, 250, 240, 0.16), rgba(255, 250, 240, 0.04));
+}
+
+/* Bark Dark: the howl painting, on night blue. */
+[data-look="painted"][data-mode="dark"] {
+  --bark-window: #0a0e1c;
+  --bark-canvas: #090d1b;
+  --bark-card: #111729;
+  --bark-message: #1b2238;
+  --bark-selected: rgba(249, 241, 223, 0.14);
+  --bark-ink: #f9f1df;
+  --bark-ink-2: #bdbbc0;
+  --bark-ink-3: #a09fab;
+  --bark-hairline: rgba(249, 241, 223, 0.12);
+  --bark-hairline-soft: rgba(249, 241, 223, 0.08);
+  --bark-input: rgba(249, 241, 223, 0.18);
+  --bark-well: rgba(249, 241, 223, 0.04);
+  --bark-key-fill: rgba(249, 241, 223, 0.09);
+  --bark-row-hover: rgba(249, 241, 223, 0.07);
+  --bark-primary: #7ba4ff;
+  --bark-primary-hover: #96b7ff;
+  --bark-on-accent: #081030;
+  --bark-info: #7ba4ff;
+  --bark-removed: #ff9b80;
+  --bark-recording: #ff6b4a;
+  --bark-warn: #ffc457;
+  --bark-error: #ff8f85;
+  --bark-composer-shadow: 0 18px 40px -18px rgba(2, 5, 18, 0.8);
+  --bark-scrim: rgba(3, 5, 14, 0.6);
+  --bark-painting: url("./assets/paintings/howl.webp");
+  --bark-painting-quiet: url("./assets/paintings/howl-quiet.webp");
+  --bark-painting-wash: linear-gradient(rgba(6, 10, 30, 0.2), rgba(6, 10, 30, 0.08));
 }
 
 /* Increase contrast (Windows high contrast, or the system's more-contrast
-   setting): the stronger text and lines the Mac uses with Increase Contrast. */
+   setting): no paintings, and the stronger text and lines that the Mac uses
+   with Increase Contrast. */
 @media (prefers-contrast: more) {
-  :root, [data-mode="light"] {
+  :root, [data-mode="light"], [data-look="painted"][data-mode="light"] {
+    --bark-painting: none; --bark-painting-quiet: none; --bark-painting-wash: none; --bark-window: var(--bark-canvas);
     --bark-ink: #000000; --bark-ink-2: #2e2e33; --bark-ink-3: #46464b;
     --bark-hairline: rgba(0, 0, 0, 0.32); --bark-hairline-soft: rgba(0, 0, 0, 0.28); --bark-input: rgba(0, 0, 0, 0.45);
     --bark-primary: #123a9e; --bark-info: #1e3a8a; --bark-removed: #9a3412;
   }
-  [data-mode="dark"] {
-    --bark-card: #161616; --bark-message: #262626; --bark-selected: #26272b;
+  [data-mode="dark"], [data-look="painted"][data-mode="dark"] {
+    --bark-painting: none; --bark-painting-quiet: none; --bark-painting-wash: none; --bark-window: var(--bark-canvas);
     --bark-ink: #ffffff; --bark-ink-2: #d6d6d6; --bark-ink-3: #b8b8b8;
     --bark-hairline: rgba(255, 255, 255, 0.3); --bark-hairline-soft: rgba(255, 255, 255, 0.26); --bark-input: rgba(255, 255, 255, 0.4);
-    --bark-primary: #2456d6; --bark-info: #8cc2ff; --bark-removed: #ffb066;
+    --bark-primary: #8cb0ff; --bark-info: #8cc2ff; --bark-removed: #ffb066;
   }
 }
 
@@ -157,7 +229,7 @@
   --crystal-shadow-track: none;
   --crystal-well: var(--bark-well);
   --crystal-well-strong: var(--bark-key-fill);
-  --crystal-sidebar: var(--bark-canvas);
+  --crystal-sidebar: transparent;
   --crystal-sidebar-edge: var(--bark-hairline);
   --crystal-selection: var(--bark-selected);
   --crystal-band: transparent;
@@ -264,3 +336,10 @@
   --sem-glass-opacity: 1;
   --sem-glass-saturation: 1;
 }
+
+/* The dog (barkMark.ts), in the theme's blue. Its eyes are holes onto
+   whatever it stands on. */
+.bark-mark { --bark-mark-eyes: var(--bark-canvas); }
+.bark-mark svg { display: block; width: 100%; height: 100%; }
+.bark-mark path { fill: var(--bark-info); }
+.bark-mark .eyes { fill: var(--bark-mark-eyes); }

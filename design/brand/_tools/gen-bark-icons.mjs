@@ -173,7 +173,9 @@ if (existsSync(TAURI + 'android/values/ic_launcher_background.xml')) {
 
 // ── Web ──────────────────────────────────────────────────────────────────
 mkdirSync(REPO + 'src/assets/brand', { recursive: true });
-for (const [name, text] of [['bark-mark', markSvg], ['bark-wordmark', wordSvg], ['bark-tile', fullBleed(256, 0.76)]]) writeFileSync(`${REPO}src/assets/brand/${name}.svg`, text);
+// The apps' own copy keeps the chin as a path of its own, so that the pill can move it.
+const appMark = svg(view(BOX), `<path fill="${colors.blue}" d="${head.join('')}"/><path class="chin" fill="${colors.blue}" d="${chinOpen}"/><path class="eyes" fill="${colors.cream}" d="${face}"/>`);
+for (const [name, text] of [['bark-mark', appMark], ['bark-wordmark', wordSvg], ['bark-tile', fullBleed(256, 0.76)]]) writeFileSync(`${REPO}src/assets/brand/${name}.svg`, text);
 {
   const file = REPO + 'src-tauri/src/host/dashboard.html', html = readFileSync(file, 'utf8');
   const tag = /(<img class="logo-photo" src=")[^"]*(")/;

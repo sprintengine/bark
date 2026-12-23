@@ -3,14 +3,17 @@
 One look for every Bark surface: the Mac apps (SwiftUI, Liquid Glass), the desktop app
 (Tauri web UI) and the host's web dashboard.
 
-> **The desktop app now follows Bark for Mac.** Its main window, pill, setup guide and ⌘K
-> (Ctrl+K) palette are drawn as the Mac app draws them: a true-black (or near-white) opaque
-> ground, one blue accent, the dictation history as a thread list, and Settings with its own
-> sidebar. `src/crystalTokens.css` carries the Mac's values from `Theme.swift` as `--bark-*`
-> (the `--crystal-*` names below point at them) and `src/bark.css` lays out the main window.
-> Only the operating system's chrome differs: native window buttons, Ctrl rather than ⌘, and
-> the tray rather than the menu bar. `npm run dev` and `home.html?demo` show any screen on demo
-> data. The frosted, green look described below is how the desktop app looked before.
+> **The desktop app now follows Bark for Mac.** Its main window, pill, setup guide and Ctrl+K
+> palette are drawn as the Mac app draws them. There are four themes: Bark Light and Bark Dark,
+> which are painted, and plain Light and Dark. `src/appearance.ts` puts `data-look` (painted or
+> plain) and `data-mode` (light or dark) on every window, and `src/crystalTokens.css` holds each
+> theme's `--bark-*` values (the `--crystal-*` names below point at them). `src/bark.css` lays out
+> the main window: the sidebar stands on a quiet copy of the painting, Home opens onto the full
+> painting, and every other page has an opaque canvas. When the system asks for more contrast,
+> the paintings go and the inks get stronger. Only the operating system's chrome differs from the
+> Mac: native window buttons, and Ctrl rather than ⌘. `npm run dev` and `home.html?demo` show any
+> screen on demo data; add `&theme=dark` and `&look=plain` to pick a theme. The frosted, green look
+> described below is how the desktop app looked before.
 
 Crystal is **a frosted frame around opaque content**. The window's chrome (the sidebar) is the
 system's own frost; everything you read or act on stands on solid, rounded cards. Colour is a

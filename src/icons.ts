@@ -1,3 +1,4 @@
+import tile from "./assets/brand/bark-tile.svg";
 import { monogram, monogramHue } from "./historyStore";
 
 // Line glyphs drawn in the style of the Mac's system symbols, for what the
@@ -33,7 +34,7 @@ export function monogramEl(name: string, isNote: boolean, size: "sm" | "md" = "s
   if (isNote) {
     el.classList.add("monogram--mark");
     const img = document.createElement("img");
-    img.src = "./src/assets/brand/dog-tile.jpg";
+    img.src = tile;
     img.alt = "";
     el.append(img);
   } else {

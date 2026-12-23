@@ -3,7 +3,7 @@
 // module first on every page in dev only (vite.config.ts); it does nothing
 // inside the real app or without `?demo`, and is never in a build.
 //
-// `?demo&theme=light` picks the theme; `?demo&empty` starts with no history;
+// `?demo&theme=light` picks the mode, and `&look=plain` the look; `?demo&empty` starts with no history;
 // `?demo&platform=mac` draws the Mac build (Windows is the default).
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { onboardingDemo } from "./demoOnboarding";
@@ -173,4 +173,6 @@ if (active) {
   }
   const theme = params.get("theme");
   if (theme === "light" || theme === "dark") localStorage.setItem("fairspoken.appearance", theme);
+  const look = params.get("look");
+  if (look === "painted" || look === "plain") localStorage.setItem("fairspoken.look", look);
 }

@@ -6,14 +6,6 @@
    and one line, then grouped rows on a card, and one primary button per
    step at the bottom right. */
 
-/* The Bark wordmark's face, as on the Mac (SIL OFL 1.1; THIRD_PARTY_NOTICES.md). */
-@font-face {
-  font-family: "Bark Wordmark";
-  src: url("../apps/macos/Fairspoken/Resources/Fonts/Fraunces-SemiBold.ttf") format("truetype");
-  font-weight: 600;
-  font-display: block;
-}
-
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body {
@@ -122,15 +114,9 @@ svg { flex: none; }
 /* ── 1 Welcome ───────────────────────────────────────────────── */
 :root[data-step="welcome"] .ob-main { justify-content: center; }
 .ob-welcome { display: flex; flex-direction: column; align-items: center; gap: 18px; text-align: center; padding-bottom: 40px; }
-.ob-mark {
-  position: relative; display: block; width: 104px; height: 104px; margin-bottom: 6px; overflow: hidden;
-  border-radius: 23.3px; background: #000000; box-shadow: 0 3px 6px rgba(0, 0, 0, 0.25);
-}
-.ob-mark img { display: block; width: 100%; height: 100%; }
-.ob-mark::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1.2px rgba(255, 255, 255, 0.2); }
+.ob-mark { width: 132px; height: 118px; margin-bottom: 6px; }
 .ob-welcome h1 { margin: 0; font-size: 38px; font-weight: 700; letter-spacing: -0.6px; line-height: 1.15; }
 .ob-welcome h1:focus { outline: none; }
-.ob-wordmark { font: 600 46px/1 "Bark Wordmark", Georgia, "Times New Roman", serif; letter-spacing: -1.15px; }
 .ob-welcome > p { margin: 0; font-size: 15px; line-height: 1.45; color: var(--bark-ink-2); }
 .ob-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 6px; }
 .ob-chip {
@@ -262,7 +248,7 @@ svg { flex: none; }
 
 @media (max-height: 720px) {
   .ob-welcome { gap: 14px; padding-bottom: 0; }
-  .ob-mark { width: 84px; height: 84px; border-radius: 19px; }
+  .ob-mark { width: 84px; height: 75px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ob-step.is-entering, .ob-bubble, .ob-spinner { animation: none; }
