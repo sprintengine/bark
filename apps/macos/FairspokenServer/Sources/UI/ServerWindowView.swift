@@ -62,7 +62,7 @@ private struct ServerSidebar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                // Bark Server's own icon, its sheepdog.
+                // Bark Server's own icon.
                 Image(nsImage: NSApp.applicationIconImage)
                     .resizable()
                     .interpolation(.high)
