@@ -28,19 +28,15 @@ struct HistorySidebar: View {
                 .padding(.horizontal, 8)
             FootNav()
         }
-        .background(Crystal.canvas)
     }
 }
 
-/// Bark's sheepdog, as on the app icon, and its name in the system face.
+/// Bark's dog and its name.
 struct Wordmark: View {
     var body: some View {
         HStack(spacing: 8) {
-            BrandMark(size: 22)
-            Text(AppInfo.displayName)
-                .font(.system(size: 15, weight: .semibold))
-                .tracking(-0.15)
-                .foregroundStyle(Crystal.ink)
+            BarkMark(width: 25)
+            BarkWordmark(height: 13)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(AppInfo.displayName)

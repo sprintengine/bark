@@ -4,8 +4,10 @@
    level it was heard at (a fifth of full height at rest). With reduced motion
    the bars hold still at a fixed height and light up from the left with the
    level instead. Levels come from the backend's `audio-level` events; the
-   bars sit flat through silence instead of pulsing on a loop. */
+   bars sit flat through silence instead of pulsing on a loop. The dog beside
+   the bars opens its mouth with the same level. */
 
+let chin: SVGElement | null = null;
 const waveBars = Array.from(document.querySelectorAll<HTMLElement>(".wave span"));
 // Gate matches the backend's per-window speech RMS threshold, so the bars
 // consider "voice" exactly what the transcriber's gap detection does.
@@ -53,9 +55,15 @@ export function stopMeter(): void {
   resetMeterBars();
 }
 
+/** Opens the dog's mouth by `level`. The chin is drawn 20 degrees open, so shut is a turn back. */
+function drawChin(level: number): void {
+  chin ??= document.querySelector<SVGElement>(".bark-mark .chin");
+  if (chin) chin.style.transform = `rotate(${(-18 + 28 * level).toFixed(1)}deg)`;
+}
+
 function drawBar(bar: HTMLElement, height: number, level: number): void {
   bar.style.transform = `scaleY(${height.toFixed(3)})`;
-  bar.style.opacity = (0.3 + 0.55 * level).toFixed(3);
+  bar.style.opacity = (0.45 + 0.55 * level).toFixed(3);
 }
 
 function meterFrame(): void {
@@ -73,6 +81,7 @@ function meterFrame(): void {
       waveBars.forEach((bar, i) => drawBar(bar, STILL_HEIGHT, lit > i + 0.5 ? 1 : 0));
     } else {
       waveBars.forEach((bar, i) => drawBar(bar, Math.max(REST_HEIGHT, history[i]), history[i]));
+      drawChin(meterDisplay);
     }
     if (keepRunning() || history.some((value) => value > 0.02)) {
       meterFrame();
@@ -83,9 +92,10 @@ function meterFrame(): void {
   });
 }
 
-/** Every bar at rest: a dotted line. */
+/** Every bar at rest, a dotted line, and the mouth shut. */
 export function resetMeterBars(): void {
   history.fill(0);
+  drawChin(0);
   for (const bar of waveBars) drawBar(bar, REST_HEIGHT, 0);
 }
 

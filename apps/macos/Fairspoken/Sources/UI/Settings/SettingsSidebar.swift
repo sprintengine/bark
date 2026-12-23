@@ -76,7 +76,6 @@ struct SettingsSidebar: View {
             .padding(.horizontal, 20)
             .frame(height: 44)
         }
-        .background(Crystal.canvas)
     }
 
     private func count(_ tab: SettingsView.Tab) -> String? {

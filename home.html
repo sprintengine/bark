@@ -18,7 +18,7 @@
         <button class="icon-btn" type="button" data-action="toggle-sidebar" aria-label="Hide sidebar" data-tip="Hide sidebar (Ctrl+Shift+S)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M9.5 5v14"/><path d="M5.5 8.5h2M5.5 11h2" stroke-linecap="round"/></svg>
         </button>
-        <span class="wordmark" data-tauri-drag-region><span class="brand-mark" aria-hidden="true"><img src="./src/assets/brand/dog-tile.jpg" alt=""></span><span class="wordmark-name">Bark</span></span>
+        <span class="wordmark" data-tauri-drag-region><span class="bark-mark" aria-hidden="true"></span><span class="bark-word" role="img" aria-label="Bark"></span></span>
       </div>
 
       <!-- ── Dictations ── -->
@@ -163,24 +163,12 @@
               </div>
             </div>
 
-            <!-- The week in four numbers (homeStats.ts). -->
-            <div id="homeStats" hidden>
-              <div class="group-card week-stats" aria-label="This week">
-                <div class="tile"><div class="tile-label">Words this week</div><div class="tile-value"><span class="num" id="statThisWeek">0</span></div><div class="tile-note" id="statWeekDelta"></div></div>
-                <button class="tile tile--button" type="button" data-open="speedtest" data-tip="A typical typing pace. Take the speed test to use your own."><div class="tile-label">Time saved</div><div class="tile-value num" id="statTimeSaved">—</div><div class="tile-note"><span id="statTimeSavedSub"></span> <svg class="chev-r" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></div></button>
-                <div class="tile"><div class="tile-label">Average pace</div><div class="tile-value"><span class="num" id="statWpm">0</span><span class="tile-unit">wpm</span></div><div class="tile-note" id="statPaceNote">this week</div></div>
-                <div class="tile"><div class="tile-label">Sent without edits</div><div class="tile-value num" id="statZeroEdit">–</div><div class="tile-note" id="statZeroEditMeta">once you have dictated</div></div>
-              </div>
+            <!-- The week in three numbers (homeStats.ts). -->
+            <div class="week-stats" id="homeStats" aria-label="This week" hidden>
+              <div class="tile"><span class="tile-value num" id="statThisWeek">0</span>words this week</div>
+              <button class="tile tile--button" id="timeSaved" type="button" data-open="speedtest"><span class="tile-value num" id="statTimeSaved">—</span>saved on typing</button>
+              <div class="tile"><span class="tile-value num" id="statWpm">0</span>words a minute</div>
             </div>
-
-            <!-- The model in use, and Bark Server when one is set up. -->
-            <section class="home-model" aria-labelledby="homeModelTitle">
-              <div class="section-head">
-                <h2 id="homeModelTitle">Model</h2>
-                <button class="btn btn-ghost" type="button" data-route="models">Manage models <svg class="chev-r" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
-              </div>
-              <div class="group-card" id="homeModelCard"></div>
-            </section>
           </div>
         </section>
 
@@ -406,16 +394,24 @@
 
   <section class="settings-section">
     <h2>Appearance</h2>
+    <div class="theme-cards" id="appearanceChoices" role="group" aria-label="Theme">
+        <button type="button" class="theme-card" data-theme-look="painted" data-theme-mode="light" aria-pressed="false">
+          <span class="theme-preview" data-look="painted" data-mode="light" aria-hidden="true"><i></i></span>Bark Light
+        </button>
+        <button type="button" class="theme-card" data-theme-look="painted" data-theme-mode="dark" aria-pressed="false">
+          <span class="theme-preview" data-look="painted" data-mode="dark" aria-hidden="true"><i></i></span>Bark Dark
+        </button>
+        <button type="button" class="theme-card" data-theme-look="plain" data-theme-mode="light" aria-pressed="false">
+          <span class="theme-preview" data-look="plain" data-mode="light" aria-hidden="true"><i></i></span>Light
+        </button>
+        <button type="button" class="theme-card" data-theme-look="plain" data-theme-mode="dark" aria-pressed="false">
+          <span class="theme-preview" data-look="plain" data-mode="dark" aria-hidden="true"><i></i></span>Dark
+        </button>
+    </div>
     <div class="settings-card">
       <div class="row">
-        <div class="row-text"><div class="row-label" id="appearanceLabel">Theme</div><div class="row-help" id="appearanceStatus" role="status"></div></div>
-        <div class="row-control">
-          <div class="seg" id="appearanceChoices" role="group" aria-labelledby="appearanceLabel">
-            <button type="button" data-appearance="system" aria-pressed="true">System</button>
-            <button type="button" data-appearance="light" aria-pressed="false">Light</button>
-            <button type="button" data-appearance="dark" aria-pressed="false">Dark</button>
-          </div>
-        </div>
+        <div class="row-text"><label class="row-label" for="appearanceMatch">Match this computer’s light and dark mode</label><div class="row-help" id="appearanceStatus" role="status"></div></div>
+        <div class="row-control"><input id="appearanceMatch" class="switch" type="checkbox" role="switch" /></div>
       </div>
     </div>
   </section>
@@ -914,7 +910,7 @@
 <!-- ── About ── -->
 <section class="settings-page" data-settings-page="about" id="settings-about" aria-label="About" hidden>
   <div class="about-head">
-    <span class="brand-mark brand-mark--large" aria-hidden="true"><img src="./src/assets/brand/dog-tile.jpg" alt=""></span>
+    <span class="brand-tile" aria-hidden="true"><img src="./src/assets/brand/bark-tile.svg" alt=""></span>
     <div><div class="about-name">Bark</div><div class="about-version" id="aboutVersion">Version</div></div>
   </div>
   <section class="settings-section">

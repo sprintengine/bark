@@ -117,7 +117,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         case .failed: symbol = "exclamationmark.triangle"
         default: symbol = nil
         }
-        // At rest, the sheepdog: the app icon's markings knocked out of a tile, one colour so
+        // At rest, Bark's dog, in one colour so
         // the menu bar can tint it.
         let image = symbol.map { NSImage(systemSymbolName: $0, accessibilityDescription: AppInfo.displayName) }
             ?? NSImage(named: "MenuBarMark")

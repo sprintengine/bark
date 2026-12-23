@@ -2,15 +2,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import * as history from "./historyStore";
 
-// Home's week in four numbers, as on the Mac: words this week, time saved
-// (which opens the speed test), average pace, and how often a dictation went
-// out without an edit. Before the first dictation, the setup card takes their
+// Home's week in three numbers, as on the Mac: words this week, time saved
+// (which opens the speed test) and average pace. Before the first dictation, the setup card takes their
 // place.
 
 interface UsageStatsSummary {
   hasData: boolean;
-  zeroEditRate7d?: number | null;
-  zeroEditRate30d?: number | null;
   totalWords: number;
   totalDictations: number;
   totalRecordingSeconds: number;
@@ -18,7 +15,6 @@ interface UsageStatsSummary {
   typingWpm: number;
   speakingWpm: number;
   thisWeekWords: number;
-  lastWeekWords: number;
 }
 
 const TYPING_WPM = 40;
@@ -37,27 +33,17 @@ function render(summary: UsageStatsSummary | null): void {
   if (!summary || !has) return;
 
   const words = summary.thisWeekWords;
-  const weekAgo = Date.now() - 7 * 86_400_000;
-  const dictations = history.dictations().filter((item) => !item.isNote && item.createdAt >= weekAgo).length;
   byId("statThisWeek").textContent = words.toLocaleString();
-  byId("statWeekDelta").textContent = dictations > 0
-    ? `${dictations.toLocaleString()} dictation${dictations === 1 ? "" : "s"}`
-    : `${summary.lastWeekWords.toLocaleString()} last week`;
 
   const typing = summary.typingWpm > 0 ? summary.typingWpm : TYPING_WPM;
   const speaking = summary.speakingWpm;
   const saved = speaking > 0 ? (words / typing - words / speaking) * 60 : 0;
   byId("statTimeSaved").textContent = hoursMinutes(saved);
-  byId("statTimeSavedSub").textContent = `vs typing at ${Math.round(typing)} wpm`;
-  const tile = byId("statTimeSaved").closest<HTMLElement>(".tile");
-  if (tile) tile.title = typing === TYPING_WPM ? "A typical typing pace. Take the speed test to use your own." : "Your typing speed from the speed test. Take it again.";
+  byId("timeSaved").title = typing === TYPING_WPM
+    ? "Compared with a typical typing pace of 40 words a minute. Take the speed test to use your own."
+    : `Compared with your typing speed of ${Math.round(typing)} words a minute. Take the speed test again.`;
 
   byId("statWpm").textContent = speaking > 0 ? String(Math.round(speaking)) : "–";
-  byId("statPaceNote").textContent = speaking > 0 ? "measured as you speak" : "speak a little more";
-
-  const rate = summary.zeroEditRate7d ?? summary.zeroEditRate30d;
-  byId("statZeroEdit").textContent = rate == null ? "–" : `${Math.round(rate * 100)}%`;
-  byId("statZeroEditMeta").textContent = rate == null ? "once you have dictated" : summary.zeroEditRate7d != null ? "this week" : "last 30 days";
 }
 
 async function refresh(): Promise<void> {

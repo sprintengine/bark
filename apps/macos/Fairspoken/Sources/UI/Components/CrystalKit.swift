@@ -15,14 +15,6 @@ enum Layout {
     static let readable: CGFloat = 1120
 }
 
-extension Font {
-    /// The Bark wordmark's face: Fraunces SemiBold, bundled (Resources/Fonts, SIL OFL 1.1).
-    /// Use it for the name and the greeting only; everything else is SF Pro.
-    static func barkWordmark(_ size: CGFloat) -> Font {
-        .custom("Fraunces-SemiBold", fixedSize: size)
-    }
-}
-
 /// A screen title (22 pt semibold), with at most one quiet line under it.
 struct PageTitle<Trailing: View>: View {
     var title: String

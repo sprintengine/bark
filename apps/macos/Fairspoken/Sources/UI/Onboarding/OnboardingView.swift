@@ -203,7 +203,7 @@ private struct WelcomeStep: View {
         VStack(spacing: 18) {
             BrandMark(size: 104)
                 .padding(.bottom, 6)
-            Text("Welcome to \(Text(AppInfo.displayName).font(.barkWordmark(46)).tracking(-1.15))")
+            Text("Welcome to \(AppInfo.displayName)")
                 .font(.system(size: 38, weight: .bold)).tracking(-0.6)
                 .foregroundStyle(Crystal.ink)
                 .accessibilityAddTraits(.isHeader)

@@ -62,7 +62,7 @@ private struct ServerSidebar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                // Bark Server's own icon, its sheepdog.
+                // Bark Server's own icon.
                 Image(nsImage: NSApp.applicationIconImage)
                     .resizable()
                     .interpolation(.high)
@@ -474,5 +474,6 @@ enum ServerFormat {
 
 extension UpdateStyle {
     /// The server's garnet hint for actions; warnings in the Crystal warning amber.
-    static let server = UpdateStyle(accent: Crystal.serverAccent, warning: Crystal.warn)
+    static let server = UpdateStyle(accent: Crystal.serverAccent, warning: Crystal.warn,
+                                    onAccent: Crystal.onAccent, surface: Crystal.card)
 }

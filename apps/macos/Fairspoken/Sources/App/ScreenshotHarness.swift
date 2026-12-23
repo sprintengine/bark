@@ -5,7 +5,7 @@ import FairspokenCore
 import SwiftUI
 
 /// `--screenshots <dir>`: renders the real windows (demo data)
-/// in light and dark, captures each window's own pixels and quits. `--screenshots <dir> --updates`
+/// in light and dark (the painted themes, or the plain ones with `--plain`), captures each window's own pixels and quits. `--screenshots <dir> --updates`
 /// captures the update UI instead: every update state, the toast and Settings › Updates; `--speed-test` captures
 /// Home's time saved before and after a test, and every step of the test (sample runs, nothing recorded). Capturing our *own*
 /// windows needs no Screen Recording permission, so this works from the command line.
@@ -22,6 +22,12 @@ final class ScreenshotHarness {
         self.windows = windows
         self.statusItem = statusItem
         self.output = output
+    }
+
+    /// The painted themes are "light" and "dark"; `--plain` captures the plain ones instead.
+    private static var themes: [(String, Theme)] {
+        AppInfo.arguments.contains("--plain") ? [("plain-light", .light), ("plain-dark", .dark)]
+            : [("light", .barkLight), ("dark", .barkDark)]
     }
 
     func run() {
@@ -52,15 +58,15 @@ final class ScreenshotHarness {
             model.models.showcaseReady()
             model.server.showcaseRunning()
             if AppInfo.arguments.contains("--speed-test") {
-                for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
-                    NSApp.appearance = NSAppearance(named: appearance)
+                for (name, theme) in Self.themes {
+                    model.appearance.showcase(theme)
                     await speedTestShots(suffix: name)
                 }
                 NSApp.terminate(nil)
                 return
             }
-            for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
-                NSApp.appearance = NSAppearance(named: appearance)
+            for (name, theme) in Self.themes {
+                model.appearance.showcase(theme)
                 // `--stage3`: the pill, the menu-bar menu and the palette, for quick review.
                 if AppInfo.arguments.contains("--stage3") {
                     await pillShots(suffix: name)
@@ -412,8 +418,8 @@ final class ScreenshotHarness {
     /// The sidebar update button in each state (the window, Home), the available toast, and
     /// Settings › Updates with an update ready. Simulated: Sparkle is never started here.
     private func updateShots() async {
-        for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
-            NSApp.appearance = NSAppearance(named: appearance)
+        for (suffix, theme) in Self.themes {
+            model.appearance.showcase(theme)
             for name in UpdateState.sampleNames {
                 guard let state = UpdateState.sample(named: name) else { continue }
                 model.updates.simulate(state, toast: name == "available")

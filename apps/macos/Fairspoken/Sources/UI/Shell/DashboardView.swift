@@ -4,8 +4,9 @@ import FairspokenUpdates
 import SwiftUI
 
 /// The main window: the dictation history as a thread list down the left, and the main area
-/// beside it under a breadcrumb top bar. Both sit on the same opaque true-black (or near-white)
-/// ground, divided by one hairline. The sidebar collapses with its button, View › Hide Sidebar
+/// beside it as an inset card under a breadcrumb top bar. On the painted themes one painting fills
+/// the window: the sidebar sits on its quiet copy, Home shows it in full, and every other page
+/// covers it with an opaque ground. The sidebar collapses with its button, View › Hide Sidebar
 /// or ⌃⌘S. With nothing selected the main area is Home, the new-dictation screen; a selected row
 /// opens that dictation; Models, Post-training and Settings come from the sidebar's foot.
 struct DashboardView: View {
@@ -13,6 +14,12 @@ struct DashboardView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let sidebarWidth: CGFloat = 276
+    /// The main area's gap to the window's edges, and its corners.
+    static let inset: CGFloat = 8
+    static let corner: CGFloat = 14
+
+    /// Home without a dictation open, the one page that shows the painting.
+    private var isHome: Bool { model.section == .home && model.history.item(model.selectedDictationID) == nil }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -22,25 +29,29 @@ struct DashboardView: View {
                 }
                     .frame(width: Self.sidebarWidth)
                     .frame(maxHeight: .infinity)
-                    .overlay(alignment: .trailing) {
-                        Rectangle().fill(Crystal.hairline).frame(width: 1)
-                    }
                     .transition(.move(edge: .leading))
             }
             VStack(spacing: 0) {
                 // Above the page, on the ground colour: a page scrolled up passes under it.
                 TopBar()
-                    .background(Crystal.canvas)
+                    .background(isHome ? .clear : Crystal.canvas)
                     .zIndex(1)
                 detail
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .updateToast(model.updates, style: .client)
+            .clipShape(.rect(cornerRadius: Self.corner, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: Self.corner, style: .continuous).strokeBorder(Crystal.hairline)
+                    .allowsHitTesting(false)
+            }
+            .padding([.top, .bottom, .trailing], Self.inset)
+            .padding(.leading, model.sidebarVisible ? 0 : Self.inset)
         }
         // The top bar and the sidebar's header take the title bar's place, beside the traffic lights.
         .ignoresSafeArea(.container, edges: .top)
-        .background(PlainBackground())
+        .background { WindowGround(showsPainting: isHome, leading: model.sidebarVisible ? Self.sidebarWidth : Self.inset) }
         .environment(\.surfaceStyle, .plain)
         .tint(Crystal.primary)
         .animation(Motion.unlessReduced(Motion.normal, reduceMotion), value: model.sidebarVisible)
@@ -114,6 +125,32 @@ struct DashboardView: View {
     }
 }
 
+/// What the window's content sits on. The painting is laid out once for the whole window, so the
+/// quiet copy under the sidebar and the full one on Home line up as a single picture.
+private struct WindowGround: View {
+    var showsPainting: Bool
+    /// Where the main area starts.
+    var leading: CGFloat
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let painted = Look.shared.painted
+        ZStack {
+            if painted { Painting(dark: scheme == .dark, quiet: true) } else { Crystal.window }
+            Group {
+                if painted && showsPainting { Painting(dark: scheme == .dark) } else { Crystal.canvas }
+            }
+            .mask {
+                RoundedRectangle(cornerRadius: DashboardView.corner, style: .continuous)
+                    .padding([.top, .bottom, .trailing], DashboardView.inset)
+                    .padding(.leading, leading)
+            }
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
+    }
+}
+
 extension AppModel.Section {
     /// Its key with ⌘ (View menu): 1 for Home through 4 for Settings.
     var shortcutNumber: Int { (Self.allCases.firstIndex(of: self) ?? 0) + 1 }
@@ -148,7 +185,7 @@ private struct TopBar: View {
         HStack(spacing: 10) {
             if !model.sidebarVisible {
                 // Where the sidebar's header puts it, so it never moves under the traffic lights.
-                SidebarToggle().padding(.leading, WindowChrome.afterLights)
+                SidebarToggle().padding(.leading, WindowChrome.afterLights - DashboardView.inset)
             }
             Breadcrumb()
             Spacer(minLength: 12)
@@ -156,7 +193,9 @@ private struct TopBar: View {
         }
         .padding(.leading, model.sidebarVisible ? 24 : 0)
         .padding(.trailing, 12)
-        .frame(height: Layout.topBar)
+        // Centred on the traffic lights, although the card starts below the window's edge.
+        .frame(height: Layout.topBar - 2 * DashboardView.inset)
+        .padding(.bottom, DashboardView.inset)
         .background {
             Color.clear.contentShape(.rect).gesture(WindowDragGesture())
         }
@@ -196,8 +235,6 @@ private struct Breadcrumb: View {
                     Text(DictationText.title(item)).foregroundStyle(Crystal.ink).fontWeight(.medium)
                         .lineLimit(1).truncationMode(.tail)
                         .frame(maxWidth: 440, alignment: .leading)
-                } else {
-                    current("Home")
                 }
             case .settings:
                 Button("Settings") { model.settingsQuery = ""; model.settingsTab = .general }
@@ -262,6 +299,8 @@ struct MicPicker: View {
             .padding(.horizontal, 9)
             .frame(height: 28)
             .background(hovered ? Crystal.rowHover : Crystal.well, in: .rect(cornerRadius: Radius.control, style: .continuous))
+            // Opaque, as it sits on Home's painting.
+            .background(Crystal.card, in: .rect(cornerRadius: Radius.control, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Crystal.input))
             .contentShape(.rect)
         }
@@ -278,5 +317,7 @@ struct MicPicker: View {
 
 extension UpdateStyle {
     /// The client's blue, with the warning colour.
-    static let client = UpdateStyle(accent: Crystal.primary, warning: Crystal.warn)
+    static var client: UpdateStyle {
+        UpdateStyle(accent: Crystal.primary, warning: Crystal.warn, onAccent: Crystal.onAccent, surface: Crystal.card)
+    }
 }

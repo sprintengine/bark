@@ -1,6 +1,7 @@
 import "./appearance"; // the pill follows the app's light or dark choice
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
+import { drawBarkMarks } from "./barkMark";
 import { resetMeterBars, setMeterLevel, startMeter, stopMeter } from "./pillMeter";
 import { initPillShortcuts, loadShortcutSettings, registerGlobalShortcuts, type ShortcutSettings } from "./pillShortcuts";
 import { copyOriginalTranscript, dropPolishUndoOffer, offerPolishUndo, polishUndoOffered } from "./polishUndo";
@@ -778,6 +779,7 @@ initPillShortcuts(pillHint, {
 void loadShortcutSettings()
   .then((settings) => registerGlobalShortcuts(settings))
   .catch((error) => addEvent("warning", errorMessage(error)));
+drawBarkMarks();
 wirePillHover();
 updatePillLayout();
 updateSettingsEventBadge();

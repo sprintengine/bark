@@ -391,24 +391,17 @@ public struct Tag: View {
     }
 }
 
-/// Brand mark: a small copy of the app icon, the sheepdog art on its black tile with a
-/// light hairline edge. The art is the client's `BrandTile` image (the barking head)
-/// up to 48 pt and `BrandTileFull` (the whole scene) above, so only Bark itself can
-/// show this; elsewhere use `FairspokenMark`.
+/// Brand mark: a small copy of the app icon, Bark's dog on its dark blue tile. The art is the
+/// client's `BrandTile` image, so only Bark itself can show this; elsewhere use `BarkMark`.
 public struct BrandMark: View {
     var size: CGFloat = 28
     public init(size: CGFloat = 28) { self.size = size }
     public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous)
-        Image(size > 48 ? "BrandTileFull" : "BrandTile")
+        Image("BrandTile")
             .resizable()
             .interpolation(.high)
             .frame(width: size, height: size)
-            .background(Color.black)
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.32), .white.opacity(0.12), .white.opacity(0.18)],
-                                                       startPoint: .top, endPoint: .bottom), lineWidth: max(0.5, size / 90)))
-            .shadow(color: .black.opacity(0.25), radius: size * 0.06, y: size * 0.03)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous))
             .accessibilityHidden(true)
     }
 }
@@ -466,86 +459,84 @@ public enum Format {
     }
 }
 
-/// The Bark mark, fitted to a square: the sheepdog mark in one colour (`Crystal.ink`
-/// unless `monochrome` says otherwise). On a dark surface its shapes are the art's white
-/// shapes; on a light one they read as a dark-drawn dog.
-public struct FairspokenMark: View {
-    var size: CGFloat
-    var monochrome: Color?
-    public init(size: CGFloat = 28, monochrome: Color? = nil) {
-        self.size = size
-        self.monochrome = monochrome
+/// Bark's dog with its mouth open, as vectors (design/brand/logo/bark/bark.json). `open` is how far
+/// the chin has dropped, from 0 (shut) to 1 (as in the logo), so the dog can speak along with a voice.
+/// The eyes are holes unless `eyes` gives them a colour. `width` is the mark's width.
+public struct BarkMark: View, Animatable {
+    var width: CGFloat
+    var color: Color
+    var eyes: Color?
+    var open: Double
+    public init(width: CGFloat, color: Color = Crystal.primary, eyes: Color? = nil, open: Double = 1) {
+        self.width = width
+        self.color = color
+        self.eyes = eyes
+        self.open = open
     }
 
+    nonisolated public var animatableData: Double {
+        get { open }
+        set { open = newValue }
+    }
+
+    private static let head = Path(brand: BarkMarkPaths.head)
+    private static let face = Path(brand: BarkMarkPaths.eyes)
+    private static let chin = Path(brand: BarkMarkPaths.chin)
+
     public var body: some View {
-        let small = size < DogMark.smallBelow
-        let box = small ? DogMark.smallBox : DogMark.box
-        // The whole scene is wider than it is tall, so its width is what fits the square.
-        DogMark(height: size * min(1, box.height / box.width), color: monochrome ?? Crystal.ink, small: small)
-            .frame(width: size, height: size)
+        let box = BarkMarkPaths.box, hinge = BarkMarkPaths.hinge
+        let drop = CGAffineTransform(translationX: hinge.x, y: hinge.y)
+            .rotated(by: BarkMarkPaths.open * open * .pi / 180)
+            .translatedBy(x: -hinge.x, y: -hinge.y)
+        Canvas { ctx, canvas in
+            ctx.scaleBy(x: canvas.width / box.width, y: canvas.width / box.width)
+            ctx.translateBy(x: -box.minX, y: -box.minY)
+            ctx.fill(Self.head.subtracting(Self.face), with: .color(color))
+            ctx.fill(Self.chin.applying(drop), with: .color(color))
+            if let eyes { ctx.fill(Self.face, with: .color(eyes)) }
+        }
+        .frame(width: width, height: width * box.height / box.width)
+        .accessibilityHidden(true)
     }
 }
 
-/// The one-colour sheepdog mark from design/brand/logo/dog/dog-mark.svg, traced from the
-/// app icon's pixel art: a border collie barking into a microphone, its white shapes and
-/// floor line. Whatever it sits on is the dog's black. `height` is the mark's height; it
-/// is a little wider than tall. Below `smallBelow` the scene is noise, so the mark is
-/// the small one: the barking head's silhouette, square, from the 16 px icon's drawing.
-public struct DogMark: View {
+/// The name in the brand's lettering, as vectors.
+public struct BarkWordmark: View {
     var height: CGFloat
     var color: Color
-    var small: Bool
-    public init(height: CGFloat, color: Color = .white, small: Bool? = nil) {
+    public init(height: CGFloat, color: Color = Crystal.ink) {
         self.height = height
         self.color = color
-        self.small = small ?? (height < Self.smallBelow)
     }
 
-    /// The size below which the small mark is drawn.
-    public static let smallBelow: CGFloat = 48
-    static let path = DogMark.parse(pathData)
-    static let smallPath = DogMark.parse(smallPathData)
-
-    /// Parses the absolute M / L / C / Z commands the master uses.
-    static func parse(_ d: String) -> Path {
-        var path = Path()
-        var spaced = ""
-        for ch in d {
-            if "MLCZ".contains(ch) { spaced += " \(ch) " } else if ch == "," { spaced += " " } else { spaced.append(ch) }
-        }
-        let tokens = spaced.split(separator: " ").map(String.init)
-        var i = 0
-        var command = ""
-        func number() -> CGFloat { defer { i += 1 }; return i < tokens.count ? CGFloat(Double(tokens[i]) ?? 0) : 0 }
-        func point() -> CGPoint { CGPoint(x: number(), y: number()) }
-        while i < tokens.count {
-            if ["M", "L", "C", "Z"].contains(tokens[i]) {
-                command = tokens[i]
-                i += 1
-                if command == "Z" { path.closeSubpath() }
-                continue
-            }
-            switch command {
-            case "M": path.move(to: point()); command = "L"
-            case "L": path.addLine(to: point())
-            case "C": let c1 = point(), c2 = point(); path.addCurve(to: point(), control1: c1, control2: c2)
-            default: i += 1
-            }
-        }
-        return path
-    }
+    private static let path = Path(brand: BarkMarkPaths.word)
 
     public var body: some View {
-        let box = small ? Self.smallBox : Self.box
-        let path = small ? Self.smallPath : Self.path
-        let width = height * box.width / box.height
+        let box = BarkMarkPaths.wordBox
         Canvas { ctx, canvas in
-            let s = canvas.height / box.height
-            ctx.scaleBy(x: s, y: s)
+            ctx.scaleBy(x: canvas.height / box.height, y: canvas.height / box.height)
             ctx.translateBy(x: -box.minX, y: -box.minY)
-            ctx.fill(path, with: .color(color), style: FillStyle(eoFill: true))
+            ctx.fill(Self.path, with: .color(color), style: FillStyle(eoFill: true))
         }
-        .frame(width: width, height: height)
+        .frame(width: height * box.width / box.height, height: height)
         .accessibilityHidden(true)
+    }
+}
+
+extension Path {
+    /// Parses the absolute M, L, Q and Z commands that the brand's generator writes.
+    init(brand d: String) {
+        self.init()
+        let scanner = Scanner(string: d)
+        func point() -> CGPoint { CGPoint(x: scanner.scanDouble() ?? 0, y: scanner.scanDouble() ?? 0) }
+        while let command = scanner.scanCharacter() {
+            switch command {
+            case "M": move(to: point())
+            case "L": addLine(to: point())
+            case "Q": let control = point(); addQuadCurve(to: point(), control: control)
+            case "Z": closeSubpath()
+            default: return
+            }
+        }
     }
 }

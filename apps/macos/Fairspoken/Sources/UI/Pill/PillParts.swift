@@ -158,6 +158,20 @@ struct PillSpinner: View {
     }
 }
 
+// MARK: - The dog
+
+/// Bark's dog, whose mouth opens with the voice. With Reduce Motion it stays open.
+struct SpeakingMark: View {
+    var meter: LevelMeter
+    var reduceMotion: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { _ in
+            BarkMark(width: 26, open: reduceMotion ? 1 : min(1, Double(meter.snapshot().level) * 1.4))
+        }
+    }
+}
+
 // MARK: - Waveform
 
 /// The voice as 24 thin bars, newest on the right: each bar's height and strength follow the
@@ -196,7 +210,7 @@ struct VoiceWaveform: View {
                     }
                     let h = size.height * height
                     let rect = CGRect(x: x0 + CGFloat(i) * (w + gap), y: (size.height - h) / 2, width: w, height: h)
-                    ctx.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(Crystal.ink.opacity(0.3 + 0.55 * level)))
+                    ctx.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(resting ? Crystal.ink.opacity(0.3) : Crystal.recording.opacity(0.45 + 0.55 * level)))
                 }
             }
         }

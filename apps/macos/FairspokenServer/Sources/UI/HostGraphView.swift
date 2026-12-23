@@ -387,7 +387,7 @@ struct ModelNodeView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            FairspokenMark(size: 24, monochrome: model.installed ? Crystal.ink2 : Crystal.ink3)
+            BarkMark(width: 24, color: model.installed ? Crystal.ink2 : Crystal.ink3)
                 .frame(width: 36, height: 36)
                 .background(Crystal.well, in: .rect(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 3) {

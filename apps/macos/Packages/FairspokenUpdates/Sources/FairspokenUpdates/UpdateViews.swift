@@ -5,10 +5,16 @@ import SwiftUI
 public struct UpdateStyle: Sendable {
     public var accent: Color
     public var warning: Color
+    /// Text on the accent.
+    public var onAccent: Color
+    /// The toast's opaque card.
+    public var surface: Color
 
-    public init(accent: Color, warning: Color) {
+    public init(accent: Color, warning: Color, onAccent: Color, surface: Color) {
         self.accent = accent
         self.warning = warning
+        self.onAccent = onAccent
+        self.surface = surface
     }
 }
 
@@ -67,7 +73,7 @@ public struct UpdateGlyph: View {
             Text("\(n)")
                 .font(.system(size: max(9, size * 0.3), weight: .bold, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(.white)
+                .foregroundStyle(style.onAccent)
                 .padding(.horizontal, 3.5)
                 .frame(minWidth: size * 0.46, minHeight: size * 0.46)
                 .background(style.accent, in: .capsule)
@@ -162,11 +168,6 @@ public struct UpdateSidebarButton: View {
 /// "Bark 0.3.0 is available" with Update / Later, bottom-trailing over the content.
 /// Shown once per version; "Up to date" only after a check the person asked for.
 public struct UpdateToastView: View {
-    /// The toast's opaque card: #111111 in dark mode, white in light (the shared card token).
-    static let surface = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            ? NSColor(srgbRed: 0x11 / 255, green: 0x11 / 255, blue: 0x11 / 255, alpha: 1) : .white
-    })
     var updates: UpdateController
     var style: UpdateStyle
 
@@ -192,7 +193,7 @@ public struct UpdateToastView: View {
                         HStack(spacing: 8) {
                             Button("Later") { updates.dismissToast() }
                                 .buttonStyle(.glass)
-                            Button(action) { updates.performPrimaryAction() }
+                            Button { updates.performPrimaryAction() } label: { Text(action).foregroundStyle(style.onAccent) }
                                 .buttonStyle(.glassProminent)
                                 .tint(style.accent)
                                 .keyboardShortcut(.defaultAction)
@@ -215,7 +216,7 @@ public struct UpdateToastView: View {
             .padding(14)
             .frame(width: 340)
             // Opaque, like every surface: a card with a hairline and a soft drop shadow.
-            .background(Self.surface, in: .rect(cornerRadius: 12, style: .continuous))
+            .background(style.surface, in: .rect(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.1)))
             .shadow(color: .black.opacity(0.35), radius: 22, y: 12)
             .accessibilityElement(children: .contain)

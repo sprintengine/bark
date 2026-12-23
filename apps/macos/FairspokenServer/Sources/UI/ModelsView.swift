@@ -90,7 +90,7 @@ private struct ModelCard: View {
         let editing = controller.linkEditorModel == model.id && !model.installed
         SurfaceCard {
             HStack(alignment: .top, spacing: 16) {
-                FairspokenMark(size: 30, monochrome: model.installed ? Crystal.ink2 : Crystal.ink3)
+                BarkMark(width: 30, color: model.installed ? Crystal.ink2 : Crystal.ink3)
                     .frame(width: 48, height: 48)
                     .crystalWell()
                 VStack(alignment: .leading, spacing: 5) {

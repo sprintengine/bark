@@ -112,6 +112,7 @@ final class AppModel {
     let server: ThisMacServer
     let dictation: DictationController
     let micTest: MicTest
+    let appearance = Appearance()
     let speedTest: SpeedTestController
     let hostStatus: HostStatus
     let hostFinder: HostFinder

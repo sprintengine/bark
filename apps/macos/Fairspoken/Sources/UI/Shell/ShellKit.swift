@@ -17,7 +17,7 @@ struct AppMonogram: View {
         let shape = RoundedRectangle(cornerRadius: size >= 20 ? 5 : 4, style: .continuous)
         Group {
             if isNote {
-                // Written in Bark: Bark's own sheepdog.
+                // Written in Bark: Bark's own dog.
                 BrandMark(size: size)
             } else {
                 Text(AppMonogram.letters(appName ?? AppInfo.displayName))
