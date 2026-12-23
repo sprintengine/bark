@@ -4,6 +4,9 @@
 import "./dashboardShell.css";
 
 import "./appearance";
+import { drawBarkMarks } from "./barkMark";
+
+drawBarkMarks();
 
 const tooltip = document.createElement("div");
 tooltip.className = "ds-tooltip";

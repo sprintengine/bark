@@ -94,6 +94,11 @@ function separator(): HTMLElement {
 function renderBreadcrumb(): void {
   const parts: HTMLElement[] = [];
   const item = section === "home" ? history.dictation(selectedId) : null;
+  // Home itself needs no title: its heading says what to do.
+  if (section === "home" && !item) {
+    breadcrumb.replaceChildren();
+    return;
+  }
   if (item) {
     const name = history.appName(item);
     parts.push(monogramEl(name, item.isNote, "md"), crumb(name, () => navigate("home")), separator(), crumb(history.title(item)));

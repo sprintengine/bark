@@ -4,16 +4,18 @@
    modelDashboard.css) the same surfaces. Tokens are `--bark-*`
    (crystalTokens.css).
 
-   The look: one opaque ground (true black, or near-white), the sidebar on the
-   same ground behind one hairline, cards one grey step up with a soft edge and
-   no shadow, neutral text in three steps, and one blue for the action about to
-   happen. Red only for a live microphone. */
+   The look: the window's ground, which is a quiet painting in Bark's own
+   themes, carries the sidebar. The main area is an inset card on it. Pages in
+   that card stand on an opaque canvas, and Home opens it onto the full
+   painting. Cards sit one step up with a soft edge, text comes in three
+   steps, and one blue marks the action about to happen. Red is only for a
+   live microphone. */
 
 /* ── Ground and type ─────────────────────────────────────────────────── */
 html, body { height: 100%; }
 body {
   margin: 0;
-  background: var(--bark-canvas);
+  background: var(--bark-window) var(--bark-painting-quiet) center / cover no-repeat;
   color: var(--bark-ink);
   font-family: var(--sem-font-family-ui);
   font-size: 13px;
@@ -50,8 +52,6 @@ h1, h2, h3, p { margin: 0; }
 
 .sidebar {
   display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden;
-  background: var(--bark-canvas);
-  border-right: 1px solid var(--bark-hairline);
 }
 .sb-pane { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 
@@ -63,14 +63,14 @@ h1, h2, h3, p { margin: 0; }
 }
 :root[data-platform="mac"] .sb-header { padding-left: 76px; }
 .wordmark { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
-.wordmark-name { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; color: var(--bark-ink); }
-.brand-mark {
-  display: inline-block; flex: none; width: 22px; height: 22px; overflow: hidden;
-  border-radius: 22.4%; background: #000;
-  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.24), 0 0.5px 1.5px rgba(0, 0, 0, 0.25);
+.wordmark .bark-mark { flex: none; width: 27px; height: 24px; --bark-mark-eyes: var(--bark-window); }
+.bark-word {
+  width: 57px; height: 13px; background: var(--bark-ink);
+  -webkit-mask: url("./assets/brand/bark-wordmark.svg") center / contain no-repeat;
+  mask: url("./assets/brand/bark-wordmark.svg") center / contain no-repeat;
 }
-.brand-mark img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.brand-mark--large { width: 48px; height: 48px; }
+.brand-tile { flex: none; width: 48px; height: 48px; overflow: hidden; border-radius: 22.4%; }
+.brand-tile img { display: block; width: 100%; height: 100%; }
 
 /* Icon buttons: 28px, muted at rest, a fill under the pointer or when on. */
 .icon-btn {
@@ -184,7 +184,7 @@ h1, h2, h3, p { margin: 0; }
 .monogram[data-hue="2"] { --hue: var(--bark-mono-2); }
 .monogram[data-hue="3"] { --hue: var(--bark-mono-3); }
 .monogram[data-hue="4"] { --hue: var(--bark-mono-4); }
-.monogram--mark { background: #000; border-radius: 22.4%; }
+.monogram--mark { border-radius: 22.4%; }
 .monogram--mark img { width: 100%; height: 100%; object-fit: cover; }
 
 /* ── The sidebar's foot ──────────────────────────────────────────────── */
@@ -259,11 +259,20 @@ h1, h2, h3, p { margin: 0; }
 .sb-version { padding: 8px 10px 0; font-size: 12px; color: var(--bark-ink-3); }
 
 /* ── Main area and top bar ───────────────────────────────────────────── */
-.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bark-canvas); }
+.main {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;
+  margin: 8px 8px 8px 0; border-radius: 10px;
+  background: var(--bark-canvas); box-shadow: 0 0 0 1px var(--bark-hairline);
+}
+.shell[data-sidebar="hidden"] .main { margin-left: 8px; }
+/* Home shows the whole painting. It is laid out on the window, not on the
+   card, so it lines up with the quiet copy around it. */
+.main:has(#screen-home.active) {
+  background: var(--bark-painting-wash) center / cover fixed, var(--bark-canvas) var(--bark-painting) center / cover no-repeat fixed;
+}
 .topbar {
   flex: none; display: flex; align-items: center; gap: 10px;
   height: var(--topbar-h); padding: 0 12px 0 24px; position: relative; z-index: 2;
-  background: var(--bark-canvas);
 }
 .topbar-sidebar { display: none; margin-left: -12px; }
 .shell[data-sidebar="hidden"] .topbar-sidebar { display: inline-grid; }
@@ -274,6 +283,8 @@ h1, h2, h3, p { margin: 0; }
 .crumb--link { border: 0; background: none; padding: 0; color: var(--bark-ink-2); cursor: pointer; font-size: 15px; }
 .crumb--link:hover { color: var(--bark-ink); }
 .crumb-sep { color: color-mix(in srgb, var(--bark-ink-3) 60%, transparent); }
+/* On a painting, the picker brings its own ground. */
+[data-look="painted"] .mic-picker { background: var(--bark-card); }
 .topbar-tools { display: flex; align-items: center; gap: 6px; }
 .settings-save-status { font-size: 12px; color: var(--bark-ink-3); }
 
@@ -420,13 +431,20 @@ h1, h2, h3, p { margin: 0; }
 .menu-sep { height: 1px; margin: 5px 6px; background: var(--bark-hairline); }
 
 /* ── Home ────────────────────────────────────────────────────────────── */
-.page--home { max-width: 688px; padding-top: 56px; }
-.home-title { font-size: 22px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.25; color: var(--bark-ink); }
+#screen-home.active { display: flex; min-height: 100%; max-width: none; }
+.page--home {
+  flex: 1; min-width: 0; max-width: none; box-sizing: border-box; padding: clamp(20px, 13vh, 128px) 24px 30px;
+  display: flex; flex-direction: column; align-items: center;
+}
+[data-look="painted"] .page--home { padding-top: clamp(16px, 6vh, 64px); }
+.page--home > * { width: 100%; max-width: 640px; flex: none; }
+.home-title { font-size: clamp(28px, 4.2vw, 42px); font-weight: 700; letter-spacing: -0.035em; line-height: 1.1; text-align: center; text-wrap: balance; color: var(--bark-ink); }
+[data-look="painted"][data-mode="dark"] .home-title { text-shadow: 0 1px 18px rgba(6, 10, 30, 0.7); }
 .home-sub { margin-top: 6px; font-size: 14px; color: var(--bark-ink-2); }
 
 /* The composer: the card colour, 16px corners, a long soft lift. */
 .composer {
-  margin-top: 22px; border-radius: var(--bark-radius-composer);
+  margin-top: 28px; border-radius: var(--bark-radius-composer);
   background: var(--bark-card); box-shadow: inset 0 0 0 1px var(--bark-hairline), var(--bark-composer-shadow);
   cursor: text;
 }
@@ -459,7 +477,7 @@ h1, h2, h3, p { margin: 0; }
 .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bark-recording); }
 .listening-time { font-size: 12px; color: var(--bark-ink-2); min-width: 28px; }
 .level-bars { display: inline-flex; align-items: center; gap: 2px; width: 96px; height: 16px; }
-.level-bars i { flex: 1; height: 100%; border-radius: 1px; background: var(--bark-ink); transform: scaleY(.15); transition: transform 80ms linear; }
+.level-bars i { flex: 1; height: 100%; border-radius: 1px; background: var(--bark-recording); transform: scaleY(.15); transition: transform 80ms linear; }
 .spinner {
   width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--bark-hairline); border-top-color: var(--bark-ink-2);
   animation: bark-spin .8s linear infinite;
@@ -484,7 +502,7 @@ h1, h2, h3, p { margin: 0; }
 .round-btn svg { width: 15px; height: 15px; }
 .round-btn:hover:not(:disabled) { background: var(--bark-primary-hover); }
 .round-btn:disabled { background: var(--bark-hairline); color: var(--bark-ink-2); cursor: default; box-shadow: none; }
-.composer[data-state="listening"] #composerDictate { box-shadow: 0 0 0 3px var(--bark-canvas), 0 0 0 5px color-mix(in srgb, var(--bark-recording) 55%, transparent); }
+.composer[data-state="listening"] #composerDictate { box-shadow: 0 0 0 3px var(--bark-card), 0 0 0 5px color-mix(in srgb, var(--bark-recording) 55%, transparent); }
 .round-btn.is-busy { opacity: .7; }
 
 
@@ -495,22 +513,24 @@ h1, h2, h3, p { margin: 0; }
   box-shadow: inset 0 0 0 1px var(--bark-hairline-soft);
   border: 0;
 }
-.setup-card, #homeStats { margin-top: 32px; }
-.week-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.setup-card { margin-top: 32px; background: var(--bark-card); }
+/* The week, under the composer. On a painting it is a small card of its own
+   in the bottom corner, clear of the dog. */
+.week-stats { display: flex; justify-content: space-between; gap: 30px; margin-top: 34px; }
 .tile {
-  display: flex; flex-direction: column; align-items: flex-start; min-width: 0;
-  padding: 14px 16px 15px; text-align: left; border: 0; background: transparent; color: inherit;
+  display: block; padding: 0; border: 0; background: transparent; text-align: left;
+  font-size: 13px; line-height: 1.3; white-space: nowrap; color: var(--bark-ink-2);
 }
-.tile + .tile { box-shadow: -1px 0 0 var(--bark-hairline-soft); }
-.tile--button { cursor: pointer; border-radius: 0; }
-.tile--button:hover .tile-note { color: var(--bark-ink-2); }
-.tile-label { font-size: 12px; color: var(--bark-ink-3); }
-.tile-value { display: flex; align-items: baseline; gap: 3px; margin-top: 6px; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; color: var(--bark-ink); }
-.tile-unit { font-size: 13px; font-weight: 400; color: var(--bark-ink-2); }
-.tile-note { display: flex; align-items: center; gap: 3px; margin-top: 3px; max-width: 100%; font-size: 12px; color: var(--bark-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tile-note:empty::after { content: "\00a0"; }
+.tile-value { display: block; font-size: 27px; font-weight: 700; letter-spacing: -0.035em; color: var(--bark-ink); }
+.tile--button { cursor: pointer; }
+.tile--button:hover { color: var(--bark-ink); }
+[data-look="painted"] .week-stats {
+  width: auto; align-self: flex-start; margin-top: auto; padding: 15px 22px 16px; border-radius: 16px;
+  background: var(--bark-card); box-shadow: 0 0 0 1px var(--bark-hairline), var(--bark-composer-shadow);
+}
+[data-look="painted"] .composer { margin-bottom: 28px; }
+[data-look="painted"] .tile-value { font-size: 22px; }
 
-.home-model { margin-top: 28px; }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; padding: 0 16px 10px; }
 .section-head h2 { font-size: 16px; font-weight: 600; color: var(--bark-ink); }
 .grow { display: flex; align-items: center; gap: 32px; padding: 12px 16px; }
@@ -533,6 +553,22 @@ h1, h2, h3, p { margin: 0; }
 .settings-page > .host-panel > .settings-section:first-child,
 .settings-page > .settings-empty + .settings-section,
 .settings-page > .about-head + .settings-section { margin-top: 20px; }
+/* The four themes, each drawn small in its own colours: the sidebar on the
+   window's ground, and the composer on the main area. */
+.theme-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; padding: 0 16px 18px; }
+.theme-card { padding: 0; border: 0; background: none; color: var(--bark-ink); font-size: 13px; font-weight: 500; text-align: left; cursor: pointer; }
+.theme-preview {
+  position: relative; display: block; height: 92px; margin-bottom: 8px; overflow: hidden; border-radius: 10px;
+  background: var(--bark-window) var(--bark-painting-quiet) center / cover; box-shadow: 0 0 0 1px var(--bark-hairline);
+}
+.theme-preview::before { content: ""; position: absolute; inset: 0 0 0 27%; background: var(--bark-canvas) var(--bark-painting) center / cover; }
+.theme-preview i {
+  position: absolute; top: 36%; left: 39%; right: 12%; height: 24%; border-radius: 5px;
+  background: var(--bark-card); box-shadow: 0 0 0 1px var(--bark-hairline);
+}
+.theme-card[aria-pressed="true"] .theme-preview { outline: 2.5px solid var(--bark-info); outline-offset: 2px; }
+@media (max-width: 760px) { .theme-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
 .settings-section > h2, .settings-disclosure > summary h2 {
   display: flex; align-items: center; min-height: 28px; padding: 0 16px 10px;
   font-size: 16px; font-weight: 600; color: var(--bark-ink);
@@ -785,9 +821,6 @@ h1, h2, h3, p { margin: 0; }
 
 @media (max-width: 900px) {
   .shell { --sidebar-w: 240px; }
-  .week-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .tile:nth-child(3) { box-shadow: 0 -1px 0 var(--bark-hairline-soft); }
-  .tile:nth-child(4) { box-shadow: -1px 0 0 var(--bark-hairline-soft), 0 -1px 0 var(--bark-hairline-soft); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }

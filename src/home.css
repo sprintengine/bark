@@ -64,7 +64,6 @@ body {
 .sidebar { display: flex; flex-direction: column; min-height: 0; overflow: hidden auto; }
 .sidebar-chrome { flex: none; height: 38px; }
 .sidebar-brand { display: flex; align-items: center; gap: 10px; flex: none; }
-.brand-mark { display: inline-grid; place-items: center; flex: none; }
 .nav { display: flex; flex-direction: column; gap: 2px; }
 .nav-item {
   display: flex; align-items: center; gap: 9px; width: 100%;

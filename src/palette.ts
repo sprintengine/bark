@@ -106,7 +106,7 @@ const SETTINGS: Array<{ page: Page; title: string; anchor: string; keywords: str
   { page: "general", title: "Insert without pasting", anchor: "accessibilityInsert", keywords: "accessibility type clipboard", macOnly: true },
   { page: "general", title: "Start and stop sounds", anchor: "interactionSounds", keywords: "audio feedback chime sound" },
   { page: "general", title: "Keep the pill on top", anchor: "alwaysOnTop", keywords: "always on top float window" },
-  { page: "general", title: "Appearance", anchor: "appearanceChoices", keywords: "theme dark light mode system" },
+  { page: "general", title: "Appearance", anchor: "appearanceChoices", keywords: "theme dark light mode system painting" },
   { page: "general", title: "Save recordings to improve models", anchor: "trainingCapture", keywords: "training capture audio keep voice post-training" },
   { page: "general", title: "Keep recordings", anchor: "trainingRetentionDays", keywords: "training retention days delete" },
   { page: "history", title: "Delete notes", anchor: "noteRetentionMinutes", keywords: "keep retention older removed history dictations" },

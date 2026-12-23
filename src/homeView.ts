@@ -2,22 +2,20 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import * as history from "./historyStore";
 import { accelTokens, isMacOS, keyGlyph } from "./shortcuts";
-import { formatBytes, speechInfo } from "./modelCatalog";
 import { speechModelShortName } from "./speechModels";
 import { errorMessage } from "./errors";
 import { icon } from "./icons";
 import { notice } from "./confirmDialog";
 
 // Home, as on the Mac: the new-dictation screen. How to dictate, a box to try
-// it in (type, or dictate into it, and keep it as a note), the week in four
-// numbers (homeStats.ts) and the model.
+// it in (type, or dictate into it, and keep it as a note), and the week in
+// three numbers (homeStats.ts).
 
 interface HomeSettings {
   recordingShortcut: string;
   recordingShortcutMode: "toggle" | "push-to-talk";
   transcriptionLocation: "local" | "remote-host";
   model: string;
-  remoteUrl: string;
   audioDevice: string;
 }
 
@@ -33,7 +31,6 @@ const saveButton = document.getElementById("composerSave") as HTMLButtonElement;
 const dictateButton = document.getElementById("composerDictate") as HTMLButtonElement;
 const engineName = document.getElementById("engineName")!;
 const engineWhere = document.getElementById("engineWhere")!;
-const modelCard = document.getElementById("homeModelCard")!;
 const micSelect = document.getElementById("micPickerSelect") as HTMLSelectElement;
 const deviceSelect = document.getElementById("audioDeviceSelect") as HTMLSelectElement | null;
 
@@ -198,76 +195,15 @@ void listen("transcript-history-updated", async () => {
   renderComposer();
 }).catch(() => {});
 
-// ── Where dictation runs, and the model ──
+// ── Where dictation runs ──
 
-function modelState(): { label: string; tone: "ok" | "busy" | "error" | "idle" } {
-  const state = document.getElementById("modelDownload")?.dataset.state;
-  switch (state) {
-    case "ready": return { label: "Ready", tone: "ok" };
-    case "loading": return { label: "Preparing", tone: "busy" };
-    case "error": return { label: "Needs attention", tone: "error" };
-    default: return { label: "Not downloaded", tone: "idle" };
-  }
-}
-
-function serverState(): { label: string; tone: string } {
-  const text = document.getElementById("remoteStatus")?.textContent ?? "";
-  if (/Connected/.test(text)) return { label: "Reachable", tone: "info" };
-  if (/Checking/.test(text)) return { label: "Checking", tone: "neutral" };
-  if (/Unavailable/.test(text)) return { label: "Not reachable", tone: "error" };
-  return { label: "Not checked", tone: "neutral" };
-}
-
-function badge(text: string, tone: string): HTMLElement {
-  return Object.assign(document.createElement("span"), { className: `badge badge--${tone}`, textContent: text });
-}
-
-function grow_row(title: string, b: HTMLElement, detail: string | null, control: HTMLElement): HTMLElement {
-  const row = document.createElement("div");
-  row.className = "grow";
-  const text = document.createElement("div");
-  text.className = "grow-text";
-  const head = document.createElement("div");
-  head.className = "grow-title";
-  head.append(document.createTextNode(title), b);
-  text.append(head);
-  if (detail) text.append(Object.assign(document.createElement("div"), { className: "grow-detail", textContent: detail }));
-  row.append(text, control);
-  return row;
-}
-
-function renderModel(): void {
+function renderEngine(): void {
   if (!settings) return;
   const remote = settings.transcriptionLocation === "remote-host";
   engineName.textContent = remote ? "Bark Server" : speechModelShortName(settings.model);
   engineWhere.textContent = remote ? "" : "This computer";
   engineWhere.hidden = remote;
   document.getElementById("engineChip")!.querySelector("svg")!.outerHTML = icon(remote ? "server" : "laptop", 1.6);
-
-  const info = speechInfo(settings.model);
-  const state = modelState();
-  const size = Object.assign(document.createElement("span"), { className: "mono-meta", textContent: formatBytes(info.bytes) });
-  const rows: HTMLElement[] = [grow_row(info.name, badge(state.label, state.tone === "error" ? "error" : "neutral"),
-    null, size)];
-  if (settings.remoteUrl.trim()) {
-    const s = serverState();
-    const use = document.createElement("button");
-    use.type = "button";
-    use.className = "btn";
-    use.textContent = remote ? "Use This Computer" : "Use Bark Server";
-    use.addEventListener("click", () => {
-      (document.querySelector<HTMLButtonElement>(`#locationSeg [data-value="${remote ? "local" : "remote-host"}"]`))?.click();
-    });
-    let host = settings.remoteUrl;
-    try { host = new URL(settings.remoteUrl).host; } catch { /* as typed */ }
-    rows.push(grow_row("Bark Server", badge(s.label, s.tone), host, use));
-  }
-  modelCard.replaceChildren(...rows);
-}
-
-for (const id of ["modelDownload", "remoteStatus"]) {
-  const target = document.getElementById(id);
-  if (target) new MutationObserver(renderModel).observe(target, { attributes: true, childList: true, characterData: true, subtree: true });
 }
 
 // ── The microphone picker in the top bar mirrors General › Microphone ──
@@ -299,11 +235,10 @@ function apply(next: Partial<HomeSettings> | null | undefined): void {
     recordingShortcutMode: next?.recordingShortcutMode ?? "toggle",
     transcriptionLocation: next?.transcriptionLocation ?? "local",
     model: next?.model ?? "parakeet-tdt-0.6b-v3",
-    remoteUrl: next?.remoteUrl ?? "",
     audioDevice: next?.audioDevice ?? "",
   };
   renderHeading();
-  renderModel();
+  renderEngine();
   renderComposer();
   syncMicOptions();
   if (deviceSelect && micSelect.options.length <= 1) {
