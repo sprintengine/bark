@@ -306,7 +306,7 @@ data. Nothing behind the window shows through.
 - **Home** is the new-dictation screen: how to dictate, a composer ("Try it here") to type or dictate
   into and keep as a note (⌘⏎) that also says which model or server is in use, and the week in three
   numbers: words, time saved, which opens the speed test, and words a minute. Before setup is finished,
-  what's missing takes the numbers' place; dictations still to transcribe come first.
+  what's missing takes the numbers' place; dictations still to transcribe sit under the composer.
 - **A dictation, opened**: what you said in a grey bubble with the words cleanup took out dimmed, what
   was pasted as the reply, then "Cleaned up in N ms", which opens a table of the changes, the style and
   why, and a word diff (blue added, orange removed; worked out from the words as heard when no edits

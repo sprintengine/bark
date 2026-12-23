@@ -4,8 +4,8 @@ import SwiftUI
 
 /// Home: the new-dictation screen. How to dictate, a composer to try it in (type, or dictate into
 /// it, and save it as a note) and the week in three numbers, over the painting on the painted
-/// themes. Before setup is finished, what's missing takes the numbers' place; a dictation that
-/// hasn't been transcribed yet comes first.
+/// themes. Before setup is finished, what's missing takes the numbers' place. Dictations that
+/// haven't been transcribed yet sit under the composer, so the heading keeps its place on the painting.
 struct HomeView: View {
     @Environment(AppModel.self) private var model
 
@@ -17,14 +17,14 @@ struct HomeView: View {
             ScrollView {
                 VStack(spacing: 0) {
                     Group {
+                        HomeHeading()
+                        HomeComposer().padding(.top, 28)
                         if !model.pending.items.isEmpty {
                             PendingDictationsCard()
                                 .padding(16)
                                 .background(Crystal.card, in: .rect(cornerRadius: Radius.composer, style: .continuous))
-                                .padding(.bottom, 28)
+                                .padding(.top, 20)
                         }
-                        HomeHeading()
-                        HomeComposer().padding(.top, 28)
                         if !ready {
                             SetupCard()
                                 .background(Crystal.card, in: .rect(cornerRadius: Radius.card, style: .continuous))
