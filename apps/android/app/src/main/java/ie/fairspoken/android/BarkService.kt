@@ -2,6 +2,7 @@ package ie.fairspoken.android
 
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.InputMethod
 import android.annotation.SuppressLint
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
@@ -13,17 +14,19 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.inputmethod.EditorInfo
-import android.widget.Toast
+import android.widget.TextView
 import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -35,7 +38,7 @@ import kotlin.math.abs
  */
 class BarkService : AccessibilityService() {
     /** The box that the words go into. It is compared when they arrive, since the person may have moved on. */
-    private data class Box(val packageName: String?, val fieldId: Int)
+    private data class Box(val packageName: String?, val fieldId: Int, val visit: Int)
 
     private class Dictation(val pcm: ByteArray, val box: Box?, val destination: Destination)
 
@@ -55,6 +58,10 @@ class BarkService : AccessibilityService() {
     private var recorder: Recorder? = null
     private var unsent: Dictation? = null
     private var sending = false
+    private var message: TextView? = null
+
+    /** Counts the boxes that were entered. Two conversations in one app share a field id, so the id alone cannot tell them apart. */
+    private var visit = 0
 
     /** The button leaves the lock screen, and a recording ends when the screen goes off. */
     private val screen = object : BroadcastReceiver() {
@@ -88,8 +95,15 @@ class BarkService : AccessibilityService() {
         recorder?.stop()
         recorder = null
         hideBubble()
+        hideMessage()
         network.shutdownNow()
         return false
+    }
+
+    override fun onCreateInputMethod(): InputMethod = object : InputMethod(this) {
+        override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
+            if (!restarting) visit++
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
@@ -272,7 +286,7 @@ class BarkService : AccessibilityService() {
 
     private fun editor(): EditorInfo? = inputMethod?.takeIf { it.currentInputStarted }?.currentInputEditorInfo
 
-    private fun focusedBox(): Box? = editor()?.let { Box(it.packageName, it.fieldId) }
+    private fun focusedBox(): Box? = editor()?.let { Box(it.packageName, it.fieldId, visit) }
 
     /** What the server is told about the box. The text of a password box is never read. */
     private fun destination(): Destination {
@@ -313,10 +327,51 @@ class BarkService : AccessibilityService() {
         say(getString(R.string.copied))
     }
 
-    private fun say(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    /**
+     * Shows a message for a few seconds, over whatever app is open. Android
+     * drops a toast from an app that is in the background and has no
+     * permission for notifications, so this is a window like the button's.
+     */
+    private fun say(text: String) {
+        hideMessage()
+        val density = resources.displayMetrics.density
+        val view = TextView(this).apply {
+            this.text = text
+            textSize = 16f
+            setTextColor(getColor(R.color.dog_eyes))
+            val side = (20 * density).toInt()
+            val top = (14 * density).toInt()
+            setPadding(side, top, side, top)
+            maxWidth = (340 * density).toInt()
+            background = GradientDrawable().apply {
+                setColor(getColor(R.color.navy))
+                cornerRadius = 22 * density
+            }
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val where = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            // Near the top, where the keyboard never covers it.
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = (72 * density).toInt()
+        }
+        windows.addView(view, where)
+        message = view
+        main.postDelayed({ if (message === view) hideMessage() }, MESSAGE_MS)
+    }
+
+    private fun hideMessage() {
+        message?.let(windows::removeView)
+        message = null
+    }
 
     companion object {
         private const val CONTEXT_CHARS = 1_000
+        private const val MESSAGE_MS = 5_000L
 
         /** Whether the button is on, for Bark's own screen. */
         var running = false
