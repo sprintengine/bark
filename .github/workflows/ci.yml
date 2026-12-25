@@ -310,6 +310,29 @@ jobs:
       - name: Build both apps (Fairspoken and Fairspoken Server)
         run: apps/macos/scripts/build.sh
 
+  android:
+    name: Build & test (Android)
+    # apps/android. The Android SDK is on the image; Gradle downloads the
+    # platform that compileSdk names when the image lacks it.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Unit tests, lint and a debug build
+        working-directory: apps/android
+        run: ./gradlew testDebugUnitTest lintDebug assembleDebug
+
   checks:
     name: Workflows, packs and polish pipeline
     # The cheap checks that need neither Rust nor the app's dependencies, so

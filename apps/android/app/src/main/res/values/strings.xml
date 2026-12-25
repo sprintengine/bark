@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Bark</string>
+    <string name="service_description">Puts Bark\'s button on top of every app. Tap it, speak, and tap it again: your computer writes the words into the box that you are typing in.\n\nBark cannot read your screen. While you dictate, it sends your voice and the text next to the cursor to your own computer, and nowhere else.</string>
+
+    <string name="connect_intro">Bark on your computer turns your voice into text. Tailscale needs to be on, here and there.</string>
+    <string name="computer_hint">Your computer\'s name</string>
+    <string name="password_hint">Bark\'s pairing password</string>
+    <string name="connect">Connect</string>
+    <string name="connecting">Connecting…</string>
+    <string name="microphone_intro">Bark listens only while its button is lit.</string>
+    <string name="microphone_allow">Allow the microphone</string>
+    <string name="button_intro">Turn on Bark in Accessibility, so that its button can sit on top of your apps and type for you. It cannot read your screen.\n\nIf Android says that the setting is restricted, open Bark\'s App info, tap the three dots, and choose “Allow restricted settings”.</string>
+    <string name="button_turn_on">Turn on the button</string>
+    <string name="app_info">Open App info</string>
+    <string name="ready">Tap the dog, speak, and tap it again.\n\nDrag it wherever you like. Hold it to throw a recording away.</string>
+    <string name="try_hint">Try it here</string>
+    <string name="change_computer">Use another computer</string>
+
+    <string name="bubble_idle">Dictate with Bark</string>
+    <string name="bubble_listening">Listening. Tap to finish</string>
+    <string name="bubble_working">Writing your words</string>
+    <string name="bubble_retry">Tap to send the recording again. Hold to throw it away</string>
+
+    <string name="copied">Copied. Paste it where you want it.</string>
+    <string name="heard_nothing">Bark didn\'t hear any words.</string>
+    <string name="microphone_silent">The microphone gave no sound. Another app may be using it, or it is turned off.</string>
+    <string name="thrown_away">Recording thrown away.</string>
+    <string name="try_again">%1$s Tap the dog to try again.</string>
+
+    <string name="error_address">That doesn\'t look like a computer\'s name.</string>
+    <string name="error_not_found">Bark didn\'t answer on that computer. Check that Tailscale is on, that Bark is open there, and that “Share with my devices” is on in its settings.</string>
+    <string name="error_not_tailnet">That computer isn\'t on your Tailscale network, or Tailscale is off on this phone.</string>
+    <string name="error_version">Bark on that computer is a different version. Update Bark there and here.</string>
+    <string name="error_no_password">Set a pairing password in Bark\'s settings on your computer, then type it here.</string>
+    <string name="error_wrong_password">That isn\'t the pairing password.</string>
+    <string name="error_too_many_attempts">Too many wrong passwords. Wait ten minutes and try again.</string>
+    <string name="error_unauthorized">Your computer no longer accepts this phone. Open Bark and connect again.</string>
+    <string name="error_unreachable">Your computer didn\'t answer.</string>
+    <string name="error_busy">Your computer is busy.</string>
+    <string name="error_too_long">That recording is longer than your computer accepts.</string>
+    <string name="error_failed">Your computer couldn\'t write that out.</string>
+</resources>
