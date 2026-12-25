@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="navy">#0f1d4d</color>
+    <color name="dog">#7ba4ff</color>
+    <color name="dog_eyes">#fff6e9</color>
+    <color name="listening">#ff8a5c</color>
+    <color name="accent">#2f62f0</color>
+    <color name="background">#fbfaf7</color>
+</resources>

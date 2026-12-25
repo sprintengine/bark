@@ -99,6 +99,14 @@ install each new release by hand. See [docs/releasing.md](docs/releasing.md).
 On macOS, Bark needs **Microphone** access, and **Accessibility** access
 to insert text into other apps.
 
+## Bark on an Android phone
+
+[`apps/android`](apps/android/README.md) puts a floating Bark button on top of
+every app on the phone. Tap it, speak, and tap it again: your computer writes
+the words into the box that you are typing in. The phone talks straight to
+Bark on your computer, over Tailscale. It is not part of a release yet, so you
+build it from source.
+
 ## Build from source
 
 Prerequisites: Node 22+, a stable Rust toolchain, `cmake`, `libclang`, and the
